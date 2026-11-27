@@ -33,6 +33,7 @@ import ai.metaheuristic.ai.yaml.metadata_aggregate_function.MetadataAggregateFun
 import ai.metaheuristic.ai.yaml.metadata_aggregate_function.MetadataAggregateFunctionParamsYamlUtils;
 import ai.metaheuristic.api.EnumsApi;
 import ai.metaheuristic.api.data.exec_context.ExecContextApiData;
+import ai.metaheuristic.api.data.exec_context.ExecContextParams;
 import ai.metaheuristic.commons.yaml.task.TaskParamsYaml;
 import ai.metaheuristic.commons.S;
 import lombok.RequiredArgsConstructor;
@@ -85,6 +86,9 @@ public class AggregateFunction implements InternalFunction {
     }
 
     public static final String VARIABLES = "variables";
+    // comma-separated types: every process output of the ExecContext declaring one of them is collected,
+    // as if its name were listed in meta 'variables'; together with 'variables' the union is collected
+    public static final String VARIABLE_TYPES = "variable-types";
     public static final String TYPE = "type";
     public static final String PRODUCE_METADATA = "produce-metadata";
     public static final String TEXT_SEPARATOR = "text-separator";
@@ -138,13 +142,19 @@ public class AggregateFunction implements InternalFunction {
         String resultTypeStr = MetaUtils.getValue(taskParamsYaml.task.metas, TYPE);
         AggregateType resultType = S.b(resultTypeStr) ? AggregateType.zip : AggregateType.valueOf(resultTypeStr);
 
-        List<String> names = getNamesOfVariables(taskParamsYaml.task.metas);
-        if (CollectionUtils.isEmpty(names)) {
+        List<String> namesByMeta = getNamesOfVariables(taskParamsYaml.task.metas);
+        List<String> types = getTypesOfVariables(taskParamsYaml.task.metas);
+        if (CollectionUtils.isEmpty(namesByMeta) && CollectionUtils.isEmpty(types)) {
             throw new InternalFunctionException(
                     meta_not_found, "979.080 Meta 'variables' wasn't found or empty, process: " + taskParamsYaml.task.processCode);
         }
+        List<String> names = unionOfNames(namesByMeta,
+                types==null ? null : getNamesOfVariablesByTypes(simpleExecContext.paramsYaml, types));
 
-        List<Variable> list = variableRepository.getIdAndStorageUrlInVarsForExecContext(simpleExecContext.execContextId, names.toArray(String[]::new));
+        // a type nothing declares contributes no name - then there is nothing to read
+        List<Variable> list = names.isEmpty()
+                ? List.of()
+                : variableRepository.getIdAndStorageUrlInVarsForExecContext(simpleExecContext.execContextId, names.toArray(String[]::new));
 
         String policyMeta = MetaUtils.getValue(taskParamsYaml.task.metas, META_ERROR_CONTROL);
         ErrorControlPolicy policy = S.b(policyMeta) ? ErrorControlPolicy.ignore : ErrorControlPolicy.valueOf(policyMeta);
@@ -268,6 +278,61 @@ public class AggregateFunction implements InternalFunction {
     public static String getTextSeparator(List<Map<String, String>> metas) {
         final String value = MetaUtils.getValue(metas, TEXT_SEPARATOR);
         return value==null ? DEFAULT_TEXT_SEPARATOR : value.translateEscapes();
+    }
+
+    /**
+     * The types listed in meta "variable-types", comma-separated, each stripped; null when the meta is absent or lists
+     * nothing.
+     */
+    @Nullable
+    public static List<String> getTypesOfVariables(List<Map<String, String>> metas) {
+        String[] typesBefore = StringUtils.split(MetaUtils.getValue(metas, VARIABLE_TYPES), ",");
+        if (typesBefore==null || typesBefore.length==0) {
+            return null;
+        }
+        List<String> types = new ArrayList<>();
+        for (String s : typesBefore) {
+            final String type = s.strip();
+            if (!S.b(type) && !types.contains(type)) {
+                types.add(type);
+            }
+        }
+        return types.isEmpty() ? null : types;
+    }
+
+    /**
+     * The names of every process output of the ExecContext that declares one of the types, in the order the processes
+     * are declared, each name once. A Variable's type is not stored with the Variable - it is declared on the outputs of
+     * the ExecContext's processes, so it is read from there: the processes (nested ones included - the graph keeps them
+     * in one list) and the bodies of the groups.
+     */
+    public static List<String> getNamesOfVariablesByTypes(ExecContextParams params, List<String> types) {
+        LinkedHashSet<String> names = new LinkedHashSet<>();
+        params.processes.forEach(p -> collectOutputsOfTypes(p, types, names));
+        params.groups.forEach(g -> g.body.forEach(p -> collectOutputsOfTypes(p, types, names)));
+        return new ArrayList<>(names);
+    }
+
+    private static void collectOutputsOfTypes(ExecContextParams.Process process, List<String> types, LinkedHashSet<String> names) {
+        for (ExecContextParams.Variable output : process.outputs) {
+            if (output.type!=null && types.contains(output.type)) {
+                names.add(output.name);
+            }
+        }
+    }
+
+    /**
+     * Meta 'variables' first, then the names found by type, each name once.
+     */
+    public static List<String> unionOfNames(@Nullable List<String> namesByMeta, @Nullable List<String> namesByTypes) {
+        LinkedHashSet<String> names = new LinkedHashSet<>();
+        if (namesByMeta!=null) {
+            names.addAll(namesByMeta);
+        }
+        if (namesByTypes!=null) {
+            names.addAll(namesByTypes);
+        }
+        return new ArrayList<>(names);
     }
 
     @Nullable
