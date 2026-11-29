@@ -92,6 +92,16 @@ public interface ExecContextRepository extends CrudRepository<ExecContextImpl, L
     @Query(value="select e.id from ExecContextImpl e where e.state=:execState")
     List<Long> findIdsByExecState(int execState);
 
+    /**
+     * One row per ExecContext in one of execStates: its sourceCodeId followed by the columns of
+     * ExecContextsListItem - sourceCodeId, id, createdOn, valid, completedOn, state. Newest first.
+     * Rows are turned into ExecContextsListItem by SourceCodeUtils.groupListItemsBySourceCodeId()
+     */
+    @Query(value="select e.sourceCodeId, e.id, e.createdOn, e.valid, e.completedOn, e.state from ExecContextImpl e " +
+            "where e.state in :execStates order by e.createdOn desc")
+    @Transactional(readOnly = true)
+    List<Object[]> findAllListItemsWithSourceCodeIdByExecStates(Collection<Integer> execStates);
+
 /*
     ERROR(-2),          // some error in configuration
     UNKNOWN(-1),        // unknown state

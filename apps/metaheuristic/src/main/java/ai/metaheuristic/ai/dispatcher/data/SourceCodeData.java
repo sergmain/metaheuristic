@@ -16,8 +16,10 @@
 
 package ai.metaheuristic.ai.dispatcher.data;
 
+import ai.metaheuristic.api.EnumsApi;
 import ai.metaheuristic.api.data.BaseDataClass;
 import ai.metaheuristic.api.data.OperationStatusRest;
+import ai.metaheuristic.api.data.exec_context.ExecContextsListItem;
 import ai.metaheuristic.api.dispatcher.SourceCode;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -27,6 +29,7 @@ import lombok.EqualsAndHashCode;
 import lombok.NoArgsConstructor;
 import org.jspecify.annotations.Nullable;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
@@ -115,5 +118,37 @@ public class SourceCodeData {
     }
 
     public record SourceCodeListItem(Long id, String uid, @Nullable Long companyId, @Nullable String latch, boolean valid) {}
+
+    /**
+     * One SourceCode of the 'Started ECs' page together with its ExecContexts which are in the requested state(s)
+     */
+    @Data
+    @AllArgsConstructor
+    @NoArgsConstructor
+    public static class SourceCodeWithExecContexts {
+        public SourceCode sourceCode;
+        public List<ExecContextsListItem> execContexts = new ArrayList<>();
+    }
+
+    /**
+     * The 'Started ECs' page - not paged, a SourceCode without an ExecContext in the requested state(s) isn't listed at all
+     */
+    @Data
+    @EqualsAndHashCode(callSuper = false)
+    @NoArgsConstructor
+    public static class SourceCodesWithExecContextsResult extends BaseDataClass {
+        public List<SourceCodeWithExecContexts> items = new ArrayList<>();
+        public EnumsApi.DispatcherAssetMode assetMode;
+        public List<String> experiments = new ArrayList<>();
+        public List<String> batches = new ArrayList<>();
+
+        @JsonCreator
+        public SourceCodesWithExecContextsResult(
+            @JsonProperty("errorMessages") @Nullable List<String> errorMessages,
+            @JsonProperty("infoMessages") @Nullable List<String> infoMessages) {
+            this.errorMessages = errorMessages;
+            this.infoMessages = infoMessages;
+        }
+    }
 
 }

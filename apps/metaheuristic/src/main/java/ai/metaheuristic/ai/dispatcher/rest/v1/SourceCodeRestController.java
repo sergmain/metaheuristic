@@ -17,6 +17,7 @@
 package ai.metaheuristic.ai.dispatcher.rest.v1;
 
 import ai.metaheuristic.ai.dispatcher.context.UserContextService;
+import ai.metaheuristic.ai.dispatcher.data.SourceCodeData;
 import ai.metaheuristic.ai.dispatcher.source_code.SourceCodeService;
 import ai.metaheuristic.ai.dispatcher.source_code.SourceCodeTxService;
 import ai.metaheuristic.ai.dispatcher.source_code.SourceCodeUtils;
@@ -56,6 +57,21 @@ public class SourceCodeRestController {
             Authentication authentication) {
         UserContext context = userContextService.getContext(authentication);
         return sourceCodeTxService.getSourceCodes(pageable, false, SourceCodeUtils.parseExecContextStates(states), context);
+    }
+
+    /**
+     * The 'Started ECs' page: SourceCodes which have at least one STARTED ExecContext, each with its STARTED ExecContexts
+     *
+     * @param includeStopped the page's 'include stopped' toggler - STOPPED ExecContexts are listed as well, and so are
+     *                       SourceCodes which have only STOPPED ones
+     */
+    @GetMapping("/source-codes-with-started-exec-contexts")
+    @PreAuthorize("hasAnyRole('MAIN_ASSET_MANAGER', 'ADMIN', 'MANAGER', 'DATA')")
+    public SourceCodeData.SourceCodesWithExecContextsResult sourceCodesWithStartedExecContexts(
+            @RequestParam(name = "includeStopped", required = false, defaultValue = "false") boolean includeStopped,
+            Authentication authentication) {
+        UserContext context = userContextService.getContext(authentication);
+        return sourceCodeTxService.getSourceCodesWithExecContexts(SourceCodeUtils.startedExecContextsPageStates(includeStopped), context);
     }
 
     @GetMapping("/simple-source-codes")

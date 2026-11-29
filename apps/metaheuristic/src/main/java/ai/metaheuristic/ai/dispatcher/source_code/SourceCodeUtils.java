@@ -16,7 +16,10 @@
 
 package ai.metaheuristic.ai.dispatcher.source_code;
 
+import ai.metaheuristic.ai.dispatcher.data.SourceCodeData;
 import ai.metaheuristic.api.EnumsApi;
+import ai.metaheuristic.api.data.exec_context.ExecContextsListItem;
+import ai.metaheuristic.api.dispatcher.SourceCode;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
 
@@ -24,6 +27,9 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -125,6 +131,60 @@ public class SourceCodeUtils {
                 .map(o -> EnumsApi.ExecContextState.from(o.strip().toUpperCase()))
                 .filter(o -> o!=EnumsApi.ExecContextState.UNKNOWN)
                 .distinct()
+                .collect(Collectors.toList());
+    }
+
+    /**
+     * States of ExecContexts which the 'Started ECs' page lists: STARTED always, STOPPED as well with its 'include stopped' toggler on
+     */
+    public static List<EnumsApi.ExecContextState> startedExecContextsPageStates(boolean includeStopped) {
+        return includeStopped
+                ? List.of(EnumsApi.ExecContextState.STARTED, EnumsApi.ExecContextState.STOPPED)
+                : List.of(EnumsApi.ExecContextState.STARTED);
+    }
+
+    /**
+     * Group the rows of ExecContextRepository.findAllListItemsWithSourceCodeIdByExecStates() by SourceCode.
+     * A row is {sourceCodeId, id, createdOn, valid, completedOn, state}. The order of the rows is kept inside each group,
+     * a row without sourceCodeId is skipped.
+     */
+    public static Map<Long, List<ExecContextsListItem>> groupListItemsBySourceCodeId(List<Object[]> rows) {
+        return rows.stream()
+                .filter(row -> row[0]!=null)
+                .collect(Collectors.groupingBy(
+                        row -> ((Number) row[0]).longValue(),
+                        LinkedHashMap::new,
+                        Collectors.mapping(SourceCodeUtils::toExecContextsListItem, Collectors.toList())));
+    }
+
+    private static ExecContextsListItem toExecContextsListItem(Object[] row) {
+        return new ExecContextsListItem(
+                ((Number) row[1]).longValue(),
+                ((Number) row[2]).longValue(),
+                Boolean.TRUE.equals(row[3]),
+                row[4]==null ? null : ((Number) row[4]).longValue(),
+                ((Number) row[5]).intValue());
+    }
+
+    /**
+     * Pair the SourceCodes with their ExecContexts.
+     *
+     * @param sourceCodeIds SourceCodes of a company, in the order in which they are listed
+     * @param execContextsBySourceCodeId ExecContexts grouped by sourceCodeId, as groupListItemsBySourceCodeId() returns them
+     * @param sourceCodeFinder a SourceCode by its id, null when it doesn't exist anymore
+     * @param isListed false for a SourceCode which must not be listed, i.e. an archived one
+     * @return only SourceCodes which have at least one ExecContext, in the order of sourceCodeIds
+     */
+    public static <T extends SourceCode> List<SourceCodeData.SourceCodeWithExecContexts> pairSourceCodesWithExecContexts(
+            List<Long> sourceCodeIds, Map<Long, List<ExecContextsListItem>> execContextsBySourceCodeId,
+            Function<Long, @Nullable T> sourceCodeFinder, Predicate<T> isListed) {
+        return sourceCodeIds.stream()
+                .filter(id -> !execContextsBySourceCodeId.getOrDefault(id, List.of()).isEmpty())
+                .map(id -> {
+                    T sc = sourceCodeFinder.apply(id);
+                    return sc==null || !isListed.test(sc) ? null : new SourceCodeData.SourceCodeWithExecContexts(sc, execContextsBySourceCodeId.get(id));
+                })
+                .filter(Objects::nonNull)
                 .collect(Collectors.toList());
     }
 

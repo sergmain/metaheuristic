@@ -18,6 +18,7 @@ package ai.metaheuristic.ai.dispatcher.source_code;
 
 import ai.metaheuristic.ai.Globals;
 import ai.metaheuristic.ai.dispatcher.beans.SourceCodeImpl;
+import ai.metaheuristic.ai.dispatcher.data.SourceCodeData;
 import ai.metaheuristic.ai.dispatcher.dispatcher_params.DispatcherParamsTopLevelService;
 import ai.metaheuristic.ai.dispatcher.repositories.ExecContextRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.SourceCodeRepository;
@@ -43,11 +44,15 @@ import org.yaml.snakeyaml.error.YAMLException;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
+/**
+ * <p>Error code prefix: {@code 01.565.} (unique to this class).
+ */
 @Service
 @Slf4j
 @Profile("dispatcher")
@@ -114,6 +119,43 @@ public class SourceCodeTxService {
         sourceCodesResult.experiments = dispatcherParamsTopLevelService.getExperiments();
 
         return sourceCodesResult;
+    }
+
+    /**
+     * The 'Started ECs' page: the same SourceCodes as getSourceCodes(pageable, false, execStates, context) lists, not paged,
+     * each one together with its ExecContexts which are in one of execStates.
+     *
+     * @param execStates if empty, nothing is listed
+     */
+    @Transactional(readOnly = true)
+    public SourceCodeData.SourceCodesWithExecContextsResult getSourceCodesWithExecContexts(List<EnumsApi.ExecContextState> execStates, UserContext context) {
+        SourceCodeData.SourceCodesWithExecContextsResult result = new SourceCodeData.SourceCodesWithExecContextsResult();
+        result.assetMode = globals.dispatcher.asset.mode;
+        result.batches = dispatcherParamsTopLevelService.getBatches();
+        result.experiments = dispatcherParamsTopLevelService.getExperiments();
+        if (execStates.isEmpty()) {
+            return result;
+        }
+        Map<Long, List<ai.metaheuristic.api.data.exec_context.ExecContextsListItem>> execContextsBySourceCodeId =
+                SourceCodeUtils.groupListItemsBySourceCodeId(execContextRepository.findAllListItemsWithSourceCodeIdByExecStates(
+                        execStates.stream().map(o -> o.code).collect(Collectors.toList())));
+
+        result.items = SourceCodeUtils.<SourceCodeImpl>pairSourceCodesWithExecContexts(
+                sourceCodeRepository.findAllIdsByOrderByIdDesc(context.getCompanyId()),
+                execContextsBySourceCodeId,
+                sourceCodeCache::findById,
+                SourceCodeTxService::isNotArchived);
+        return result;
+    }
+
+    private static boolean isNotArchived(SourceCodeImpl sourceCode) {
+        try {
+            return !sourceCode.getSourceCodeStoredParamsYaml().internalParams.archived;
+        } catch (YAMLException e) {
+            log.error("01.565.060 Can't parse SourceCode params. It's broken or unknown version. SourceCode id: #{}", sourceCode.getId());
+            log.error("01.565.065 Error: {}", e.toString());
+            return false;
+        }
     }
 
     @Transactional(readOnly = true)
