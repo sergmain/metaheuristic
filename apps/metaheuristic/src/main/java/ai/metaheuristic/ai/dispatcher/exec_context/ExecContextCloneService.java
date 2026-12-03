@@ -39,6 +39,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Supplier;
 
 /**
  * Phase 02 — MH-side ExecContext clone service.
@@ -67,6 +68,11 @@ import java.util.concurrent.Executors;
  * every segment is copied with the id maps, one segment per transaction, then the join records in pages
  * ({@code ExecContextSegmentCloneTxService}). The three whole-ExecContext records are still copied and rewritten as
  * above until they are removed (Phase 21); nothing reads them.
+ *
+ * <p>Each step of a clone ({@link CloneStep}) runs through the caller's {@link StepTimer} ({@link CloneOptions}) - a
+ * hook that lets a caller time the steps without this service knowing how they are recorded; none by default.
+ *
+ * <p>Error code prefix: {@code 01.958.} (unique to this class).
  */
 @Service
 @Profile("dispatcher")
@@ -85,12 +91,75 @@ public class ExecContextCloneService {
     /** Join records copied per transaction (041 Phase 13, decision 3). */
     private static final int JOIN_PAGE = 500;
 
-    public record CloneOptions(int variableThreads, @Nullable Set<Long> taskIdAllowList) {
+    /** A step of a clone, as a {@link StepTimer} sees it - in the order the clone runs them. */
+    public enum CloneStep {
+        /** Stage 1a - the new ExecContext record. */
+        EC,
+        /** Stage 1b - the Variables the source's segments refer to, read and cloned in parallel. */
+        VARIABLES,
+        /** Stage 1c - the source's Tasks read, the allow-list applied. */
+        TASKS_READ,
+        /** Stage 1c pass A - one placeholder Task per source Task, one transaction each. */
+        PRE_ALLOCATE,
+        /** Stage 1c pass B - each placeholder filled with its source Task's content and rewritten ids. */
+        FILL,
+        /** Stage 1d - the segments, one transaction each. */
+        SEGMENTS,
+        /** Stage 1d - the join records, in pages. */
+        JOINS,
+        /** Stage 3 - CLONING -> FINISHED. */
+        FINALIZE
+    }
+
+    /**
+     * Runs one step of a clone - the caller's hook to time the steps. It must run {@code body} exactly once, on the
+     * calling thread, before it returns, and let whatever the body throws pass through; a timer that does not run the
+     * body once is refused (01.958.010).
+     */
+    @FunctionalInterface
+    public interface StepTimer {
+        StepTimer NONE = (step, body) -> body.run();
+
+        void run(CloneStep step, Runnable body);
+    }
+
+    public record CloneOptions(int variableThreads, @Nullable Set<Long> taskIdAllowList, StepTimer stepTimer) {
         public static final CloneOptions DEFAULTS = new CloneOptions(4, null);
+
+        public CloneOptions(int variableThreads, @Nullable Set<Long> taskIdAllowList) {
+            this(variableThreads, taskIdAllowList, StepTimer.NONE);
+        }
 
         public CloneOptions(int variableThreads) {
             this(variableThreads, null);
         }
+
+        /** These options, with {@code timer} running the steps. */
+        public CloneOptions withStepTimer(StepTimer timer) {
+            return new CloneOptions(variableThreads, taskIdAllowList, timer);
+        }
+    }
+
+    /**
+     * Runs {@code body} as {@code step} through {@code timer} and returns its value. A timer that did not run the body
+     * exactly once is refused: the step's value would be missing, or its writes done twice.
+     */
+    static <T> T step(StepTimer timer, CloneStep step, Supplier<T> body) {
+        final List<T> out = new ArrayList<>(1);
+        timer.run(step, () -> out.add(body.get()));
+        if (out.size() != 1) {
+            throw new IllegalStateException("01.958.010 the step timer ran clone step " + step + " " + out.size()
+                    + " time(s), it must run it exactly once");
+        }
+        return out.get(0);
+    }
+
+    /** {@link #step} for a step with no value. */
+    static void stepRun(StepTimer timer, CloneStep step, Runnable body) {
+        step(timer, step, () -> {
+            body.run();
+            return Boolean.TRUE;
+        });
     }
 
     public record CloneResult(
@@ -110,6 +179,7 @@ public class ExecContextCloneService {
     public CloneResult cloneExecContext(Long sourceExecContextId, CloneOptions options) {
         TxUtils.checkTxNotExists();
         long start = System.currentTimeMillis();
+        final StepTimer timer = options.stepTimer();
 
         ExecContextImpl source = execContextRepository.findByIdNullable(sourceExecContextId);
         if (source == null) {
@@ -119,7 +189,7 @@ public class ExecContextCloneService {
         // Stage 1a — copy ExecContext envelope and child rows
         // (041 Phase 21: the whole-ExecContext graph / task-state / variable-state records are gone; the child records
         // are the segment and join records, copied in Stage 1d)
-        ExecContextImpl newEc = cloneTxService.insertNewExecContext(source);
+        ExecContextImpl newEc = step(timer, CloneStep.EC, () -> cloneTxService.insertNewExecContext(source));
         Long newEcId = newEc.id;
 
         // Stage 1b — clone Variable rows in parallel FIRST so the variableIdMap is
@@ -127,26 +197,32 @@ public class ExecContextCloneService {
         // must be rewritten source-EC -> clone-EC). Phase 13.G.5.
         ConcurrentHashMap<Long, Long> variableIdMap = new ConcurrentHashMap<>();
         // 041 Phase 13: the variable-state entries live in the segments
-        Set<Long> sourceVarIds = segmentReadService.referencedVariableIds(sourceExecContextId);
-        cloneVariablesInParallel(sourceVarIds, newEcId, options.variableThreads(), variableIdMap);
+        Set<Long> sourceVarIds = step(timer, CloneStep.VARIABLES, () -> {
+            Set<Long> ids = segmentReadService.referencedVariableIds(sourceExecContextId);
+            cloneVariablesInParallel(ids, newEcId, options.variableThreads(), variableIdMap);
+            return ids;
+        });
 
         // Stage 1c — clone Task rows, build oldTaskId -> newTaskId map. Pass the
         // variableIdMap so TaskParamsYaml.inputs/outputs variable IDs are rewritten
         // into clone-EC space.
         ConcurrentHashMap<Long, Long> taskIdMap = new ConcurrentHashMap<>();
-        List<TaskImpl> allSourceTasks = taskRepository.findByExecContextIdReadOnly(sourceExecContextId);
-        List<TaskImpl> sourceTasks;
-        Set<Long> allowList = options.taskIdAllowList();
-        if (allowList == null) {
-            sourceTasks = allSourceTasks;
-        } else {
-            sourceTasks = new ArrayList<>(allSourceTasks.size());
-            for (TaskImpl t : allSourceTasks) {
-                if (allowList.contains(t.id)) {
-                    sourceTasks.add(t);
+        List<TaskImpl> sourceTasks = step(timer, CloneStep.TASKS_READ, () -> {
+            List<TaskImpl> allSourceTasks = taskRepository.findByExecContextIdReadOnly(sourceExecContextId);
+            List<TaskImpl> selected;
+            Set<Long> allowList = options.taskIdAllowList();
+            if (allowList == null) {
+                selected = allSourceTasks;
+            } else {
+                selected = new ArrayList<>(allSourceTasks.size());
+                for (TaskImpl t : allSourceTasks) {
+                    if (allowList.contains(t.id)) {
+                        selected.add(t);
+                    }
                 }
             }
-        }
+            return selected;
+        });
         // Two-pass clone with PRE-ALLOCATED IDs (Phase 13.G.5):
         //   Pass A — pre-allocate clone-EC task IDs by inserting placeholder rows;
         //            build the complete src→clone taskIdMap.
@@ -156,27 +232,35 @@ public class ExecContextCloneService {
         // to write parentTaskIds, but taskIdMap is built BY writing rows".
         // Doing both passes in REQUIRES_NEW transactions ensures rows committed in
         // pass A are visible to pass B.
-        for (TaskImpl t : sourceTasks) {
-            TaskImpl saved = cloneTxService.preAllocateClonedTask(newEcId);
-            log.info("Phase13.G.5 preAllocateClonedTask: pre-allocated clonedTaskId={} in clonedEC={} (saved.id={}, version={})",
-                saved.id, newEcId, saved.id, saved.version);
-            taskIdMap.put(t.id, saved.id);
-        }
+        stepRun(timer, CloneStep.PRE_ALLOCATE, () -> {
+            for (TaskImpl t : sourceTasks) {
+                TaskImpl saved = cloneTxService.preAllocateClonedTask(newEcId);
+                log.info("Phase13.G.5 preAllocateClonedTask: pre-allocated clonedTaskId={} in clonedEC={} (saved.id={}, version={})",
+                    saved.id, newEcId, saved.id, saved.version);
+                taskIdMap.put(t.id, saved.id);
+            }
+        });
         // Pass B — fill each pre-allocated row with cloned content + rewritten IDs.
-        for (TaskImpl t : sourceTasks) {
-            Long clonedTaskId = taskIdMap.get(t.id);
-            cloneTxService.fillClonedTask(t.id, clonedTaskId, newEcId, variableIdMap, taskIdMap);
-        }
+        stepRun(timer, CloneStep.FILL, () -> {
+            for (TaskImpl t : sourceTasks) {
+                Long clonedTaskId = taskIdMap.get(t.id);
+                cloneTxService.fillClonedTask(t.id, clonedTaskId, newEcId, variableIdMap, taskIdMap);
+            }
+        });
 
         // Stage 1d (041 Phase 13) — copy every segment, one per transaction, then the join
         // records in pages, through the complete Task and Variable id maps.
-        for (Long sourceSegmentId : segmentRepository.findIdsByExecContextId(sourceExecContextId)) {
-            segmentCloneTxService.copySegment(sourceSegmentId, newEcId, taskIdMap, variableIdMap);
-        }
-        List<Long> sourceJoinIds = joinRepository.findIdsByExecContextId(sourceExecContextId);
-        for (int from = 0; from < sourceJoinIds.size(); from += JOIN_PAGE) {
-            segmentCloneTxService.copyJoins(sourceJoinIds.subList(from, Math.min(from + JOIN_PAGE, sourceJoinIds.size())), newEcId, taskIdMap);
-        }
+        stepRun(timer, CloneStep.SEGMENTS, () -> {
+            for (Long sourceSegmentId : segmentRepository.findIdsByExecContextId(sourceExecContextId)) {
+                segmentCloneTxService.copySegment(sourceSegmentId, newEcId, taskIdMap, variableIdMap);
+            }
+        });
+        stepRun(timer, CloneStep.JOINS, () -> {
+            List<Long> sourceJoinIds = joinRepository.findIdsByExecContextId(sourceExecContextId);
+            for (int from = 0; from < sourceJoinIds.size(); from += JOIN_PAGE) {
+                segmentCloneTxService.copyJoins(sourceJoinIds.subList(from, Math.min(from + JOIN_PAGE, sourceJoinIds.size())), newEcId, taskIdMap);
+            }
+        });
 
         // Stage 2 — rewrite references (graph DOT inside YAML envelope, task-state
         // map keys, variable-state JSON). Pass the parsed YAML object to rewriteGraph
@@ -184,7 +268,7 @@ public class ExecContextCloneService {
         // (041 Phase 21: nothing left to rewrite here - the segments were copied with the id maps in Stage 1d)
 
         // Stage 3 — flip CLONING -> FINISHED
-        cloneTxService.finalizeCloneState(newEcId);
+        stepRun(timer, CloneStep.FINALIZE, () -> cloneTxService.finalizeCloneState(newEcId));
 
         long elapsed = System.currentTimeMillis() - start;
         log.info("ExecContext clone complete: source={}, target={}, tasks={}, variables={}, elapsedMs={}",
