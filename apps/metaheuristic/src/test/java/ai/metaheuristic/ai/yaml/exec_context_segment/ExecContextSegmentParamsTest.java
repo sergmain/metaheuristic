@@ -117,7 +117,8 @@ public class ExecContextSegmentParamsTest {
     @Test
     public void test_storedFormIsJsonWithVersionFirst() {
         String json = ExecContextSegmentParamsUtils.BASE_UTILS.toString(sample());
-        assertTrue(json.startsWith("{\"version\":1"), "the stored form must be JSON starting with the version, was: " + json);
+        // before plan 072 Phase 2: assertTrue(json.startsWith("{\"version\":1"), "the stored form must be JSON starting with the version, was: " + json);
+        assertTrue(json.startsWith("{\"version\":2"), "the stored form must be JSON starting with the version, was: " + json);
     }
 
     @Test
@@ -135,5 +136,79 @@ public class ExecContextSegmentParamsTest {
         assertEquals(EnumsApi.TaskExecState.OK, p.states.get(7L));
         assertEquals(EnumsApi.TaskExecState.NONE, p.states.get(8L));
         assertEquals(2, p.triesWasMade.get(8L));
+    }
+
+    // 072 Phase 2: a V1 entry reads as a real Task with no anchor
+    @Test
+    public void test_readsHandWrittenV1_asV2WithNoRefAndNoAnchor() {
+        String json = """
+                {"version":1,"lines":[{"ctx":"1","forkTaskId":null,"tasks":[{"taskId":7,"tag":"terminal"}]},\
+                {"ctx":"1,3#2","forkTaskId":7,"tasks":[{"taskId":8,"tag":null},{"taskId":9,"tag":null}]}],\
+                "states":{},"triesWasMade":{},"variableStates":[]}""";
+        ExecContextSegmentParams p = ExecContextSegmentParamsUtils.BASE_UTILS.to(json);
+        assertNotNull(p);
+        assertEquals(2, p.version);
+        for (ExecContextSegmentParams.Line line : p.lines) {
+            for (ExecContextSegmentParams.Vertex v : line.tasks) {
+                assertFalse(v.ref, "a V1 entry is never a reference, Task #" + v.taskId);
+                assertNull(v.anchor, "a V1 entry carries no anchor, Task #" + v.taskId);
+            }
+        }
+        assertEquals(List.of(8L, 9L), p.lines.get(1).tasks.stream().map(v -> v.taskId).toList());
+    }
+
+    @Test
+    public void test_roundTrip_keepsRefAndAnchor() {
+        ExecContextSegmentParams p = sample();
+        p.lines.get(1).tasks.get(0).ref = true;
+        p.lines.get(1).tasks.get(0).anchor = "reset";
+        p.lines.get(1).tasks.get(1).ref = true;
+
+        ExecContextSegmentParams back = ExecContextSegmentParamsUtils.BASE_UTILS.to(ExecContextSegmentParamsUtils.BASE_UTILS.toString(p));
+        assertNotNull(back);
+        ExecContextSegmentParams.Vertex v4 = back.lines.get(1).tasks.get(0);
+        ExecContextSegmentParams.Vertex v5 = back.lines.get(1).tasks.get(1);
+        assertTrue(v4.ref);
+        assertEquals("reset", v4.anchor);
+        assertTrue(v5.ref);
+        assertNull(v5.anchor);
+        for (ExecContextSegmentParams.Vertex v : back.lines.get(0).tasks) {
+            assertFalse(v.ref, "Task #" + v.taskId);
+            assertNull(v.anchor, "Task #" + v.taskId);
+        }
+    }
+
+    @Test
+    public void test_storedForm_writesRefAndAnchorOnlyWhenSet() {
+        ExecContextSegmentParams p = new ExecContextSegmentParams();
+        ExecContextSegmentParams.Line root = new ExecContextSegmentParams.Line("1", null);
+        root.tasks.add(new ExecContextSegmentParams.Vertex(1L, null));
+        root.tasks.add(new ExecContextSegmentParams.Vertex(2L, null, true, "reset"));
+        p.lines.add(root);
+
+        String json = ExecContextSegmentParamsUtils.BASE_UTILS.toString(p);
+        // a real entry with no anchor writes neither field - only Task #2 carries them
+        assertFalse(json.contains("\"ref\":false"), json);
+        assertEquals(1, json.split("\"ref\"", -1).length - 1, json);
+        assertEquals(1, json.split("\"anchor\"", -1).length - 1, json);
+        assertTrue(json.contains("\"ref\":true"), json);
+        assertTrue(json.contains("\"anchor\":\"reset\""), json);
+    }
+
+    @Test
+    public void test_readsHandWrittenV2() {
+        String json = """
+                {"version":2,"lines":[{"ctx":"1","forkTaskId":null,"tasks":[{"taskId":7,"tag":null,"ref":true,"anchor":"reset"},\
+                {"taskId":8,"tag":"terminal"}]}],"states":{"7":"OK"},"triesWasMade":{},"variableStates":[]}""";
+        ExecContextSegmentParams p = ExecContextSegmentParamsUtils.BASE_UTILS.to(json);
+        assertNotNull(p);
+        ExecContextSegmentParams.Vertex v7 = p.lines.getFirst().tasks.get(0);
+        ExecContextSegmentParams.Vertex v8 = p.lines.getFirst().tasks.get(1);
+        assertTrue(v7.ref);
+        assertEquals("reset", v7.anchor);
+        assertFalse(v8.ref);
+        assertNull(v8.anchor);
+        assertEquals("terminal", v8.tag);
+        assertEquals(EnumsApi.TaskExecState.OK, p.states.get(7L));
     }
 }

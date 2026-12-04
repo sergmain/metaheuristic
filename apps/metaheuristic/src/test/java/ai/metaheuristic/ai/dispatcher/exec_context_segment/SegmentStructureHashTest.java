@@ -84,6 +84,24 @@ public class SegmentStructureHashTest {
                 "task states, tries and variable-state entries are not structure");
     }
 
+    // 072 Phase 2: ref and anchor on a Task entry are not structure
+    @Test
+    public void test_refAndAnchor_leaveTheHashUnchanged() {
+        final SegmentData.Segment seg = segment(segments(SegmentFixtureShapes.DOT_S1), "1,6#1");
+        final ExecContextSegmentParams params = SegmentParamsConverter.params(seg.lines());
+        final String before = SegmentStructureHash.structureHash(SegmentParamsConverter.segment(seg.lineCtxId(), seg.forkTaskId(), params));
+
+        for (ExecContextSegmentParams.Line line : params.lines) {
+            for (ExecContextSegmentParams.Vertex v : line.tasks) {
+                v.ref = true;
+            }
+            line.tasks.getFirst().anchor = "reset";
+        }
+
+        assertEquals(before, SegmentStructureHash.structureHash(SegmentParamsConverter.segment(seg.lineCtxId(), seg.forkTaskId(), params)),
+                "ref and anchor of a Task entry are not structure");
+    }
+
     /** Replaces the lines of the segment at {@code lineCtxId} with {@code change} applied to them. */
     private static List<SegmentData.Segment> changed(List<SegmentData.Segment> segments, String lineCtxId,
                                                      UnaryOperator<List<SegmentData.Line>> change) {

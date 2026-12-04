@@ -28,12 +28,14 @@ import org.jspecify.annotations.NonNull;
 /**
  * V1 of the ExecContextSegmentParams JSON chain, and currently its head: it upgrades V1 straight to the version-less
  * {@link ExecContextSegmentParams}, so {@link #nextUtil()} ends the chain.
+ * 072 Phase 2: superseded - V1 upgrades to {@link ExecContextSegmentParamsV2} (no entry is a reference, none carries an
+ * anchor) and {@link #nextUtil()} is {@link ExecContextSegmentParamsUtilsV2}.
  *
  * <p>Error code prefix: {@code 01.905.} (unique to this class).
  */
 public class ExecContextSegmentParamsUtilsV1
         extends AbstractParamsJsonUtils<
-        ExecContextSegmentParamsV1, ExecContextSegmentParams, Void,
+        ExecContextSegmentParamsV1, ExecContextSegmentParamsV2, ExecContextSegmentParamsUtilsV2,
         Void, Void, Void> {
 
     @Override
@@ -42,13 +44,21 @@ public class ExecContextSegmentParamsUtilsV1
     }
 
     @Override
-    public ExecContextSegmentParams upgradeTo(ExecContextSegmentParamsV1 v1) {
-        ExecContextSegmentParams t = new ExecContextSegmentParams();
+    public ExecContextSegmentParamsV2 upgradeTo(ExecContextSegmentParamsV1 v1) {
+        ExecContextSegmentParamsV2 t = new ExecContextSegmentParamsV2();
         for (ExecContextSegmentParamsV1.LineV1 lineV1 : v1.lines) {
-            ExecContextSegmentParams.Line line = new ExecContextSegmentParams.Line(lineV1.ctx, lineV1.forkTaskId);
+            ExecContextSegmentParamsV2.LineV2 line = new ExecContextSegmentParamsV2.LineV2();
+            line.ctx = lineV1.ctx;
+            line.forkTaskId = lineV1.forkTaskId;
             line.registered = lineV1.registered;
             for (ExecContextSegmentParamsV1.VertexV1 vertexV1 : lineV1.tasks) {
-                line.tasks.add(new ExecContextSegmentParams.Vertex(vertexV1.taskId, vertexV1.tag));
+                ExecContextSegmentParamsV2.VertexV2 v = new ExecContextSegmentParamsV2.VertexV2();
+                v.taskId = vertexV1.taskId;
+                v.tag = vertexV1.tag;
+                // a V1 entry is a real Task with no anchor
+                v.ref = false;
+                v.anchor = null;
+                line.tasks.add(v);
             }
             t.lines.add(line);
         }
@@ -64,8 +74,8 @@ public class ExecContextSegmentParamsUtilsV1
     }
 
     @Override
-    public @Nullable Void nextUtil() {
-        return null;
+    public @Nullable ExecContextSegmentParamsUtilsV2 nextUtil() {
+        return (ExecContextSegmentParamsUtilsV2) ExecContextSegmentParamsUtils.BASE_UTILS.getForVersion(2);
     }
 
     @Override
