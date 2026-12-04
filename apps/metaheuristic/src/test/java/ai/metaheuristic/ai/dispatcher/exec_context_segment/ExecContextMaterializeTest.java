@@ -323,6 +323,30 @@ public class ExecContextMaterializeTest extends PreparingSourceCode {
         assertEquals(owners.id, exact.id);
     }
 
+    /**
+     * 072 Phase 14 (found by RG's acceptance, RgManualRequirementTwoModesTest: 179.120) - a Task of a copy that became real
+     * and was reset re-initializes its inputs by name over its contexts ({@code TaskVariableInitTxService} ->
+     * {@code findVariableInAllInternalContexts(contexts, name, ec)}); a referenced Variable is found there too.
+     */
+    @Test
+    public void test_aReferencedVariable_isFoundOverContextsInTheCopy() {
+        final Long sourceId = runToFinished(ExecContextCloneByReferenceTest.S6_ANCHORED);
+        final Long copyId = cloneService.cloneByReference(sourceId).clonedExecContextId();
+        final String line = resetAnchors(copyId).get(1).lineCtxId();
+        final Variable owners = variables(sourceId).stream().filter(v -> "v1".equals(v.name) && line.equals(v.taskContextId))
+                .findFirst().orElseThrow(() -> new AssertionError("FIXTURE: the source has 'v1' at " + line));
+
+        final Object[] found = variableTxService.findVariableInAllInternalContexts(List.of(line), "v1", copyId);
+
+        assertNotNull(owners);
+        // CT Green-1: the copy has no row of 'v1' - the per-context lookup by the copy's ExecContext id finds nothing
+        // assertNull(found, "CT Green-1: nothing found over the contexts");
+        // 072 Phase 14: the copy's entries name the source's record - found, as (id, filename) like an own row
+        assertNotNull(found, "the referenced 'v1' is found over the contexts");
+        assertEquals(owners.id, found[0], "the source's record");
+        assertEquals(owners.filename, found[1], "its filename");
+    }
+
     /** The Variable ids named {@code name} by the variable-state entries of {@code ecId}'s segments, outputs and inputs. */
     private Set<Long> namedByEntries(Long ecId, String name) {
         final Set<Long> out = new TreeSet<>();
