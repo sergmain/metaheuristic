@@ -90,6 +90,7 @@ public class ExecContextCloneService {
     private final ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentCloneTxService segmentCloneTxService;
     private final ai.metaheuristic.ai.dispatcher.repositories.ExecContextSegmentRepository segmentRepository;
     private final ai.metaheuristic.ai.dispatcher.repositories.ExecContextJoinRepository joinRepository;
+    private final ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextReferenceReadService referenceReadService;
 
     /** Join records copied per transaction (041 Phase 13, decision 3). */
     private static final int JOIN_PAGE = 500;
@@ -324,6 +325,8 @@ public class ExecContextCloneService {
             for (Long sourceSegmentId : segmentRepository.findIdsByExecContextId(sourceExecContextId)) {
                 segmentCloneTxService.copySegmentByReference(sourceSegmentId, newEcId, inputVariableIdMap);
             }
+            // 072 Phase 13: the readers through the entries know the copy has references from now on
+            referenceReadService.markHasReferences(newEcId);
         });
         stepRun(timer, CloneStep.JOINS, () -> {
             final List<Long> sourceJoinIds = joinRepository.findIdsByExecContextId(sourceExecContextId);

@@ -139,7 +139,9 @@ public class BatchResultProcessorTxService {
         // key is name of variable
         Map<String, ExecContextParams.Variable> nameToVar = gatherVars(simpleExecContext.paramsYaml);
         Set<String> varNames = nameToVar.keySet();
-        List<Variable> vars = variableRepository.findByExecContextIdAndNames(simpleExecContext.execContextId, varNames);
+        // 072 Phase 13: was
+        // List<Variable> vars = variableRepository.findByExecContextIdAndNames(simpleExecContext.execContextId, varNames);
+        List<Variable> vars = variableTxService.findByExecContextIdAndNamesThroughEntries(simpleExecContext.execContextId, varNames);
 
         String processedFileTypes = MetaUtils.getValue(taskParamsYaml.task.metas, BATCH_ITEM_PROCESSED_FILE);
         if (S.b(processedFileTypes)) {

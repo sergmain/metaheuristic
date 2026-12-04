@@ -66,6 +66,7 @@ public class ExecContextReconciliationTopLevelService {
     private final ApplicationEventPublisher eventPublisher;
     private final DispatcherParamsTopLevelService dispatcherParamsTopLevelService;
     private final ExecContextReadinessStateService execContextReadinessStateService;
+    private final ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextReferenceReadService referenceReadService;
 
     public ExecContextData.ReconciliationStatus reconcileStates(final Long execContextId) {
         TxUtils.checkTxNotExists();
@@ -97,11 +98,17 @@ public class ExecContextReconciliationTopLevelService {
 
         final Map<Long, TaskApiData.TaskState> states = taskTxService.getExecStateOfTasks(execContextId);
         final Map<Long, TaskQueue.AllocatedTask> allocatedTasks = TaskProviderTopLevelService.getTaskExecStates(execContextId);
+        // 072 Phase 13: a reference has no Task record of this ExecContext by design (its record is its owner's,
+        // terminal and read-only) - not a non-created Task
+        final Set<Long> references = referenceReadService.referenceTaskIds(execContextId);
 
         List<Long> taskIds = new ArrayList<>();
         for (TaskData.TaskWithState tv : vertices) {
 
             TaskApiData.TaskState taskState = states.get(tv.taskId);
+            if (taskState==null && references.contains(tv.taskId)) {
+                continue;
+            }
             if (taskState==null) {
                 status.isNullState.set(true);
             }

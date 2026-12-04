@@ -137,7 +137,9 @@ public class ExecContextTxService {
         ExecContextParams ecpy = ec.getExecContextParamsYaml();
         List<String> processCodes = ExecContextProcessGraphService.getTopologyOfProcesses(ecpy);
 
-        Map<Long, TaskApiData.TaskState> taskStates = taskTxService.getExecStateOfTasks(execContextId);
+        // 072 Phase 13: was
+        // Map<Long, TaskApiData.TaskState> taskStates = taskTxService.getExecStateOfTasks(execContextId);
+        Map<Long, TaskApiData.TaskState> taskStates = taskTxService.getExecStateOfTasksThroughEntries(execContextId);
 
         // Filter out orphan tasks that were removed from the graph (e.g. after task reset)
         // but not yet cleaned up from DB by the Scheduler
