@@ -359,7 +359,7 @@ public class TxSupportForTestingService {
         // 041 Phase 22: the counterpart is the production writer itself - a Task with no parent starts the root line, a
         // Task at a ctx that has a line follows that line's tail (other parents: tails of lines joining it), a Task at a
         // new ctx starts a line forked from its single parent, in the segment of that parent's line
-        segmentTxServiceForTest.addTasks(execContext.id, parentTaskIds, taskIds, initialState, null,
+        segmentTxServiceForTest.addTasks(execContext.id, parentTaskIds, taskIds, initialState, null, null,
                 ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentTxService.SegmentStart.ENCLOSING);
         return OperationStatusRest.OPERATION_STATUS_OK;
     }

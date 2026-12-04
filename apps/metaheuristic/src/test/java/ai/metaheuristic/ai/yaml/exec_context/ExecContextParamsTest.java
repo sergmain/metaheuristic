@@ -50,7 +50,9 @@ public class ExecContextParamsTest {
 
         expy.processes.add(p1);
         expy.processes.add(p2);
-        String sv1 = ExecContextParamsUtils.BASE_UTILS.toStringAsVersion(expy, 1);
+        // 072 Phase 3: V2 is the head, and the chain has no downgrade - a V1 object is written by V1's own utils
+        // before plan 072 Phase 3: String sv1 = ExecContextParamsUtils.BASE_UTILS.toStringAsVersion(expy, 1);
+        String sv1 = ((ExecContextParamsUtilsV1) ExecContextParamsUtils.BASE_UTILS.getForVersion(1)).toString(expy);
 
         ExecContextParams expy1 = ExecContextParamsUtils.BASE_UTILS.to(sv1);
 
@@ -82,10 +84,13 @@ public class ExecContextParamsTest {
                 "proc#1", "proc#1", CommonConsts.TOP_LEVEL_CONTEXT_ID, fd);
         v1.processes.add(pr);
 
-        String sv1 = ExecContextParamsUtils.BASE_UTILS.toStringAsVersion(v1, 1);
+        // before plan 072 Phase 3: String sv1 = ExecContextParamsUtils.BASE_UTILS.toStringAsVersion(v1, 1);
+        String sv1 = ((ExecContextParamsUtilsV1) ExecContextParamsUtils.BASE_UTILS.getForVersion(1)).toString(v1);
         ExecContextParams latest = ExecContextParamsUtils.BASE_UTILS.to(sv1);
 
-        assertEquals(1, latest.version);
+        // before plan 072 Phase 3: assertEquals(1, latest.version);
+        assertEquals(2, latest.version);
+        assertNull(latest.processes.get(0).anchor, "072: a V1 process declares no anchor");
         assertEquals(1, latest.processes.size());
         assertEquals("proc#1", latest.processes.get(0).processCode);
         assertNotNull(latest.groups);

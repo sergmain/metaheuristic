@@ -20,6 +20,8 @@ import ai.metaheuristic.ai.dispatcher.beans.ExecContextImpl;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextCache;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextSyncService;
 import ai.metaheuristic.ai.dispatcher.exec_context_graph.ExecContextGraphSyncService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextAnchor;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextAnchorService;
 import ai.metaheuristic.ai.dispatcher.exec_context_task_state.ExecContextTaskStateSyncService;
 import ai.metaheuristic.ai.utils.TxUtils;
 import ai.metaheuristic.api.EnumsApi;
@@ -43,6 +45,18 @@ public class TaskResetService {
 
     private final ExecContextCache execContextCache;
     private final TaskResetTxService taskResetTxService;
+    private final ExecContextAnchorService anchorService;
+
+    /**
+     * 072 Phase 4: re-executes {@code execContextId} from {@code anchor} - the Task its entry holds in this ExecContext -
+     * as {@link #resetTaskAndExecContext} does from a Task id. An anchor that resolves to nothing is an error
+     * ({@code 01.963.020}).
+     */
+    public void resetFromAnchor(Long execContextId, ExecContextAnchor anchor) {
+        TxUtils.checkTxNotExists();
+        final Long taskId = anchorService.requireTaskId(execContextId, anchor);
+        resetTaskAndExecContext(execContextId, taskId);
+    }
 
     public void resetTaskAndExecContext(Long execContextId, Long taskId) {
         TxUtils.checkTxNotExists();

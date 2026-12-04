@@ -119,7 +119,8 @@ public class TaskProducingService {
         }
         // 041 Phase 7: the Task goes into its ExecContext's segments; the whole-ExecContext graph is no longer written.
         // Top-level production: the first Task starts the root line, every next one follows its parent in that line.
-        segmentTxService.addTasks(execContextId, parentTaskIds, taskWithContexts, targetState, process.tag,
+        // 072 Phase 4: the Task's entry carries the anchor its process declares
+        segmentTxService.addTasks(execContextId, parentTaskIds, taskWithContexts, targetState, process.tag, process.anchor,
                 ExecContextSegmentTxService.SegmentStart.ENCLOSING);
 
         result.status = EnumsApi.TaskProducingStatus.OK;
@@ -244,7 +245,7 @@ public class TaskProducingService {
             }
             List<TaskApiData.TaskWithContext> currTaskIds = List.of(new TaskApiData.TaskWithContext(t.getId(), actualProcessContextId));
             // 041 Phase 7: into the segments, not the whole-ExecContext graph
-            segmentTxService.addTasks(simpleExecContext.execContextId, parentTaskIds, currTaskIds, targetState, p.tag, segmentStart);
+            segmentTxService.addTasks(simpleExecContext.execContextId, parentTaskIds, currTaskIds, targetState, p.tag, p.anchor, segmentStart);
             createdInBlock.put(p.processCode, t.getId());
             if (process.logic == EnumsApi.SourceCodeSubProcessLogic.and) {
                 // Parallel: each subprocess branches from the original parent, collect ALL for downstream linking

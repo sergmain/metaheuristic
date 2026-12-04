@@ -115,7 +115,31 @@ public class SourceCodeGraphLanguageMhsc implements SourceCodeGraphLanguage {
             if (!finishPresent) {
                 addFinishProcess();
             }
+            // DSL v3 (072): one anchor name per line
+            checkUniqueAnchorsPerLine(scg.processes);
+            for (ExecContextParams.Group g : scg.groups) {
+                checkUniqueAnchorsPerLine(g.body);
+            }
             return scg;
+        }
+
+        /**
+         * DSL v3 (072, Phase 3): two processes of one line - the same {@code internalContextId} - must not carry the same
+         * anchor name, so an anchor names one Task of a line at runtime.
+         */
+        static void checkUniqueAnchorsPerLine(List<ExecContextParams.Process> processes) {
+            final Map<String, String> seen = new HashMap<>();
+            for (ExecContextParams.Process p : processes) {
+                if (p.anchor == null) {
+                    continue;
+                }
+                final String key = p.internalContextId + "|" + p.anchor;
+                final String prev = seen.putIfAbsent(key, p.processCode);
+                if (prev != null) {
+                    throw new SourceCodeGraphException("01.564.540 anchor '" + p.anchor + "' is declared by two processes of one line "
+                            + "(internalContextId " + p.internalContextId + "): '" + prev + "' and '" + p.processCode + "'");
+                }
+            }
         }
 
         @Override
@@ -346,6 +370,8 @@ public class SourceCodeGraphLanguageMhsc implements SourceCodeGraphLanguage {
                         process.triesAfterError = Integer.parseInt(pe.triesDecl().INT().getText());
                     } else if (pe.tagDecl() != null) {
                         process.tag = pe.tagDecl().ID().getText();
+                    } else if (pe.anchorDecl() != null) {
+                        process.anchor = pe.anchorDecl().ID().getText();
                     } else if (pe.priorityDecl() != null) {
                         process.priority = parsePriority(pe.priorityDecl());
                     } else if (pe.preFunctionDecl() != null) {
@@ -394,6 +420,8 @@ public class SourceCodeGraphLanguageMhsc implements SourceCodeGraphLanguage {
                         process.triesAfterError = Integer.parseInt(pa.triesDecl().INT().getText());
                     } else if (pa.tagDecl() != null) {
                         process.tag = pa.tagDecl().ID().getText();
+                    } else if (pa.anchorDecl() != null) {
+                        process.anchor = pa.anchorDecl().ID().getText();
                     } else if (pa.priorityDecl() != null) {
                         process.priority = parsePriority(pa.priorityDecl());
                     } else if (pa.nameDecl() != null) {

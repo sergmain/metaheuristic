@@ -23,6 +23,8 @@ import ai.metaheuristic.ai.dispatcher.beans.Variable;
 import ai.metaheuristic.ai.dispatcher.data.InternalFunctionData;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextCache;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextSyncService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextAnchor;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextAnchorService;
 import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentLineCtxService;
 import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentTxService;
 import ai.metaheuristic.ai.dispatcher.exec_context_task_state.ExecContextTaskStateSyncService;
@@ -118,8 +120,12 @@ public class ExecContextGraftService {
 
     /** The stable re-entry data of one graft: the body-root (HEAD) task id and the fresh line ctx.
      *  {@code resetPointTaskId} is the grafted task the caller nominated as its reset entry (by
-     *  function code); null when no reset-point was requested (in-band grafts) or none matched. */
-    public record GraftResult(Long headTaskId, String lineCtxId, List<Long> unwiredTails, @Nullable Long resetPointTaskId) {}
+     *  function code); null when no reset-point was requested (in-band grafts) or none matched.
+     *  072 Phase 4: {@code resetPointAnchor} is the anchor the reset-point Task's entry carries - the anchor its process
+     *  declares ({@code anchor ID}) at the Task's line; null when there is no reset-point Task or its process declares
+     *  none. */
+    public record GraftResult(Long headTaskId, String lineCtxId, List<Long> unwiredTails, @Nullable Long resetPointTaskId,
+                              @Nullable ExecContextAnchor resetPointAnchor) {}
 
     /** The lock-free, tx-free resolve+rebase result shared by the locked public {@link #attachGroup}
      *  path and the in-band dispatcher direct-call path (which already holds the Graph + TaskState
@@ -136,6 +142,7 @@ public class ExecContextGraftService {
     private final TaskResetService taskResetService;
     private final VariableTxService variableTxService;
     private final ExecContextSegmentLineCtxService lineCtxService;
+    private final ExecContextAnchorService anchorService;
 
     /**
      * Graft {@code groupRef}'s body under {@code targetTaskId} in {@code execContextId}, flat, PLACE_NOW.
@@ -222,7 +229,10 @@ public class ExecContextGraftService {
         log.info("830.200 attachGroup {}: grafted flat body under target #{} at ctx {} (head=#{}, {} output(s))",
                 driver, targetTaskId, lineCtxId, headTaskId, outputs.size());
         Long resetPointTaskId = resolveResetPointTaskId(execContextId, createdTaskIds, lineCtxId, resetPointFunctionCode);
-        return new GraftResult(headTaskId, lineCtxId, List.of(), resetPointTaskId);
+        // 072 Phase 4: the reset-point Task's anchor - its line is the graft's line (the reset point is searched there)
+        final ExecContextAnchor resetPointAnchor = resetPointTaskId == null ? null
+                : anchorService.anchorOf(execContextId, resetPointTaskId, lineCtxId);
+        return new GraftResult(headTaskId, lineCtxId, List.of(), resetPointTaskId, resetPointAnchor);
     }
 
     /**
@@ -453,7 +463,7 @@ public class ExecContextGraftService {
         graftTxService.markLineSkippedTx(s.sec(), head, lineCtxId);
         log.info("830.220 in-band graft PLACE_NOW: group '{}' under target #{} at ctx {} (head=#{})",
                 groupName, targetTaskId, lineCtxId, head);
-        return new GraftResult(head, lineCtxId, List.of(), null);
+        return new GraftResult(head, lineCtxId, List.of(), null, null);
     }
 
     /**
@@ -477,7 +487,7 @@ public class ExecContextGraftService {
                 s.sec(), s.ecd(), targetTaskId, lineCtxId, s.rootProcessCode(), inputBindings, unwiredTails);
         log.info("830.240 in-band graft RUN_NOW: group '{}' under target #{} at ctx {} (head=#{}, live PRE_INIT)",
                 groupName, targetTaskId, lineCtxId, head);
-        return new GraftResult(head, lineCtxId, unwiredTails, null);
+        return new GraftResult(head, lineCtxId, unwiredTails, null, null);
     }
 
     /**

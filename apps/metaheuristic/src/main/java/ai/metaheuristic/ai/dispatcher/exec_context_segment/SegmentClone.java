@@ -30,6 +30,9 @@ import java.util.*;
  * its map is replaced, an id absent from it stays as it is. Two differences from that rewrite, both on purpose: every
  * variable-state entry carries the clone's ExecContext id (the record rewrite kept the source's), and tags are kept (the
  * record's DOT rewrite dropped them).
+ *
+ * <p>072 Phase 4: a Task entry keeps its {@code ref} and {@code anchor} - an anchor is the same in every copy, and an entry
+ * that is a reference in the source names a Task outside the source's records, so it is in no map and stays a reference.
  */
 public final class SegmentClone {
 
@@ -54,7 +57,7 @@ public final class SegmentClone {
                     line.forkTaskId == null ? null : remapped(line.forkTaskId, taskIdMap));
             copy.registered = line.registered;
             for (ExecContextSegmentParams.Vertex v : line.tasks) {
-                copy.tasks.add(new ExecContextSegmentParams.Vertex(remapped(v.taskId, taskIdMap), v.tag));
+                copy.tasks.add(new ExecContextSegmentParams.Vertex(remapped(v.taskId, taskIdMap), v.tag, v.ref, v.anchor));
             }
             target.lines.add(copy);
         }

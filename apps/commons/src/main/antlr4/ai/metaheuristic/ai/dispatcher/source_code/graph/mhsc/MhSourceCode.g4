@@ -92,6 +92,7 @@ processElement
     | conditionDecl
     | triesDecl
     | tagDecl
+    | anchorDecl
     | priorityDecl
     | preFunctionDecl
     | postFunctionDecl
@@ -109,6 +110,7 @@ processAttr
     | conditionDecl
     | triesDecl
     | tagDecl
+    | anchorDecl
     | priorityDecl
     | nameDecl
     | paramsDecl
@@ -221,6 +223,11 @@ tagDecl
     : 'tag' ID
     ;
 
+// DSL v3 (072): the anchor mark - a named place in the ExecContext a re-execution starts from
+anchorDecl
+    : 'anchor' ID
+    ;
+
 priorityDecl
     : 'priority' '-'? INT
     ;
@@ -314,8 +321,10 @@ graftAt
 
 // --- Parameterized identifiers ---
 // Supports: simpleId, some{L}, some{L+1}, some.complex.id{L}
+// DSL v3 (072): 'anchor' may start an idRef (a variable or meta key named anchor) but never continues one, so in
+// `-> out1 anchor reset` and `internal mh.nop anchor reset` the idRef ends before the anchor mark
 idRef
-    : idPart+
+    : idPart ( {!"anchor".equals(_input.LT(1).getText())}? idPart )*
     ;
 
 idPart
@@ -334,6 +343,7 @@ keyword
     | 'tries' | 'tag' | 'priority' | 'pre' | 'post' | 'params'
     | 'sequential' | 'parallel' | 'race' | 'template' | 'for' | 'in'
     | 'group' | 'reset-point' | 'graft'
+    | 'anchor'
     | 'internal' | 'type' | 'description' | 'ext' | 'nullable' | 'array' | 'parentContext' | 'sourcing'
     | 'on' | 'off' | 'omitInline' | 'cacheMeta'
     | 'normal' | 'always'

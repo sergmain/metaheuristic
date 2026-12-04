@@ -98,18 +98,21 @@ public class ExecContextSegmentTxService {
     /**
      * Adds newly created Tasks, each with the same parents - the segment counterpart of adding vertices and edges to the
      * whole-ExecContext graph and setting their state.
+     *
+     * @param anchor 072 Phase 4: the anchor name the Tasks' process declares ({@code Process.anchor}), written on each
+     *               Task's entry; null when the process declares none
      */
     @Transactional
     public void addTasks(Long execContextId, List<Long> parentTaskIds, List<TaskApiData.TaskWithContext> tasks,
-                         EnumsApi.TaskExecState state, @Nullable String tag, SegmentStart start) {
+                         EnumsApi.TaskExecState state, @Nullable String tag, @Nullable String anchor, SegmentStart start) {
         TxUtils.checkTxExists();
         for (TaskApiData.TaskWithContext t : tasks) {
-            addTask(execContextId, parentTaskIds, t.taskId, t.taskContextId, state, tag, start);
+            addTask(execContextId, parentTaskIds, t.taskId, t.taskContextId, state, tag, anchor, start);
         }
     }
 
     private void addTask(Long execContextId, List<Long> parentTaskIds, Long taskId, String ctx,
-                         EnumsApi.TaskExecState state, @Nullable String tag, SegmentStart start) {
+                         EnumsApi.TaskExecState state, @Nullable String tag, @Nullable String anchor, SegmentStart start) {
         final ExecContextSegment owning = findSegmentOfCtx(execContextId, ctx);
         if (owning != null) {
             final ExecContextSegmentParams p = owning.getExecContextSegmentParams();
@@ -123,7 +126,7 @@ public class ExecContextSegmentTxService {
                     throw new IllegalStateException("01.913.020 Task #" + taskId + " at ctx " + ctx + " of ExecContext #"
                             + execContextId + " must follow the line's tail #" + tail + ", its parents are " + parentTaskIds);
                 }
-                line.tasks.add(new ExecContextSegmentParams.Vertex(taskId, tag));
+                line.tasks.add(new ExecContextSegmentParams.Vertex(taskId, tag, false, anchor));
                 p.states.put(taskId, state);
                 save(owning, p);
                 registerJoinedLines(execContextId, taskId, parentTaskIds.stream().filter(id -> !tail.equals(id)).distinct().toList());
@@ -136,7 +139,7 @@ public class ExecContextSegmentTxService {
                 throw new IllegalStateException("01.913.030 Task #" + taskId + " has no parent, so it starts the root line, "
                         + "but its ctx is " + ctx + ", ExecContext #" + execContextId);
             }
-            createSegment(execContextId, ctx, null, taskId, tag, state, null);
+            createSegment(execContextId, ctx, null, taskId, tag, anchor, state, null);
             return;
         }
         if (parentTaskIds.size() != 1) {
@@ -145,7 +148,7 @@ public class ExecContextSegmentTxService {
         }
         final Long fork = parentTaskIds.getFirst();
         if (start instanceof SegmentStart.Own own) {
-            createSegment(execContextId, ctx, fork, taskId, tag, state, own.presetSegmentId());
+            createSegment(execContextId, ctx, fork, taskId, tag, anchor, state, own.presetSegmentId());
             return;
         }
         final String forkCtx = ctxOf(fork);
@@ -161,7 +164,7 @@ public class ExecContextSegmentTxService {
                     + ", ExecContext #" + execContextId);
         }
         final ExecContextSegmentParams.Line line = new ExecContextSegmentParams.Line(ctx, fork);
-        line.tasks.add(new ExecContextSegmentParams.Vertex(taskId, tag));
+        line.tasks.add(new ExecContextSegmentParams.Vertex(taskId, tag, false, anchor));
         p.lines.add(line);
         p.states.put(taskId, state);
         save(owner, p);
@@ -284,7 +287,7 @@ public class ExecContextSegmentTxService {
     }
 
     private void createSegment(Long execContextId, String ctx, @Nullable Long fork, Long taskId, @Nullable String tag,
-                               EnumsApi.TaskExecState state, @Nullable Long presetSegmentId) {
+                               @Nullable String anchor, EnumsApi.TaskExecState state, @Nullable Long presetSegmentId) {
         final ExecContextSegment s = new ExecContextSegment();
         s.id = presetSegmentId != null ? presetSegmentId : idService.allocate();
         s.execContextId = execContextId;
@@ -293,7 +296,7 @@ public class ExecContextSegmentTxService {
         s.createdOn = System.currentTimeMillis();
         final ExecContextSegmentParams p = new ExecContextSegmentParams();
         final ExecContextSegmentParams.Line line = new ExecContextSegmentParams.Line(ctx, fork);
-        line.tasks.add(new ExecContextSegmentParams.Vertex(taskId, tag));
+        line.tasks.add(new ExecContextSegmentParams.Vertex(taskId, tag, false, anchor));
         p.lines.add(line);
         p.states.put(taskId, state);
         save(s, p);

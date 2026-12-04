@@ -110,8 +110,10 @@ public class ExecContextParamsV1SourcingShapeTest {
     @Test
     public void test_versionIsOne() {
         final ExecContextParamsV1 v1 = loadStoredV1();
-        assertEquals(1, v1.version, "V1 is the head of the JSON chain");
-        assertEquals(1, new ExecContextParams().version);
+        // before plan 072 Phase 3: assertEquals(1, v1.version, "V1 is the head of the JSON chain");
+        // before plan 072 Phase 3: assertEquals(1, new ExecContextParams().version);
+        assertEquals(1, v1.version, "V1 is the first version of the JSON chain");
+        assertEquals(2, new ExecContextParams().version, "072 Phase 3: V2 (DSL v3, Process.anchor) is the head of the JSON chain");
     }
 
     @Test
