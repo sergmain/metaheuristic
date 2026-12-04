@@ -33,6 +33,9 @@ import java.util.*;
  *
  * <p>072 Phase 4: a Task entry keeps its {@code ref} and {@code anchor} - an anchor is the same in every copy, and an entry
  * that is a reference in the source names a Task outside the source's records, so it is in no map and stays a reference.
+ *
+ * <p>072 Phase 11: {@link #reference} - the params of a copy BY REFERENCE: no id changes but the ExecContext-level input
+ * Variables the copy owns, every Task entry a reference.
  */
 public final class SegmentClone {
 
@@ -69,6 +72,47 @@ public final class SegmentClone {
         return target;
     }
 
+    /**
+     * 072 Phase 11 - a copy of {@code source} by reference (072 decisions 2.1.1, 2.1.2): the same lines (ctx, fork, the
+     * {@code registered} flag), the same Task ids with their tags and anchors, every Task entry marked {@code ref}; the same
+     * states and tries. A variable-state entry keeps its Task id, its ExecContext id and its Variable ids (2.2.9) - the
+     * owner's - but for the ExecContext-level input Variables the copy owns ({@code inputVariableIdMap}, 2.2.7): a Task of
+     * the copy, and a copy of the copy, must read the copy's own inputs.
+     */
+    public static ExecContextSegmentParams reference(ExecContextSegmentParams source, Map<Long, Long> inputVariableIdMap) {
+        final ExecContextSegmentParams target = new ExecContextSegmentParams();
+        for (ExecContextSegmentParams.Line line : source.lines) {
+            final ExecContextSegmentParams.Line copy = new ExecContextSegmentParams.Line(line.ctx, line.forkTaskId);
+            copy.registered = line.registered;
+            for (ExecContextSegmentParams.Vertex v : line.tasks) {
+                copy.tasks.add(new ExecContextSegmentParams.Vertex(v.taskId, v.tag, true, v.anchor));
+            }
+            target.lines.add(copy);
+        }
+        target.states.putAll(source.states);
+        target.triesWasMade.putAll(source.triesWasMade);
+        for (ExecContextApiData.VariableState e : source.variableStates) {
+            target.variableStates.add(referenceEntry(e, inputVariableIdMap));
+        }
+        return target;
+    }
+
+    /**
+     * 072 Phase 11 - the Variable ids an input of the entries refers to and no entry lists as an output: the candidates
+     * for the ExecContext-level inputs (2.2.7). A splitter's dynamic Variable is one too - it is read by its line's Tasks
+     * and declared by no output - so the caller keeps only those of the top-level context.
+     */
+    public static Set<Long> inputOnlyVariableIds(Collection<ExecContextApiData.VariableState> entries) {
+        final Set<Long> inputs = new TreeSet<>();
+        final Set<Long> outputs = new TreeSet<>();
+        for (ExecContextApiData.VariableState e : entries) {
+            addIds(e.inputs, inputs);
+            addIds(e.outputs, outputs);
+        }
+        inputs.removeAll(outputs);
+        return inputs;
+    }
+
     /** Every Variable id an input or output of the entries refers to - what the clone copies (decision 15: as today). */
     public static Set<Long> referencedVariableIds(Collection<ExecContextApiData.VariableState> entries) {
         final Set<Long> ids = new TreeSet<>();
@@ -101,6 +145,20 @@ public final class SegmentClone {
         c.functionCode = e.functionCode;
         c.inputs = infos(e.inputs, variableIdMap);
         c.outputs = infos(e.outputs, variableIdMap);
+        return c;
+    }
+
+    /** 072 Phase 11 - {@link #entry} of a copy by reference: the owner's Task id and ExecContext id kept. */
+    private static ExecContextApiData.VariableState referenceEntry(ExecContextApiData.VariableState e, Map<Long, Long> inputVariableIdMap) {
+        final ExecContextApiData.VariableState c = new ExecContextApiData.VariableState();
+        c.taskId = e.taskId;
+        c.processorId = e.processorId;
+        c.execContextId = e.execContextId;
+        c.taskContextId = e.taskContextId;
+        c.process = e.process;
+        c.functionCode = e.functionCode;
+        c.inputs = infos(e.inputs, inputVariableIdMap);
+        c.outputs = infos(e.outputs, inputVariableIdMap);
         return c;
     }
 

@@ -72,6 +72,9 @@ import java.util.function.Supplier;
  * <p>Each step of a clone ({@link CloneStep}) runs through the caller's {@link StepTimer} ({@link CloneOptions}) - a
  * hook that lets a caller time the steps without this service knowing how they are recorded; none by default.
  *
+ * <p>072-EC-REFERENCE-CLONE-AND-ANCHORS-PLAN Phase 11: {@link #cloneByReference} - a copy with no Task record, its Task
+ * entries references to the source's (or, for an entry that is a reference in the source, its owner's) records.
+ *
  * <p>Error code prefix: {@code 01.958.} (unique to this class).
  */
 @Service
@@ -276,6 +279,65 @@ public class ExecContextCloneService {
 
         return new CloneResult(newEcId, sourceTasks.size(), sourceVarIds.size(), elapsed,
                 java.util.Map.copyOf(taskIdMap), java.util.Map.copyOf(variableIdMap), sourceExecContextId);
+    }
+
+    /** {@link #cloneByReference(Long, CloneOptions)} with {@link CloneOptions#DEFAULTS}. */
+    public CloneResult cloneByReference(Long sourceExecContextId) {
+        return cloneByReference(sourceExecContextId, CloneOptions.DEFAULTS);
+    }
+
+    /**
+     * 072 Phase 11 - copies ExecContext {@code sourceExecContextId} BY REFERENCE (decisions 2.1.1, 2.1.2): a new
+     * ExecContext with copies of the source's segment and join records and no Task record. Every Task entry of the copy is
+     * a reference ({@code ref}) to the record the source's entry names, and the Variables of a reference Task are its
+     * owner's. The ExecContext-level input Variables (2.2.7: no variable-state entry lists them as an output, and they live
+     * in the top-level context) are copied as the copy's own - blobs shared, as {@link ExecContextCloneTxService#insertNewVariable}
+     * does - and the copy's variable-state entries name the copies. The segments keep their ids, forks, anchors and
+     * structure hashes; the join records keep their join Task ids.
+     *
+     * <p>Steps through the options' {@link StepTimer}: EC, VARIABLES, SEGMENTS, JOINS, FINALIZE. {@code taskIdAllowList}
+     * has no meaning here and is ignored.
+     *
+     * @return the result with {@code taskCount} 0 and an empty {@code taskIdMap}; {@code variableIdMap} holds the
+     *         ExecContext-level inputs, source id -> the copy's id
+     */
+    public CloneResult cloneByReference(Long sourceExecContextId, CloneOptions options) {
+        TxUtils.checkTxNotExists();
+        final long start = System.currentTimeMillis();
+        final StepTimer timer = options.stepTimer();
+
+        final ExecContextImpl source = execContextRepository.findByIdNullable(sourceExecContextId);
+        if (source == null) {
+            throw new IllegalArgumentException("01.958.020 Source ExecContext not found: " + sourceExecContextId);
+        }
+        final ExecContextImpl newEc = step(timer, CloneStep.EC, () -> cloneTxService.insertNewExecContext(source));
+        final Long newEcId = newEc.id;
+
+        final ConcurrentHashMap<Long, Long> inputVariableIdMap = new ConcurrentHashMap<>();
+        final Set<Long> inputVarIds = step(timer, CloneStep.VARIABLES, () -> {
+            final Set<Long> ids = cloneTxService.topLevelVariableIds(segmentReadService.inputOnlyVariableIds(sourceExecContextId));
+            cloneVariablesInParallel(ids, newEcId, options.variableThreads(), inputVariableIdMap);
+            return ids;
+        });
+
+        stepRun(timer, CloneStep.SEGMENTS, () -> {
+            for (Long sourceSegmentId : segmentRepository.findIdsByExecContextId(sourceExecContextId)) {
+                segmentCloneTxService.copySegmentByReference(sourceSegmentId, newEcId, inputVariableIdMap);
+            }
+        });
+        stepRun(timer, CloneStep.JOINS, () -> {
+            final List<Long> sourceJoinIds = joinRepository.findIdsByExecContextId(sourceExecContextId);
+            for (int from = 0; from < sourceJoinIds.size(); from += JOIN_PAGE) {
+                segmentCloneTxService.copyJoins(sourceJoinIds.subList(from, Math.min(from + JOIN_PAGE, sourceJoinIds.size())), newEcId, java.util.Map.of());
+            }
+        });
+        stepRun(timer, CloneStep.FINALIZE, () -> cloneTxService.finalizeCloneState(newEcId));
+
+        final long elapsed = System.currentTimeMillis() - start;
+        log.info("01.958.030 ExecContext #{} copied by reference to #{}: {} input variable(s), elapsedMs={}",
+                sourceExecContextId, newEcId, inputVarIds.size(), elapsed);
+        return new CloneResult(newEcId, 0, inputVarIds.size(), elapsed,
+                java.util.Map.of(), java.util.Map.copyOf(inputVariableIdMap), sourceExecContextId);
     }
 
     private void cloneVariablesInParallel(Set<Long> sourceVarIds, Long newEcId,
