@@ -150,14 +150,6 @@ public class ExecContextReferenceReadService {
         return referencedVariables(execContextId, names::contains);
     }
 
-    /**
-     * {@link #referencedVariables(Long, Collection)} for every name - all the records of another ExecContext a copy by
-     * reference reads (RG hashes them into a snapshot's manifest beside the copy's own).
-     */
-    public List<Variable> referencedVariables(Long execContextId) {
-        return referencedVariables(execContextId, name -> true);
-    }
-
     private List<Variable> referencedVariables(Long execContextId, java.util.function.Predicate<String> named) {
         if (!hasReferences(execContextId)) {
             return List.of();
