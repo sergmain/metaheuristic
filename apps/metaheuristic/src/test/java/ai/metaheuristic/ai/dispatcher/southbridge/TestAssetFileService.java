@@ -86,7 +86,9 @@ public class TestAssetFileService {
             // All 12 collaborators are null; safe because the only overridden method
             // never touches them, and any unstubbed call would NPE — see class javadoc.
             // 041 Phase 21: VariableTxService lost three whole-ExecContext record collaborators (12 -> 9)
-            super(null, null, null, null, null, null, null, null, null);
+            // 072 Phase 12: + ExecContextMaterializeTxService (9 -> 10)
+            // super(null, null, null, null, null, null, null, null, null);
+            super(null, null, null, null, null, null, null, null, null, null);
             this.observedFile = observedFile;
         }
 

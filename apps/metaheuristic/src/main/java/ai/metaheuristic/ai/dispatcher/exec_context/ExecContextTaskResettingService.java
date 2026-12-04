@@ -141,6 +141,9 @@ public class ExecContextTaskResettingService {
             execContext.state = EnumsApi.ExecContextState.ERROR.code;
             return null;
         }
+        // 072 Phase 12 (2.2.10): a record of another ExecContext is a reference in this one - it becomes real before a
+        // reset writes it (TaskResetTxService does that), never written in place
+        ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextMaterializeTxService.checkOwnRecord(execContext.id, task);
 
         TaskParamsYaml taskParams = task.getTaskParamsYaml();
         final ExecContextParams.Process process = execContext.getExecContextParamsYaml().findProcess(taskParams.task.processCode);
@@ -170,7 +173,8 @@ public class ExecContextTaskResettingService {
         taskParams.task.outputs.forEach(o -> o.uploaded = false);
         task.updateParams(taskParams);
 
-        taskTxService.save(task);
+        // 072 Phase 12: was taskTxService.save(task);
+        taskTxService.save(task, execContext.id);
         for (TaskParamsYaml.OutputVariable output : taskParams.task.outputs) {
             if (output.context== EnumsApi.VariableContext.global) {
                 throw new CommonRollbackException("155.200 (output.context== EnumsApi.VariableContext.global)", EnumsApi.OperationStatus.ERROR);
