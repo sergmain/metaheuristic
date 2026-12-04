@@ -65,6 +65,7 @@ public class SegmentCloneTest extends PreparingSourceCode {
     @Autowired private ExecContextSegmentRepository segmentRepository;
     @Autowired private ExecContextJoinRepository joinRepository;
     @Autowired private ExecContextSegmentReadService segmentReadService;
+    @Autowired private ai.metaheuristic.ai.dispatcher.repositories.TaskRepository taskRepository;
 
     @Override
     public SourceCodeUriAndLang getSourceCodeAndLang() {
@@ -93,7 +94,25 @@ public class SegmentCloneTest extends PreparingSourceCode {
     }
 
     private Map<Long, String> keyById(Long ecId) {
-        return support.rows(ecId).stream().collect(Collectors.toMap(ExecContextBaselineSupport.TaskRow::id, ExecContextBaselineSupport.TaskRow::key));
+        // 072 Phase 15: was - the ExecContext's own Task rows; a copy by reference has none, so the keys are read through
+        // its graph (for a source the same Tasks):
+        // return support.rows(ecId).stream().collect(Collectors.toMap(ExecContextBaselineSupport.TaskRow::id, ExecContextBaselineSupport.TaskRow::key));
+        final Map<Long, String> m = new HashMap<>();
+        for (Long id : segmentReadService.graph(ecId).nodes().keySet()) {
+            final ai.metaheuristic.ai.dispatcher.beans.TaskImpl t = taskRepository.findByIdReadOnly(id);
+            if (t != null) {
+                final ai.metaheuristic.commons.yaml.task.TaskParamsYaml tpy = t.getTaskParamsYaml();
+                m.put(id, tpy.task.processCode + "@" + tpy.task.taskContextId);
+            }
+        }
+        return m;
+    }
+
+    /** 072 Phase 15: a copy by reference keeps every Task id - the Task-id map of the copying clone is the identity. */
+    private Map<Long, Long> identityOverGraph(Long ecId) {
+        final Map<Long, Long> m = new HashMap<>();
+        segmentReadService.graph(ecId).nodes().keySet().forEach(id -> m.put(id, id));
+        return m;
     }
 
     /** Join records as {@code joinKey: registered/finished/dead closed=...}, sorted. */
@@ -127,9 +146,12 @@ public class SegmentCloneTest extends PreparingSourceCode {
     @Test
     public void test_S6_clone_segmentsAndJoinsCopiedWithRemappedIds() {
         final Long sourceId = runToFinished(SegmentFixtureShapes.S6);
-        final ExecContextCloneService.CloneResult cr = execContextCloneService.cloneExecContext(sourceId);
+        // 072 Phase 15: was execContextCloneService.cloneExecContext(sourceId) - the copying clone is removed
+        final ExecContextCloneService.CloneResult cr = execContextCloneService.cloneByReference(sourceId);
         final Long cloneId = cr.clonedExecContextId();
-        final Map<Long, Long> map = cr.taskIdMap();
+        // 072 Phase 15: was final Map<Long, Long> map = cr.taskIdMap(); - a copy by reference keeps the Task ids
+        assertEquals(Map.of(), cr.taskIdMap());
+        final Map<Long, Long> map = identityOverGraph(sourceId);
 
         final Map<String, ExecContextSegment> source = segmentsByCtx(sourceId);
         final Map<String, ExecContextSegment> clone = segmentsByCtx(cloneId);
@@ -163,7 +185,9 @@ public class SegmentCloneTest extends PreparingSourceCode {
             for (int i = 0; i < sp.variableStates.size(); i++) {
                 final ExecContextApiData.VariableState se = sp.variableStates.get(i);
                 final ExecContextApiData.VariableState ce = cp.variableStates.get(i);
-                assertEquals(cloneId, ce.execContextId, ctx + ": every entry carries the clone's ExecContext id");
+                // 072 Phase 15: was assertEquals(cloneId, ce.execContextId, ctx + ": every entry carries the clone's ExecContext id");
+                // a reference's entry keeps its owner's ExecContext id (2.2.9)
+                assertEquals(se.execContextId, ce.execContextId, ctx + ": every entry keeps its owner's ExecContext id");
                 assertEquals(map.get(se.taskId), ce.taskId, ctx + ": entry Task mapped");
             }
         }
@@ -182,10 +206,12 @@ public class SegmentCloneTest extends PreparingSourceCode {
         final Map<String, ExecContextSegment> source = segmentsByCtx(sourceId);
         final List<Long> clones = new ArrayList<>();
         for (int round = 1; round <= 2; round++) {
-            final ExecContextCloneService.CloneResult cr = execContextCloneService.cloneExecContext(sourceId);
+            // 072 Phase 15: was execContextCloneService.cloneExecContext(sourceId) - the copying clone is removed
+            final ExecContextCloneService.CloneResult cr = execContextCloneService.cloneByReference(sourceId);
             clones.add(cr.clonedExecContextId());
             final Map<Long, Long> inverse = new HashMap<>();
-            cr.taskIdMap().forEach((from, to) -> inverse.put(to, from));
+            // 072 Phase 15: was cr.taskIdMap().forEach((from, to) -> inverse.put(to, from)); - a copy keeps the Task ids
+            inverse.putAll(identityOverGraph(cr.clonedExecContextId()));
             final Map<String, ExecContextSegment> clone = segmentsByCtx(cr.clonedExecContextId());
             assertEquals(source.keySet(), clone.keySet(), "clone " + round + ": same segments");
             for (Map.Entry<String, ExecContextSegment> en : clone.entrySet()) {
@@ -209,7 +235,8 @@ public class SegmentCloneTest extends PreparingSourceCode {
         final String items = IntStream.rangeClosed(1, lines).mapToObj(i -> "L" + i).collect(Collectors.joining("\n"));
         final SegmentFixtureShapes.Shape many = new SegmentFixtureShapes.Shape("S1x" + lines, SegmentFixtureShapes.S1.mhsc(), items);
         final Long sourceId = runToFinished(many);
-        final ExecContextCloneService.CloneResult cr = execContextCloneService.cloneExecContext(sourceId);
+        // 072 Phase 15: was execContextCloneService.cloneExecContext(sourceId) - the copying clone is removed
+        final ExecContextCloneService.CloneResult cr = execContextCloneService.cloneByReference(sourceId);
         final Long cloneId = cr.clonedExecContextId();
         assertEquals(EnumsApi.ExecContextState.FINISHED, support.state(cloneId), "the clone is FINISHED");
         assertEquals(1 + lines, segmentsByCtx(cloneId).size(), "the root segment and one per grafted line");

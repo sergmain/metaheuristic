@@ -37,6 +37,7 @@ import org.springframework.test.context.ActiveProfiles;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -85,16 +86,24 @@ public class ExecContextCloneStepsTest extends PreparingSourceCode {
         });
 
         // act
-        ExecContextCloneService.CloneResult result = cloneService.cloneExecContext(sourceId, options);
+        // 072 Phase 15: was cloneService.cloneExecContext(sourceId, options) - the copying clone is removed
+        ExecContextCloneService.CloneResult result = cloneService.cloneByReference(sourceId, options);
 
-        assertEquals(Arrays.asList(CloneStep.values()), seen, "every step of the clone once, in the declared order");
+        // 072 Phase 15: was - every CloneStep, the copying clone's TASKS_READ / PRE_ALLOCATE / FILL included:
+        // assertEquals(Arrays.asList(CloneStep.values()), seen, "every step of the clone once, in the declared order");
+        assertEquals(List.of(CloneStep.EC, CloneStep.VARIABLES, CloneStep.SEGMENTS, CloneStep.JOINS, CloneStep.FINALIZE), seen,
+                "every step of a copy by reference once, in the declared order");
         assertEquals(List.of(), notOnCaller, "the timer is called on the caller's thread");
 
         // the clone itself is the one a clone with no timer makes
         assertNotEquals(sourceId, result.clonedExecContextId());
-        assertEquals(sourceTaskCount, result.taskCount());
-        assertEquals(sourceTaskCount, taskRepository.findByExecContextIdReadOnly(result.clonedExecContextId()).size());
-        assertEquals(sourceTaskCount, result.taskIdMap().size());
+        // 072 Phase 15: was - the copying clone wrote one Task row per source Task:
+        // assertEquals(sourceTaskCount, result.taskCount());
+        // assertEquals(sourceTaskCount, taskRepository.findByExecContextIdReadOnly(result.clonedExecContextId()).size());
+        // assertEquals(sourceTaskCount, result.taskIdMap().size());
+        assertEquals(0L, result.taskCount(), "a copy by reference has no Task row");
+        assertEquals(0, taskRepository.findByExecContextIdReadOnly(result.clonedExecContextId()).size());
+        assertEquals(Map.of(), result.taskIdMap());
         ExecContextImpl clone = execContextRepository.findByIdNullable(result.clonedExecContextId());
         assertNotNull(clone);
         assertEquals(EnumsApi.ExecContextState.FINISHED.code, clone.state, "the clone went CLONING -> FINISHED");

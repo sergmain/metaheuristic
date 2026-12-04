@@ -84,6 +84,8 @@ public class ExecContextBaselineCloneTest extends PreparingSourceCode {
     @Autowired private ExecContextGraftService execContextGraftService;
     @Autowired private ExecContextCloneService execContextCloneService;
     @Autowired private VariableRepository variableRepository;
+    @Autowired private ExecContextSegmentReadService segmentReadService;
+    @Autowired private ai.metaheuristic.ai.dispatcher.repositories.TaskRepository taskRepository;
 
     private static final String S1_WITH_GRAFT_CLONE = """
             cloneState=FINISHED
@@ -208,9 +210,13 @@ public class ExecContextBaselineCloneTest extends PreparingSourceCode {
         final String sourceTasks = ExecContextBaselineSupport.describeRows(normalized(support.rows(sourceId), outOfBandLineCtx));
         final String sourceVariables = describeVariables(sourceId);
 
-        final ExecContextCloneService.CloneResult cr = execContextCloneService.cloneExecContext(sourceId);
+        // 072 Phase 15: was execContextCloneService.cloneExecContext(sourceId) - the copying clone is removed
+        final ExecContextCloneService.CloneResult cr = execContextCloneService.cloneByReference(sourceId);
         final Long cloneId = cr.clonedExecContextId();
-        final List<ExecContextBaselineSupport.TaskRow> cloneRows = normalized(support.rows(cloneId), outOfBandLineCtx);
+        // 072 Phase 15: was normalized(support.rows(cloneId), outOfBandLineCtx) - the clone's own Task rows; a copy by
+        // reference has none, its Tasks are the source's records its graph names
+        assertTrue(support.rows(cloneId).isEmpty(), "a copy by reference has no Task row");
+        final List<ExecContextBaselineSupport.TaskRow> cloneRows = normalized(graphRows(cloneId), outOfBandLineCtx);
 
         assertEquals(sourceTasks, ExecContextBaselineSupport.describeRows(cloneRows),
                 "the multiset of (process code, ctx, exec state) must be equal in source and clone");
@@ -219,8 +225,12 @@ public class ExecContextBaselineCloneTest extends PreparingSourceCode {
         String resetPoint = "none";
         if (resetPointTaskId != null) {
             final String sourceKey = keyOf(normalized(support.rows(sourceId), outOfBandLineCtx), resetPointTaskId);
-            final Long cloneResetPointId = cr.taskIdMap().get(resetPointTaskId);
-            assertNotNull(cloneResetPointId, "the reset point Task #" + resetPointTaskId + " must be in the clone's task-id map");
+            // 072 Phase 15: was - the copying clone's task-id map:
+            // final Long cloneResetPointId = cr.taskIdMap().get(resetPointTaskId);
+            // assertNotNull(cloneResetPointId, "the reset point Task #" + resetPointTaskId + " must be in the clone's task-id map");
+            // in a copy by reference the reset point is the same Task id, a vertex of the copy's graph
+            final Long cloneResetPointId = cloneRows.stream().anyMatch(r -> r.id().equals(resetPointTaskId)) ? resetPointTaskId : null;
+            assertNotNull(cloneResetPointId, "the reset point Task #" + resetPointTaskId + " must be a vertex of the copy's graph");
             resetPoint = keyOf(cloneRows, cloneResetPointId);
             assertEquals(sourceKey, resetPoint, "the reset point must map to the same (process code, ctx) in the clone");
         }
@@ -258,6 +268,23 @@ public class ExecContextBaselineCloneTest extends PreparingSourceCode {
                 .map(r -> lineCtxId.equals(r.ctx()) ? new ExecContextBaselineSupport.TaskRow(r.id(), r.processCode(), NEW_LINE, r.state()) : r)
                 .sorted(Comparator.comparing(ExecContextBaselineSupport.TaskRow::key).thenComparing(ExecContextBaselineSupport.TaskRow::id))
                 .toList();
+    }
+
+    /**
+     * 072 Phase 15: the Tasks of {@code execContextId}'s graph as (id, process code, ctx, exec state) - in a copy by
+     * reference the source's records - sorted as {@code support.rows} sorts.
+     */
+    private List<ExecContextBaselineSupport.TaskRow> graphRows(Long execContextId) {
+        final List<ExecContextBaselineSupport.TaskRow> rows = new ArrayList<>();
+        for (Long id : segmentReadService.graph(execContextId).nodes().keySet()) {
+            final ai.metaheuristic.ai.dispatcher.beans.TaskImpl t = taskRepository.findByIdReadOnly(id);
+            assertNotNull(t, "Task #" + id + " of the graph has a record");
+            final ai.metaheuristic.commons.yaml.task.TaskParamsYaml tpy = t.getTaskParamsYaml();
+            rows.add(new ExecContextBaselineSupport.TaskRow(t.id, tpy.task.processCode, tpy.task.taskContextId,
+                    EnumsApi.TaskExecState.from(t.execState)));
+        }
+        rows.sort(java.util.Comparator.comparing(ExecContextBaselineSupport.TaskRow::key).thenComparing(ExecContextBaselineSupport.TaskRow::id));
+        return rows;
     }
 
     /** One line per Variable of the ExecContext: {@code name@ctx=SET|NULL|NOT_INITED}, sorted. */

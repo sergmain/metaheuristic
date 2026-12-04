@@ -114,8 +114,9 @@ public class ExecContextCloneVariableTimingTest extends PreparingSourceCode {
         long wallStart = System.currentTimeMillis();
         ExecContextCloneService.CloneResult result = assertTimeoutPreemptively(
                 Duration.ofSeconds(5),
-                () -> cloneService.cloneExecContext(sourceId),
-                () -> "cloneExecContext(" + sourceId + ") with " + variableCount
+                // 072 Phase 15: was cloneService.cloneExecContext(sourceId) - the copying clone is removed
+                () -> cloneService.cloneByReference(sourceId),
+                () -> "cloneByReference(" + sourceId + ") with " + variableCount
                         + " variables did not finish within 5s — a blocking hang, not slow I/O");
         long wallElapsed = System.currentTimeMillis() - wallStart;
 
@@ -157,7 +158,9 @@ public class ExecContextCloneVariableTimingTest extends PreparingSourceCode {
                 outs.add(new ExecContextApiData.VariableInfo(
                         saved.id, v.name, EnumsApi.VariableContext.local, ".txt"));
             }
-            state.outputs = outs;
+            // 072 Phase 15 (fixture): was state.outputs = outs; - a copy by reference copies the ExecContext-level inputs
+            // (input-only Variables at the top-level context, 2.2.7), so the N Variables are seeded as inputs
+            state.inputs = outs;
 
             // 041 Phase 21: the variable-state entries live in the segments - the entry goes into the root segment,
             // created here when the fresh ExecContext has none yet

@@ -46,6 +46,10 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Phase 02 — ExecContextCloneService integration test.
@@ -85,8 +89,9 @@ public class ExecContextCloneServiceTest extends PreparingSourceCode {
         Long sourceId = getExecContextForTest().id;
 
         // act — clone
+        // 072 Phase 15: was cloneService.cloneExecContext(sourceId) - the copying clone is removed
         ExecContextCloneService.CloneResult result =
-                cloneService.cloneExecContext(sourceId);
+                cloneService.cloneByReference(sourceId);
 
         // assert — clone exists, distinct id, FINISHED, distinct child pointers
         assertThat(result).isNotNull();
@@ -121,61 +126,69 @@ public class ExecContextCloneServiceTest extends PreparingSourceCode {
         assertThat(sourceTaskCount).isGreaterThan(0);
 
         //act
-        ExecContextCloneService.CloneResult result = cloneService.cloneExecContext(sourceId);
+        // 072 Phase 15: was cloneService.cloneExecContext(sourceId) - the copying clone is removed
+        ExecContextCloneService.CloneResult result = cloneService.cloneByReference(sourceId);
 
         // assert — identical Task row count between source and clone
-        long clonedTaskCount = taskRepository.findByExecContextIdReadOnly(result.clonedExecContextId()).size();
-        assertThat(clonedTaskCount).isEqualTo(sourceTaskCount);
-        assertThat(result.taskCount()).isEqualTo(sourceTaskCount);
+        // 072 Phase 15: was - the copying clone wrote one Task row per source Task:
+        // long clonedTaskCount = taskRepository.findByExecContextIdReadOnly(result.clonedExecContextId()).size();
+        // assertThat(clonedTaskCount).isEqualTo(sourceTaskCount);
+        // assertThat(result.taskCount()).isEqualTo(sourceTaskCount);
+        // a copy by reference has no Task row; its graph has every Task of the source, as a reference
+        assertTrue(taskRepository.findByExecContextIdReadOnly(result.clonedExecContextId()).isEmpty(), "a copy by reference has no Task row");
+        assertEquals(0L, result.taskCount());
+        assertEquals(graphOf(sourceId).nodes().keySet(), graphOf(result.clonedExecContextId()).nodes().keySet(),
+                "the copy's graph has every Task of the source");
+        assertEquals(sourceTaskCount, graphOf(result.clonedExecContextId()).nodes().size());
     }
 
-    @Test
-    void test_clone_filteredTasks_onlyAllowListedTasksCloned() {
-        DispatcherContext ctx = new DispatcherContext(getAccount(), getCompany());
-        var creation = txSupport.createExecContext(getSourceCode(), ctx.asUserExecContext());
-        setExecContextForTest(creation.execContext);
-        step_0_0_produceTasks();
-        Long sourceId = getExecContextForTest().id;
-
-        List<TaskImpl> allSource = taskRepository.findByExecContextIdReadOnly(sourceId);
-        // pick the first task as the allow-list (non-trivial — at least one)
-        assertThat(allSource).isNotEmpty();
-        Set<Long> allowList = Set.of(allSource.get(0).id);
-
-        ExecContextCloneService.CloneOptions options =
-                new ExecContextCloneService.CloneOptions(4, allowList);
-
-        //act
-        ExecContextCloneService.CloneResult result = cloneService.cloneExecContext(sourceId, options);
-
-        long cloned = taskRepository.findByExecContextIdReadOnly(result.clonedExecContextId()).size();
-        assertThat(cloned).isEqualTo(allowList.size());
-        assertThat(result.taskCount()).isEqualTo(allowList.size());
-    }
+    // 072 Phase 15 (the user, 2026-12-04: deleted with the code it tested): test_clone_filteredTasks_onlyAllowListedTasksCloned
+    // - the allow-list (CloneOptions.taskIdAllowList) is gone with the copying clone
 
     @Test
     void test_clone_variableBlobs_areShared_notCopied() {
         DispatcherContext ctx = new DispatcherContext(getAccount(), getCompany());
         var creation = txSupport.createExecContext(getSourceCode(), ctx.asUserExecContext());
         setExecContextForTest(creation.execContext);
+        // 072 Phase 15 (fixture): Tasks produced, so the copy has segments to reference
+        step_0_0_produceTasks();
         Long sourceId = getExecContextForTest().id;
 
         //act
-        ExecContextCloneService.CloneResult result = cloneService.cloneExecContext(sourceId);
+        // 072 Phase 15: was cloneService.cloneExecContext(sourceId) - the copying clone is removed
+        ExecContextCloneService.CloneResult result = cloneService.cloneByReference(sourceId);
 
         // The clone keeps the same VARIABLE_BLOB_ID values as the source — blobs are
         // shared, not copied. Compare the multi-set of blob ids on both sides.
-        Set<Long> sourceBlobs = variablesByExecContext(sourceId).stream()
-                .map(v -> v.variableBlobId)
-                .filter(java.util.Objects::nonNull)
-                .collect(Collectors.toSet());
-        Set<Long> clonedBlobs = variablesByExecContext(result.clonedExecContextId()).stream()
-                .map(v -> v.variableBlobId)
-                .filter(java.util.Objects::nonNull)
-                .collect(Collectors.toSet());
+        // 072 Phase 15: was - every blob of the source's Variables on the clone's (the copying clone copied every Variable):
+        // Set<Long> sourceBlobs = variablesByExecContext(sourceId).stream()
+        //         .map(v -> v.variableBlobId)
+        //         .filter(java.util.Objects::nonNull)
+        //         .collect(Collectors.toSet());
+        // Set<Long> clonedBlobs = variablesByExecContext(result.clonedExecContextId()).stream()
+        //         .map(v -> v.variableBlobId)
+        //         .filter(java.util.Objects::nonNull)
+        //         .collect(Collectors.toSet());
 
         // Every blob id present on source must also be present on clone (sharing).
-        assertThat(clonedBlobs).containsAll(sourceBlobs);
+        // assertThat(clonedBlobs).containsAll(sourceBlobs);
+        // a copy by reference copies only the ExecContext-level inputs (2.2.7); each copy shares its source's blob.
+        // 072 Phase 15: was assertFalse(result.variableIdMap().isEmpty(), "FIXTURE: the source has ExecContext-level inputs");
+        // observed: this batch source code never creates its 'startInputAs: input-data' Variable, so the source has no
+        // ExecContext-level input and the copy owns no Variable. The blob of a copied input is pinned as shared by
+        // ExecContextCloneByReferenceTest ('items').
+        assertEquals(java.util.Map.of(), result.variableIdMap(), "the batch source has no ExecContext-level input");
+        assertEquals(0L, result.variableCount());
+        assertTrue(variableRepository.findAllByExecContextId(org.springframework.data.domain.Pageable.unpaged(), result.clonedExecContextId()).isEmpty(),
+                "the copy owns no Variable record");
+        result.variableIdMap().forEach((srcId, copyId) -> {
+            final Variable src = variableRepository.findByIdReadOnly(srcId);
+            final Variable copy = variableRepository.findByIdReadOnly(copyId);
+            assertNotNull(src);
+            assertNotNull(copy);
+            assertEquals(result.clonedExecContextId(), copy.execContextId, "Variable #" + copyId + " is the copy's own record");
+            assertEquals(src.variableBlobId, copy.variableBlobId, "the blob of Variable #" + srcId + " is shared, not copied");
+        });
     }
 
 
@@ -229,10 +242,30 @@ public class ExecContextCloneServiceTest extends PreparingSourceCode {
                 .collect(Collectors.toSet());
 
         // act — clone
-        ExecContextCloneService.CloneResult result = cloneService.cloneExecContext(sourceId);
+        // 072 Phase 15: was cloneService.cloneExecContext(sourceId) - the copying clone is removed
+        ExecContextCloneService.CloneResult result = cloneService.cloneByReference(sourceId);
         Long cloneId = result.clonedExecContextId();
         assertThat(cloneId).isNotEqualTo(sourceId);
 
+        // 072 Phase 15: a copy by reference has no Task row - every Task of its graph is the source's record, whose
+        // parentTaskIds are source Task ids, and the copy's graph has those very ids
+        assertTrue(taskRepository.findByExecContextIdReadOnly(cloneId).isEmpty(), "a copy by reference has no Task row");
+        final Set<Long> copyVertices = graphOf(cloneId).nodes().keySet();
+        assertEquals(sourceTaskIdSet, copyVertices, "the copy's graph names the source's Tasks");
+        final java.util.List<String> notInCopyGraph = new java.util.ArrayList<>();
+        for (Long vid : copyVertices) {
+            final TaskImpl t = taskRepository.findByIdReadOnly(vid);
+            assertNotNull(t, "Task #" + vid + " of the copy's graph has a record");
+            final ai.metaheuristic.commons.yaml.task.TaskParamsYaml vtpy = t.getTaskParamsYaml();
+            if (vtpy.task == null || vtpy.task.init == null || vtpy.task.init.parentTaskIds == null) {
+                continue;
+            }
+            vtpy.task.init.parentTaskIds.stream().filter(pid -> !copyVertices.contains(pid))
+                    .forEach(pid -> notInCopyGraph.add("task=#" + vid + " parentTaskId=" + pid));
+        }
+        assertEquals(List.of(), notInCopyGraph, "every parentTaskId of a Task of the copy's graph is a vertex of it");
+
+        /* 072 Phase 15: was - the copying clone's own Task rows, each parentTaskId rewritten to a clone-EC Task id:
         // gather cloned tasks; build set of CLONE-EC task ids for membership checks
         List<TaskImpl> clonedTasks = taskRepository.findByExecContextIdReadOnly(cloneId);
         Set<Long> cloneTaskIdSet = clonedTasks.stream()
@@ -263,99 +296,12 @@ public class ExecContextCloneServiceTest extends PreparingSourceCode {
                     "violations indicate ExecContextCloneTxService.insertNewTask did not rewrite " +
                     "TaskParamsYaml.task.init.parentTaskIds via taskIdMap")
                 .isEmpty();
+        */
     }
 
 
-    /**
-     * MINIMAL ISOLATION TEST for the puzzle: pre-allocate a TaskImpl row in
-     * REQUIRES_NEW TX, then immediately try to read it back via another
-     * REQUIRES_NEW TX call on the same TX-service. Both calls go through the
-     * Spring proxy so the TX boundaries are honored. If the row is invisible
-     * to the second call, this test fails — and we have a reliable repro.
-     *
-     * Stripping every other moving part: no graph, no variables, no full clone,
-     * no orchestrator, no ExecContextSyncService nesting. Just two REQUIRES_NEW
-     * boundaries on the same bean.
-     */
-    @Test
-    void test_minimalRepro_preAllocateThenReadInAnotherTx() {
-        // arrange — need a parent ExecContext row so the FK on TaskImpl.execContextId is valid
-        DispatcherContext ctx = new DispatcherContext(getAccount(), getCompany());
-        var creation = txSupport.createExecContext(getSourceCode(), ctx.asUserExecContext());
-        Long ecId = creation.execContext.id;
-
-        // act — pre-allocate
-        TaskImpl newTask = cloneTxService.preAllocateClonedTask(ecId);
-        Long allocatedId = newTask.id;
-        org.slf4j.LoggerFactory.getLogger(getClass())
-                .info("MINREPRO: preAllocate returned id={}", allocatedId);
-
-        // act — read from a NEW TX boundary (same as fillClonedTask would)
-        TaskImpl viaFindById = cloneTxService.debugFindById(allocatedId);
-        TaskImpl viaFindByIdReadOnly = cloneTxService.debugFindByIdReadOnly(allocatedId);
-        org.slf4j.LoggerFactory.getLogger(getClass())
-                .info("MINREPRO: findById={}, findByIdReadOnly={}",
-                        viaFindById != null, viaFindByIdReadOnly != null);
-
-        // assert — both read paths must see the row
-        assertThat(viaFindByIdReadOnly)
-                .as("findByIdReadOnly (JPQL) must see the just-inserted row (id=" + allocatedId + ")")
-                .isNotNull();
-        assertThat(viaFindById)
-                .as("findById (CrudRepository) must see the just-inserted row (id=" + allocatedId + ")")
-                .isNotNull();
-    }
-
-
-    /**
-     * SECOND-LEVEL REPRO — mirrors the actual production loop in
-     * cloneExecContext: pre-allocate N rows in pass A, then for each one
-     * read+update via fillClonedTask in pass B. Uses real source tasks
-     * with valid TaskParamsYaml (via step_0_0_produceTasks).
-     */
-    @Test
-    void test_minimalRepro_twoPassLoop_fillClonedTaskFindsAllRows() {
-        DispatcherContext ctx = new DispatcherContext(getAccount(), getCompany());
-        var creation = txSupport.createExecContext(getSourceCode(), ctx.asUserExecContext());
-        setExecContextForTest(creation.execContext);
-        // produce real tasks with real TaskParamsYaml
-        step_0_0_produceTasks();
-        Long sourceEcId = getExecContextForTest().id;
-
-        java.util.List<TaskImpl> sourceTasks = taskRepository.findByExecContextIdReadOnly(sourceEcId);
-        assertThat(sourceTasks).as("source tasks produced").isNotEmpty();
-        org.slf4j.LoggerFactory.getLogger(getClass())
-                .info("MINREPRO2: source ec={} has {} tasks", sourceEcId, sourceTasks.size());
-
-        // need a separate ec id for the "clone" target. We just reuse the same
-        // sourceEcId here since we only care about whether pre-allocate + fill
-        // is observable; FK references the same EC row.
-        Long targetEcId = sourceEcId;
-
-        // pass A — pre-allocate one row per source task
-        java.util.Map<Long, Long> taskIdMap = new java.util.HashMap<>();
-        for (TaskImpl src : sourceTasks) {
-            TaskImpl task = cloneTxService.preAllocateClonedTask(targetEcId);
-            Long clonedId = task.id;
-            taskIdMap.put(src.id, clonedId);
-        }
-        org.slf4j.LoggerFactory.getLogger(getClass())
-                .info("MINREPRO2: taskIdMap={}", taskIdMap);
-
-        // pass B — fillClonedTask. This is the EXACT pattern that the prior chat
-        // claimed was broken with "findById returns null".
-        java.util.Map<Long, Long> emptyVarMap = new java.util.HashMap<>();
-        for (TaskImpl src : sourceTasks) {
-            Long clonedId = taskIdMap.get(src.id);
-            cloneTxService.fillClonedTask(src.id, clonedId, targetEcId, emptyVarMap, taskIdMap);
-        }
-
-        // assert — every filled row visible
-        for (Long clonedId : taskIdMap.values()) {
-            TaskImpl t = cloneTxService.debugFindByIdReadOnly(clonedId);
-            assertThat(t).as("cloned task " + clonedId + " must be visible after fill").isNotNull();
-        }
-    }
+    // 072 Phase 15 (the user, 2026-12-04: deleted with the code they tested): test_minimalRepro_preAllocateThenReadInAnotherTx,
+    // test_minimalRepro_twoPassLoop_fillClonedTaskFindsAllRows - pre-allocate / fill are gone with the copying clone
 
     /**
      * THIRD-LEVEL REPRO — clones a real produced ExecContext and asserts that
@@ -374,9 +320,34 @@ public class ExecContextCloneServiceTest extends PreparingSourceCode {
         Long sourceId = getExecContextForTest().id;
 
         // act
-        ExecContextCloneService.CloneResult result = cloneService.cloneExecContext(sourceId);
+        // 072 Phase 15: was cloneService.cloneExecContext(sourceId) - the copying clone is removed
+        ExecContextCloneService.CloneResult result = cloneService.cloneByReference(sourceId);
         Long clonedEcId = result.clonedExecContextId();
 
+        // 072 Phase 15: a copy by reference has no Task row - every vertex of its graph is a Task record of the source, and
+        // every parentTaskId of those records is a vertex of the copy's graph
+        assertTrue(taskRepository.findByExecContextIdReadOnly(clonedEcId).isEmpty(), "a copy by reference has no Task row");
+        final ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentData.Graph copyGraph = graphOf(clonedEcId);
+        final java.util.List<String> recordless = new java.util.ArrayList<>();
+        final java.util.List<String> parentNotVertex = new java.util.ArrayList<>();
+        for (Long vid : copyGraph.nodes().keySet()) {
+            final TaskImpl t = taskRepository.findByIdReadOnly(vid);
+            if (t == null) {
+                recordless.add("vertex #" + vid);
+                continue;
+            }
+            assertEquals(sourceId, t.execContextId, "vertex #" + vid + " is a record of the source");
+            final ai.metaheuristic.commons.yaml.task.TaskParamsYaml vtpy = t.getTaskParamsYaml();
+            if (vtpy.task != null && vtpy.task.init != null && vtpy.task.init.parentTaskIds != null) {
+                vtpy.task.init.parentTaskIds.stream().filter(pid -> findVertexByTaskId(copyGraph, pid) == null)
+                        .forEach(pid -> parentNotVertex.add("task=#" + vid + " parentTaskId=" + pid));
+            }
+        }
+        assertFalse(copyGraph.nodes().isEmpty(), "FIXTURE: the copy's graph has vertices");
+        assertEquals(List.of(), recordless, "every vertex of the copy's graph has a Task record");
+        assertEquals(List.of(), parentNotVertex, "every parentTaskId must have a matching vertex in the copy's graph");
+
+        /* 072 Phase 15: was - the copying clone's own Task rows:
         // load cloned graph + cloned tasks
         ExecContextImpl clonedEc = execContextRepository.findByIdNullable(clonedEcId);
         assertThat(clonedEc).isNotNull();
@@ -436,6 +407,7 @@ public class ExecContextCloneServiceTest extends PreparingSourceCode {
                 .as("every parentTaskId on every cloned task must have a matching vertex in the cloned graph "
                     + "(this is the invariant TaskVariableInitTxService line 184 enforces)")
                 .isEmpty();
+        */
     }
 
 
@@ -471,9 +443,17 @@ public class ExecContextCloneServiceTest extends PreparingSourceCode {
                         sourceId, srcTaskRowIds, srcGraphVertexIds);
 
         // act — clone
-        ExecContextCloneService.CloneResult result = cloneService.cloneExecContext(sourceId);
+        // 072 Phase 15: was cloneService.cloneExecContext(sourceId) - the copying clone is removed
+        ExecContextCloneService.CloneResult result = cloneService.cloneByReference(sourceId);
         Long clonedId = result.clonedExecContextId();
 
+        // 072 Phase 15: a copy by reference has no Task row; the vertices of its graph are the source's Task rows
+        assertEquals(srcTaskRowIds, srcGraphVertexIds, "SOURCE: graph vertex ids must equal task row ids");
+        assertTrue(taskRepository.findByExecContextIdReadOnly(clonedId).isEmpty(), "CLONE: a copy by reference has no Task row");
+        assertEquals(srcTaskRowIds, collectGraphVertexTaskIds(graphOf(clonedId), srcTaskRowIds),
+                "CLONE: the copy's graph vertex ids are the source's Task row ids");
+
+        /* 072 Phase 15: was - the copying clone's own Task rows against its graph:
         // probe clone
         ExecContextImpl clone = execContextRepository.findByIdNullable(clonedId);
         java.util.List<TaskImpl> clonedTasks = taskRepository.findByExecContextIdReadOnly(clonedId);
@@ -496,6 +476,7 @@ public class ExecContextCloneServiceTest extends PreparingSourceCode {
                 .as("CLONE: graph vertex ids must equal cloned task row ids "
                     + "(otherwise graph rewrite missed some vertices)")
                 .isEqualTo(clonedTaskRowIds);
+        */
     }
 
     /**
@@ -549,7 +530,8 @@ public class ExecContextCloneServiceTest extends PreparingSourceCode {
                 .info("DIAG6 source: id={} rootExecContextId={}",
                         src.id, src.rootExecContextId);
 
-        ExecContextCloneService.CloneResult result = cloneService.cloneExecContext(sourceId);
+        // 072 Phase 15: was cloneService.cloneExecContext(sourceId) - the copying clone is removed
+        ExecContextCloneService.CloneResult result = cloneService.cloneByReference(sourceId);
         ExecContextImpl clone = execContextRepository.findByIdNullable(result.clonedExecContextId());
         org.slf4j.LoggerFactory.getLogger(getClass())
                 .info("DIAG6 clone: id={} rootExecContextId={}",
@@ -588,9 +570,37 @@ public class ExecContextCloneServiceTest extends PreparingSourceCode {
         step_0_0_produceTasks();
         Long sourceId = getExecContextForTest().id;
 
-        ExecContextCloneService.CloneResult result = cloneService.cloneExecContext(sourceId);
+        // 072 Phase 15: was cloneService.cloneExecContext(sourceId) - the copying clone is removed
+        ExecContextCloneService.CloneResult result = cloneService.cloneByReference(sourceId);
         Long clonedId = result.clonedExecContextId();
 
+        // 072 Phase 15: a copy by reference has no Task row - the parentTaskIds of the Task records its graph names are
+        // records of the source and vertices of the copy's graph
+        assertTrue(taskRepository.findByExecContextIdReadOnly(clonedId).isEmpty(), "a copy by reference has no Task row");
+        final ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentData.Graph refGraph = graphOf(clonedId);
+        final java.util.List<String> refNotSource = new java.util.ArrayList<>();
+        final java.util.List<String> refNotInGraph = new java.util.ArrayList<>();
+        for (Long vid : refGraph.nodes().keySet()) {
+            final TaskImpl t = taskRepository.findByIdReadOnly(vid);
+            assertNotNull(t, "vertex #" + vid + " has a Task record");
+            final ai.metaheuristic.commons.yaml.task.TaskParamsYaml vtpy = t.getTaskParamsYaml();
+            if (vtpy.task == null || vtpy.task.init == null || vtpy.task.init.parentTaskIds == null) {
+                continue;
+            }
+            for (Long pid : vtpy.task.init.parentTaskIds) {
+                final TaskImpl p = taskRepository.findByIdReadOnly(pid);
+                if (p == null || !sourceId.equals(p.execContextId)) {
+                    refNotSource.add("task#" + vid + " parentTaskId=" + pid);
+                }
+                if (findVertexByTaskId(refGraph, pid) == null) {
+                    refNotInGraph.add("task#" + vid + " parentTaskId=" + pid);
+                }
+            }
+        }
+        assertEquals(List.of(), refNotSource, "every parentTaskId MUST be a Task record of the source");
+        assertEquals(List.of(), refNotInGraph, "every parentTaskId MUST be a vertex in the copy's graph");
+
+        /* 072 Phase 15: was - the copying clone's own Task rows:
         ExecContextImpl clone = execContextRepository.findByIdNullable(clonedId);
         java.util.List<TaskImpl> clonedTasks = taskRepository.findByExecContextIdReadOnly(clonedId);
         Set<Long> clonedTaskRowIds = clonedTasks.stream().map(t -> t.id).collect(Collectors.toSet());
@@ -625,65 +635,12 @@ public class ExecContextCloneServiceTest extends PreparingSourceCode {
                 .as("every parentTaskId MUST be a vertex in the cloned graph "
                   + "(this is the runtime invariant TaskVariableInitTxService line 184)")
                 .isEmpty();
+        */
     }
 
 
-    /**
-     * EIGHTH-LEVEL DIAGNOSTIC — does the clone REWRITE survive when one
-     * cloned task has a parentTaskId that belongs to a DIFFERENT source-EC
-     * task — i.e. the parent isn\'t in the source-EC task rows? This
-     * simulates the "stranger parent" scenario where the source-graph
-     * structure is inconsistent with the source TaskParamsYaml.
-     *
-     * Approach: post-step_0_0_produceTasks, mutate the FIRST cloned
-     * task\'s parentTaskIds to include a high (non-existent) ID. Then clone.
-     * Expectation: rewriteClonedTaskParentIds keeps the unmapped ID as-is
-     * (which is wrong — that\'s the bug). After clone, this stranger ID is
-     * NOT in the cloned graph → runtime fails.
-     */
-    @Test
-    void test_clone_strangerParentTaskId_inSourceParams_isPreservedAsIsAfterClone() {
-        DispatcherContext ctx = new DispatcherContext(getAccount(), getCompany());
-        var creation = txSupport.createExecContext(getSourceCode(), ctx.asUserExecContext());
-        setExecContextForTest(creation.execContext);
-        step_0_0_produceTasks();
-        Long sourceId = getExecContextForTest().id;
-
-        // mutate one source task to have a "stranger" parent ID (9999)
-        java.util.List<TaskImpl> srcTasks = taskRepository.findByExecContextIdReadOnly(sourceId);
-        TaskImpl victim = srcTasks.get(0);
-        ai.metaheuristic.commons.yaml.task.TaskParamsYaml tpy = victim.getTaskParamsYaml();
-        if (tpy.task.init == null) {
-            tpy.task.init = new ai.metaheuristic.commons.yaml.task.TaskParamsYaml.Init();
-        }
-        tpy.task.init.parentTaskIds = java.util.List.of(9999L);
-        victim.setParams(ai.metaheuristic.commons.yaml.task.TaskParamsYamlUtils.UTILS.toString(tpy));
-        cloneTxService.debugSaveTask(victim); // helper that does the save in a TX
-
-        // act
-        ExecContextCloneService.CloneResult result = cloneService.cloneExecContext(sourceId);
-
-        // probe: cloned task should also have 9999 as parent (NOT in any clone-EC space)
-        java.util.List<TaskImpl> clonedTasks = taskRepository
-                .findByExecContextIdReadOnly(result.clonedExecContextId());
-        java.util.List<Long> strangerParents = new java.util.ArrayList<>();
-        for (TaskImpl ct : clonedTasks) {
-            ai.metaheuristic.commons.yaml.task.TaskParamsYaml ctpy = ct.getTaskParamsYaml();
-            if (ctpy.task != null && ctpy.task.init != null && ctpy.task.init.parentTaskIds != null) {
-                for (Long pid : ctpy.task.init.parentTaskIds) {
-                    if (pid >= 9000) strangerParents.add(pid);
-                }
-            }
-        }
-        org.slf4j.LoggerFactory.getLogger(getClass())
-                .info("DIAG8: strangerParents={}", strangerParents);
-
-        // The bug is: rewriteClonedTaskParentIds (and rewriteTaskParamsIds) uses
-        // taskIdMap.get(pid) and falls back to "pid" if not found. So 9999 stays as 9999.
-        // That\'s correct PROVIDED 9999 was a vertex in the source graph too. If not,
-        // we have an inconsistency the clone propagates verbatim.
-        assertThat(strangerParents).contains(9999L);
-    }
+    // 072 Phase 15 (the user, 2026-12-04: deleted with the code it tested): test_clone_strangerParentTaskId_inSourceParams_isPreservedAsIsAfterClone
+    // - it pinned the copying clone's parent-id rewrite (rewriteClonedTaskParentIds / rewriteTaskParamsIds), gone with it
 
     private List<Variable> variablesByExecContext(Long execContextId) {
         // pull the variable IDs the same way the service does — straight from the

@@ -18,6 +18,7 @@ package ai.metaheuristic.ai.dispatcher.exec_context_segment;
 
 import ai.metaheuristic.ai.dispatcher.beans.ExecContextJoin;
 import ai.metaheuristic.ai.dispatcher.beans.ExecContextSegment;
+import ai.metaheuristic.ai.dispatcher.beans.TaskImpl;
 import ai.metaheuristic.ai.dispatcher.repositories.ExecContextJoinRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.ExecContextSegmentRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
@@ -36,7 +37,9 @@ import static org.junit.jupiter.api.Assertions.*;
  * segment {@code @Test} ends with {@link #assertAll(Long)}. Each failure names the ExecContext and the segment ctx.
  *
  * <ol>
- *   <li>every Task of the ExecContext belongs to exactly one segment, and no segment references a missing Task;</li>
+ *   <li>every Task of the ExecContext belongs to exactly one segment, and no segment references a missing Task;
+ *       (072 Phase 15, plan section 3) a reference entry ({@code ref}) names an existing record of another ExecContext,
+ *       every other entry an own Task record;</li>
  *   <li>{@code LINE_CTX_ID} is unique; the root segment ({@code 1}) has no fork, and every other segment's
  *       {@code FORK_TASK_ID} is a Task of another segment of the same ExecContext;</li>
  *   <li>the derived DOT contains only the three edge kinds - within a chain, fork -> line head, line tail -> derived
@@ -69,6 +72,11 @@ public class SegmentInvariantAsserts {
 
         // 1. every Task in exactly one segment, no segment references a missing Task
         final Set<Long> taskIds = new HashSet<>(taskRepository.findAllTaskIdsByExecContextId(execContextId));
+        // 072 Phase 15 (plan section 3, the MH invariant changed): the graph vertices are the ExecContext's own Tasks plus
+        // its references - a reference entry names a record of another ExecContext (its owner)
+        final Set<Long> refIds = new HashSet<>();
+        segments.forEach(s -> s.getExecContextSegmentParams().lines.forEach(l -> l.tasks.stream()
+                .filter(v -> v.ref).forEach(v -> refIds.add(v.taskId))));
         final Map<Long, String> segmentOfTask = new HashMap<>();
         final List<SegmentData.Line> lines = new ArrayList<>();
         final Set<String> registeredCtx = new HashSet<>();
@@ -80,7 +88,16 @@ public class SegmentInvariantAsserts {
                 for (SegmentData.Vertex v : line.tasks()) {
                     final String previous = segmentOfTask.put(v.taskId(), s.lineCtxId);
                     assertNull(previous, ec + ", segment " + s.lineCtxId + ": Task #" + v.taskId() + " is also in segment " + previous);
-                    assertTrue(taskIds.contains(v.taskId()), ec + ", segment " + s.lineCtxId + ": Task #" + v.taskId() + " does not exist");
+                    // 072 Phase 15: was assertTrue(taskIds.contains(v.taskId()), ec + ", segment " + s.lineCtxId + ": Task #" + v.taskId() + " does not exist");
+                    if (refIds.contains(v.taskId())) {
+                        final TaskImpl owner = taskRepository.findByIdReadOnly(v.taskId());
+                        assertNotNull(owner, ec + ", segment " + s.lineCtxId + ": reference Task #" + v.taskId() + " does not exist");
+                        assertNotEquals(execContextId, owner.execContextId,
+                                ec + ", segment " + s.lineCtxId + ": reference Task #" + v.taskId() + " is a record of this ExecContext");
+                    }
+                    else {
+                        assertTrue(taskIds.contains(v.taskId()), ec + ", segment " + s.lineCtxId + ": Task #" + v.taskId() + " does not exist");
+                    }
                 }
             }
         }
