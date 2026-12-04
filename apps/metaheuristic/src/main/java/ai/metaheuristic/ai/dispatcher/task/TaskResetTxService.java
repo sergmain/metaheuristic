@@ -112,6 +112,8 @@ public class TaskResetTxService {
         log.info("801.210 Found {} descendant tasks to reset for task #{}", descendants.size(), taskId);
 
         Set<String> dynamicTaskContextIds = new LinkedHashSet<>();
+        // 072 Phase 12: per context of a dynamic-subprocess descendant, every Task below such a descendant
+        final java.util.Map<String, Set<Long>> belowByContext = new java.util.LinkedHashMap<>();
         for (ExecContextData.TaskVertex descendant : descendants) {
             TaskImpl task = taskRepository.findById(descendant.taskId).orElse(null);
             if (task == null) {
@@ -132,6 +134,8 @@ public class TaskResetTxService {
                 continue;
             }
             dynamicTaskContextIds.add(tpy.task.taskContextId);
+            final Set<Long> below = belowByContext.computeIfAbsent(tpy.task.taskContextId, k -> new LinkedHashSet<>());
+            segmentReadService.descendants(execContextId, descendant.taskId).forEach(x -> below.add(x.taskId));
             log.warn("998.020 Found dynamic-subprocess task #{}, function: {}, context: {}", descendant.taskId, tpy.task.function.code, tpy.task.taskContextId);
         }
 
@@ -144,9 +148,14 @@ public class TaskResetTxService {
         Set<Long> deletedTaskIds = new LinkedHashSet<>();
         Set<String> deletedCtxIds = new LinkedHashSet<>();
         if (!dynamicTaskContextIds.isEmpty()) {
-            List<ExecContextData.TaskVertex> forDeletion = descendants.stream()
-                    .filter(v -> isChildOfDynamicContext(v.taskContextId, dynamicTaskContextIds))
-                    .collect(Collectors.toList());
+            // 072 Phase 12: the selection moved to subProcessTasks - was:
+            // List<ExecContextData.TaskVertex> forDeletion = descendants.stream()
+            //         .filter(v -> isChildOfDynamicContext(v.taskContextId, dynamicTaskContextIds))
+            //         .collect(Collectors.toList());
+            // 072 Phase 12 Green-1 seam: the contexts only - was:
+            // final java.util.Map<String, Set<Long>> belowByContext = new java.util.LinkedHashMap<>();
+            // dynamicTaskContextIds.forEach(ctx -> belowByContext.put(ctx, Set.of()));
+            List<ExecContextData.TaskVertex> forDeletion = subProcessTasks(descendants, belowByContext);
 
             if (!forDeletion.isEmpty()) {
                 // 041 Phase 11: the splitter's old lines leave the segments (and their joins' records)
@@ -216,6 +225,27 @@ public class TaskResetTxService {
 
         // Trigger task assignment so the scheduler picks up the reset tasks
         eventPublisherService.handleFindUnassignedTasksAndRegisterInQueueEvent(new FindUnassignedTasksAndRegisterInQueueTxEvent());
+    }
+
+    /**
+     * 072 Phase 12 - the descendants a reset removes as sub-process Tasks, in the order of {@code descendants}.
+     * {@code belowByContext}: per context of a dynamic-subprocess descendant, every Task below such a descendant. A
+     * descendant is selected when it lies below a dynamic-subprocess descendant D and its context is a child (at any
+     * depth) of D's context - the lines D made and will make again. Decision 2.1.11: when the reset Task is inside a line
+     * of an earlier splitter and a later splitter of the same context is downstream, the rest of the reset Task's own
+     * line is a child of that context too but lies above the later splitter - it stays (whole) and is reset; before,
+     * it was selected and {@code removeLines} refused the partial line ({@code 01.913.150}).
+     */
+    static List<ExecContextData.TaskVertex> subProcessTasks(java.util.Collection<ExecContextData.TaskVertex> descendants,
+                                                           java.util.Map<String, Set<Long>> belowByContext) {
+        // Green-1 (the context only) - was:
+        // return descendants.stream()
+        //         .filter(v -> isChildOfDynamicContext(v.taskContextId, belowByContext.keySet()))
+        //         .collect(Collectors.toList());
+        return descendants.stream()
+                .filter(v -> belowByContext.entrySet().stream().anyMatch(e ->
+                        e.getValue().contains(v.taskId) && isChildOfDynamicContext(v.taskContextId, Set.of(e.getKey()))))
+                .collect(Collectors.toList());
     }
 
     /**

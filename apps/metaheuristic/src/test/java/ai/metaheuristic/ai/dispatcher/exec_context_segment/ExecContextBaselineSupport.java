@@ -185,6 +185,18 @@ public class ExecContextBaselineSupport {
      * per step, the keys of the Tasks the scheduler handed out, sorted.
      */
     public StepRun runStepByStep(Supplier<Long> startUnderSuspendedQueue, int maxSteps) {
+        return runStepByStep(startUnderSuspendedQueue, ecId -> false, ecId -> { }, maxSteps);
+    }
+
+    /**
+     * 072 Phase 12 - a partial run: {@link #runStepByStep(Supplier, int)}, but at the first point - the ExecContext
+     * settled, before the next step is captured - where {@code stopWhen} holds, {@code atStop} runs once, still under the
+     * suspended queue (so nothing the scheduler queues meanwhile runs unobserved), and the run then goes on to a finished
+     * state. If {@code stopWhen} never holds, {@code atStop} never runs - the caller checks the stop was reached.
+     */
+    public StepRun runStepByStep(Supplier<Long> startUnderSuspendedQueue, java.util.function.Predicate<Long> stopWhen,
+                                 java.util.function.Consumer<Long> atStop, int maxSteps) {
+        // 072 Phase 12: the body of runStepByStep(Supplier, int), with the stop point added
         TxUtils.checkTxNotExists();
         final MultiTenantedQueue<Long, TaskWithInternalContextEvent> mtq = taskWithInternalContextEventService.TASK_WITH_INTERNAL_CTX_MTQ;
         final AtomicBoolean gateClosed = new AtomicBoolean(true);
@@ -192,8 +204,14 @@ public class ExecContextBaselineSupport {
         try {
             final Long execContextId = startUnderSuspendedQueue.get();
             final List<List<String>> steps = new ArrayList<>();
+            boolean stopped = false;
             for (int step = 0; step < maxSteps; step++) {
                 settle(execContextId);
+                if (!stopped && stopWhen.test(execContextId)) {
+                    stopped = true;
+                    atStop.accept(execContextId);
+                    settle(execContextId);
+                }
                 final EnumsApi.ExecContextState state = state(execContextId);
                 if (EnumsApi.ExecContextState.isFinishedState(state)) {
                     return new StepRun(execContextId, steps);
