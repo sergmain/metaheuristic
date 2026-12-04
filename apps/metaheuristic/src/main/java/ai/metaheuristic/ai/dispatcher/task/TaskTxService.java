@@ -40,6 +40,7 @@ import java.util.stream.Stream;
 public class TaskTxService {
 
     private final TaskRepository taskRepository;
+    private final ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextReferenceReadService referenceReadService;
 
     /**
      * 072 Phase 12 (2.2.10) - {@link #save(TaskImpl)} on behalf of ExecContext {@code writingExecContextId}: a record of
@@ -75,16 +76,42 @@ public class TaskTxService {
         }
         try (Stream<TaskImpl> stream = taskRepository.findByIds(ids)) {
             stream.forEach(t-> {
-                long updatedOn = t.updatedOn!=null ? t.updatedOn : 0;
-                TaskParamsYaml taskParamsYaml = t.getTaskParamsYaml();
-                TaskApiData.TaskState taskState = new TaskApiData.TaskState(
-                    t.id, t.execState, updatedOn, taskParamsYaml.task.fromCache, taskParamsYaml.task.taskContextId, taskParamsYaml.task.processCode);
+                // 072 Phase 13: the state built by toState(t), shared with getExecStateOfTasksThroughEntries
+                TaskApiData.TaskState taskState = toState(t);
                 states.put(taskState.taskId(), taskState);
-                log.info("540.045 task #{}, execState={}, taskContextId='{}', processCode='{}'", t.id, t.execState, taskParamsYaml.task.taskContextId, taskParamsYaml.task.processCode);
+                log.info("540.045 task #{}, execState={}, taskContextId='{}', processCode='{}'", t.id, t.execState, taskState.taskContextId(), taskState.processCode());
             });
         }
         log.info("540.040 getExecStateOfTasks() with {} tasks was finished for {} mills", ids.size(), System.currentTimeMillis()-mills);
         return states;
+    }
+
+    /**
+     * 072 Phase 13 - the state of every Task {@code execContextId} shows: its own records, as {@link #getExecStateOfTasks},
+     * and in a copy by reference the records its reference entries name (another ExecContext's, terminal and read-only).
+     * For a view of the ExecContext; reconciliation keeps {@link #getExecStateOfTasks} - it compares against the own records.
+     */
+    @Transactional(readOnly = true)
+    public Map<Long, TaskApiData.TaskState> getExecStateOfTasksThroughEntries(Long execContextId) {
+        // 072 Phase 13 CT Green-1: was
+        // return getExecStateOfTasks(execContextId);
+        final Map<Long, TaskApiData.TaskState> states = getExecStateOfTasks(execContextId);
+        final List<Long> references = referenceReadService.referenceTaskIds(execContextId).stream()
+                .filter(id -> !states.containsKey(id)).toList();
+        if (references.isEmpty()) {
+            return states;
+        }
+        try (Stream<TaskImpl> stream = taskRepository.findByIds(references)) {
+            stream.forEach(t -> states.put(t.id, toState(t)));
+        }
+        return states;
+    }
+
+    private static TaskApiData.TaskState toState(TaskImpl t) {
+        long updatedOn = t.updatedOn!=null ? t.updatedOn : 0;
+        TaskParamsYaml taskParamsYaml = t.getTaskParamsYaml();
+        return new TaskApiData.TaskState(
+            t.id, t.execState, updatedOn, taskParamsYaml.task.fromCache, taskParamsYaml.task.taskContextId, taskParamsYaml.task.processCode);
     }
 
     @Transactional

@@ -104,6 +104,7 @@ public class ExecContextMaterializeTest extends PreparingSourceCode {
     @Autowired private TaskResetService taskResetService;
     @Autowired private ExecContextTaskResettingService execContextTaskResettingService;
     @Autowired private VariableTxService variableTxService;
+    @Autowired private ai.metaheuristic.ai.dispatcher.task.TaskTxService taskTxService;
 
     @Override
     public SourceCodeUriAndLang getSourceCodeAndLang() {
@@ -180,7 +181,19 @@ public class ExecContextMaterializeTest extends PreparingSourceCode {
         return null;
     }
 
-    private static String messages(Throwable th) {
+    /** The {@code reset} anchors of {@code ecId}'s lines, sorted by line ctx. */
+    private List<ExecContextAnchor> resetAnchors(Long ecId) {
+        final List<ExecContextAnchor> out = new ArrayList<>();
+        for (Long id : segmentRepository.findIdsByExecContextId(ecId)) {
+            for (ExecContextSegmentParams.Line line : segmentRepository.findById(id).orElseThrow().getExecContextSegmentParams().lines) {
+                line.tasks.stream().filter(v -> "reset".equals(v.anchor)).forEach(v -> out.add(new ExecContextAnchor(line.ctx, "reset")));
+            }
+        }
+        out.sort(Comparator.comparing(ExecContextAnchor::lineCtxId));
+        return out;
+    }
+
+    private static String messages(@Nullable Throwable th) {
         final StringBuilder sb = new StringBuilder();
         for (Throwable t = th; t != null; t = t.getCause()) {
             sb.append(t.getClass().getSimpleName()).append(": ").append(t.getMessage()).append(" | ");
@@ -232,6 +245,149 @@ public class ExecContextMaterializeTest extends PreparingSourceCode {
 
         // the source is untouched
         assertEquals(sourceBefore, records(sourceId), "the source's Task, Variable, segment and join records are byte-identical");
+    }
+
+    /**
+     * 072 Phase 13 - a reset in a copy that leaves references in place: the reset from a level-1 line's {@code reset}
+     * anchor makes real that line's head and what is below it; start, split1 and the other line stay references. The
+     * line head keeps its input ids (179.046: an existing input is not re-collected), so it reads the source's {@code v1}
+     * by id. What reads the ExecContext's own records is reconciliation: every vertex must have a Task record of THIS
+     * ExecContext (307.300 / 305.180 "Found non-created task" - the ExecContext set to ERROR).
+     */
+    @Test
+    public void test_resetFromALineAnchorInACopy_readsTheReferencedVariable() {
+        final Long sourceId = runToFinished(ExecContextCloneByReferenceTest.S6_ANCHORED);
+        final List<String> sourceBefore = records(sourceId);
+        final Long copyId = cloneService.cloneByReference(sourceId).clonedExecContextId();
+        final List<ExecContextAnchor> resets = resetAnchors(copyId);
+        assertEquals(2, resets.size(), "FIXTURE: one 'reset' anchor per level-1 line: " + resets);
+        final ExecContextAnchor reset = resets.getFirst();
+
+        Throwable failure = null;
+        ExecContextBaselineSupport.StepRun run = null;
+        try {
+            run = support.runStepByStep(() -> {
+                taskResetService.resetFromAnchor(copyId, reset);
+                return copyId;
+            }, 100);
+        }
+        catch (Throwable th) {
+            failure = th;
+        }
+        final EnumsApi.ExecContextState state = support.state(copyId);
+        final String rows = ExecContextBaselineSupport.describeRows(support.rows(copyId));
+        System.out.println("=== reset from " + reset + " in copy #" + copyId + ": state " + state + ", failure " + messages(failure)
+                + "\n" + rows);
+
+        // CT Green-1: reconciliation finds the references with no Task record of the copy and sets the copy to ERROR
+        // (observed in the first Green-1 run 20261203-231251-8d417b: 307.300 / 305.180, state ERROR, no failure)
+        final Throwable f = failure;
+        // assertEquals(EnumsApi.ExecContextState.ERROR, state,
+        //         () -> "CT Green-1: reconciliation sets the copy to ERROR, failure: " + messages(f) + "\n" + rows);
+        // 072 Phase 13: reconciliation skips the references - they have no Task record of the copy by design
+        assertNull(f, () -> "the run must not fail: " + messages(f));
+        assertEquals(EnumsApi.ExecContextState.FINISHED, state, () -> "the copy finishes:\n" + rows);
+        assertNotNull(run);
+        final List<String> handedOut = run.steps().stream().flatMap(List::stream).toList();
+        assertEquals(1, handedOut.stream().filter(("l1Head@" + reset.lineCtxId())::equals).count(), "the reset line head ran again");
+        assertEquals(0, handedOut.stream().filter(("l1Head@" + resets.get(1).lineCtxId())::equals).count(),
+                "the other line's head did not run - it stays a reference");
+
+        assertEquals(sourceBefore, records(sourceId), "the source's records are byte-identical");
+    }
+
+    /**
+     * 072 Phase 13 - the lookup of a Variable by name (VariableTxService) in a copy: a level-1 line's {@code v1} is a
+     * Variable of the source, named only by the copy's entries. Graft input binding and internal functions find their
+     * inputs this way.
+     */
+    @Test
+    public void test_aReferencedVariable_isFoundByNameInTheCopy() {
+        final Long sourceId = runToFinished(ExecContextCloneByReferenceTest.S6_ANCHORED);
+        final Long copyId = cloneService.cloneByReference(sourceId).clonedExecContextId();
+        final String line = resetAnchors(copyId).get(1).lineCtxId();
+        final Variable owners = variables(sourceId).stream().filter(v -> "v1".equals(v.name) && line.equals(v.taskContextId))
+                .findFirst().orElseThrow(() -> new AssertionError("FIXTURE: the source has 'v1' at " + line));
+
+        final Variable found = variableTxService.findVariableInAllInternalContexts("v1", line, copyId);
+        final Variable exact = variableTxService.findVariableByExactTaskContextId("v1", line, copyId);
+
+        // CT Green-1: the copy has no row of 'v1' - a lookup by the copy's ExecContext id finds nothing
+        // assertNull(found, "CT Green-1: the walk finds nothing");
+        // assertNull(exact, "CT Green-1: the exact-ctx lookup finds nothing");
+        assertNotNull(owners);
+        // 072 Phase 13: the copy's entries name the source's record - the lookups find it
+        assertNotNull(found, "the walk finds the referenced 'v1'");
+        assertEquals(owners.id, found.id, "the source's record");
+        assertNotNull(exact, "the exact-ctx lookup finds it");
+        assertEquals(owners.id, exact.id);
+    }
+
+    /** The Variable ids named {@code name} by the variable-state entries of {@code ecId}'s segments, outputs and inputs. */
+    private Set<Long> namedByEntries(Long ecId, String name) {
+        final Set<Long> out = new TreeSet<>();
+        for (Long id : segmentRepository.findIdsByExecContextId(ecId)) {
+            for (ExecContextApiData.VariableState e : segmentRepository.findById(id).orElseThrow().getExecContextSegmentParams().variableStates) {
+                for (List<ExecContextApiData.VariableInfo> infos : Arrays.asList(e.outputs, e.inputs)) {
+                    if (infos != null) {
+                        infos.stream().filter(vi -> vi.id != null && name.equals(vi.name)).forEach(vi -> out.add(vi.id));
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * 072 Phase 13 - the batch result processor packs the Variables it finds by name over the whole ExecContext. A copy by
+     * reference reads what its source reads: the source's records, named only by the copy's entries.
+     */
+    @Test
+    public void test_variablesByName_inACopy_areTheSourcesRecords() {
+        final Long sourceId = runToFinished(ExecContextCloneByReferenceTest.S6_ANCHORED);
+        final Long copyId = cloneService.cloneByReference(sourceId).clonedExecContextId();
+        final Set<Long> sources = new TreeSet<>(variableTxService.findByExecContextIdAndNamesThroughEntries(sourceId, List.of("v1"))
+                .stream().map(v -> v.id).toList());
+        final Set<Long> named = namedByEntries(copyId, "v1");
+
+        final Set<Long> found = new TreeSet<>(variableTxService.findByExecContextIdAndNamesThroughEntries(copyId, List.of("v1"))
+                .stream().map(v -> v.id).toList());
+
+        System.out.println("072 Phase 13 FIXTURE: source 'v1' " + sources + ", named by the copy's entries " + named);
+        assertFalse(sources.isEmpty(), "FIXTURE: the source has 'v1' records");
+        // CT Green-1: the copy has no row of 'v1' - a lookup by the copy's ExecContext id finds nothing
+        // assertEquals(Set.of(), found, "CT Green-1: the copy finds no 'v1'");
+        // 072 Phase 13: the copy reads the source's records its entries name (Green-1 printed source [32, 33, 34, 35],
+        // named [33, 35]: the splitter's second write of a dynamic Variable is named by no entry, so a copy does not read it)
+        assertFalse(named.isEmpty(), "FIXTURE: the copy's entries name 'v1'");
+        assertEquals(named, found, "the 'v1' records the copy's entries name");
+        assertTrue(sources.containsAll(found), "the source's records");
+    }
+
+    /**
+     * 072 Phase 13 - the state view of an ExecContext (the UI's and MCP's) lists every Task of its graph. In a copy by
+     * reference those are references: their state is the source's record's.
+     */
+    @Test
+    public void test_theStateOfACopy_showsEveryTaskOfItsGraph() {
+        final Long sourceId = runToFinished(ExecContextCloneByReferenceTest.S6_ANCHORED);
+        final Long copyId = cloneService.cloneByReference(sourceId).clonedExecContextId();
+        final Set<Long> graph = new TreeSet<>(vertices(copyId).keySet());
+
+        final Map<Long, ai.metaheuristic.api.data.task.TaskApiData.TaskState> states = taskTxService.getExecStateOfTasksThroughEntries(copyId);
+
+        assertFalse(graph.isEmpty(), "FIXTURE: the copy has a graph");
+        // CT Green-1: a copy by reference has no Task record - its state shows none of its Tasks
+        // assertEquals(Set.of(), states.keySet(), "CT Green-1: no state");
+        // 072 Phase 13: every Task of the copy's graph, each with its source record's state
+        assertEquals(graph, new TreeSet<>(states.keySet()), "a state per Task of the graph");
+        for (Long id : graph) {
+            // fixture fix after Red (that line was never reached in Red): findById needs a transaction - the read-only read does not
+            final TaskImpl record = taskRepository.findByIdReadOnly(id);
+            assertNotNull(record, "FIXTURE: Task #" + id + " has a record");
+            assertEquals(sourceId, record.execContextId, "FIXTURE: Task #" + id + " is the source's record");
+            assertEquals(record.execState, states.get(id).execState(), "Task #" + id + ": the source record's state");
+        }
     }
 
     @Test

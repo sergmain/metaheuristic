@@ -70,6 +70,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Timestamp;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -94,6 +95,7 @@ public class VariableTxService {
     private final DispatcherBlobStorage dispatcherBlobStorage;
     private final ExecContextRepository execContextRepository;
     private final ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextMaterializeTxService materializeTxService;
+    private final ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextReferenceReadService referenceReadService;
 
     private Variable createInitialized(
             InputStream is, long size, String variable, @Nullable String filename,
@@ -498,7 +500,30 @@ public class VariableTxService {
      */
     @Nullable
     public Variable findVariableByExactTaskContextId(String variable, String taskContextId, Long execContextId) {
-        return variableRepository.findByNameAndTaskContextIdAndExecContextId(variable, taskContextId, execContextId);
+        // 072 Phase 13: was
+        // return variableRepository.findByNameAndTaskContextIdAndExecContextId(variable, taskContextId, execContextId);
+        final Variable own = variableRepository.findByNameAndTaskContextIdAndExecContextId(variable, taskContextId, execContextId);
+        // a copy by reference: the Variable may be another ExecContext's record, named only by the copy's entries
+        return own != null ? own : referenceReadService.referencedVariable(execContextId, variable, taskContextId);
+    }
+
+    /**
+     * 072 Phase 13 - the Variables named {@code names} that {@code execContextId} reads, at every context: its own records
+     * (as {@code VariableRepository.findByExecContextIdAndNames}) and in a copy by reference the records of another
+     * ExecContext its entries name.
+     */
+    public List<Variable> findByExecContextIdAndNamesThroughEntries(Long execContextId, Collection<String> names) {
+        // 072 Phase 13 CT Green-1: was
+        // return variableRepository.findByExecContextIdAndNames(execContextId, names);
+        final List<Variable> own = variableRepository.findByExecContextIdAndNames(execContextId, names);
+        final List<Variable> referenced = referenceReadService.referencedVariables(execContextId, names);
+        if (referenced.isEmpty()) {
+            return own;
+        }
+        // disjoint: the own records are this ExecContext's, the referenced ones another's
+        final List<Variable> all = new ArrayList<>(own);
+        all.addAll(referenced);
+        return all;
     }
 
     public VariableSearch findVariableInAllInternalContextsAsVariableSearch(String variable, String taskContextId, Long execContextId) {
@@ -520,6 +545,12 @@ public class VariableTxService {
             Variable vDbAtLevel = variableRepository.findByNameAndTaskContextIdAndExecContextId(variable, currTaskContextId, execContextId);
             if (vDbAtLevel != null) {
                 return new VariableSearch(vDbAtLevel, SearchResultType.found_db);
+            }
+            // 072 Phase 13: in a copy by reference, a Variable at this level may be another ExecContext's record, named
+            // only by the copy's entries (nearest wins as for an own row; an ExecContext with no reference returns at once)
+            final Variable referenced = referenceReadService.referencedVariable(execContextId, variable, currTaskContextId);
+            if (referenced != null) {
+                return new VariableSearch(referenced, SearchResultType.found_ec);
             }
             currTaskContextId = VariableUtils.getParentContext(currTaskContextId);
         }

@@ -77,6 +77,8 @@ public class SegmentDeletionTest extends PreparingSourceCode {
     @Autowired private ExecContextJoinRepository joinRepository;
     @Autowired private TaskRepository taskRepository;
     @Autowired private VariableRepository variableRepository;
+    @Autowired private ai.metaheuristic.ai.dispatcher.exec_context.ExecContextCloneService cloneService;
+    @Autowired private ai.metaheuristic.ai.dispatcher.repositories.VariableBlobRepository variableBlobRepository;
 
     @Override
     public SourceCodeUriAndLang getSourceCodeAndLang() {
@@ -167,5 +169,61 @@ public class SegmentDeletionTest extends PreparingSourceCode {
         org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(60)).pollInterval(java.time.Duration.ofMillis(300))
                 .until(() -> segmentRepository.countByExecContextId(ecId) == 0 && joinRepository.countByExecContextId(ecId) == 0);
         assertEquals(before.get(Kind.TASK), counts(ecId).get(Kind.TASK), "the listener leaves the Tasks to the periodic cleaner");
+    }
+
+    private java.util.List<ai.metaheuristic.ai.dispatcher.beans.Variable> variables(Long ecId) {
+        final java.util.List<ai.metaheuristic.ai.dispatcher.beans.Variable> out = new java.util.ArrayList<>();
+        variableRepository.findAllById(variableRepository.findAllByExecContextId(Pageable.unpaged(), ecId)).forEach(out::add);
+        out.sort(java.util.Comparator.comparing(v -> v.id));
+        return out;
+    }
+
+    /** Every record of the ExecContext as text: segments, join records, Variables, Tasks - for byte-identity. */
+    private java.util.List<String> records(Long ecId) {
+        final java.util.List<String> out = new java.util.ArrayList<>();
+        final java.util.List<ai.metaheuristic.ai.dispatcher.beans.ExecContextSegment> segs = new java.util.ArrayList<>();
+        segmentRepository.findAllById(segmentRepository.findIdsByExecContextId(ecId)).forEach(segs::add);
+        segs.sort(java.util.Comparator.comparing(s -> s.id));
+        segs.forEach(s -> out.add("segment " + s.id + " " + s.lineCtxId + " fork=" + s.forkTaskId + " hash=" + s.structureHash + " " + s.getParams()));
+        for (Long id : joinRepository.findIdsByExecContextId(ecId)) {
+            final ai.metaheuristic.ai.dispatcher.beans.ExecContextJoin j = joinRepository.findById(id).orElseThrow();
+            out.add("join " + j.id + " " + j.joinTaskId + " " + j.linesRegistered + "/" + j.linesFinished + "/" + j.linesDead + " " + j.closed);
+        }
+        variables(ecId).forEach(v -> out.add("variable " + v.id + " " + v.name + "@" + v.taskContextId + " blob=" + v.variableBlobId
+                + " inited=" + v.inited + " nullified=" + v.nullified + " " + v.getParams()));
+        taskRepository.findByExecContextIdReadOnly(ecId).stream().sorted(java.util.Comparator.comparing(t -> t.id))
+                .forEach(t -> out.add("task " + t.id + " state=" + t.execState + " completed=" + t.completed + " " + t.getParams()));
+        return out;
+    }
+
+    /**
+     * 072-EC-REFERENCE-CLONE-AND-ANCHORS-PLAN Phase 13 (2.1.13): deleting a copy by reference deletes only the copy's records
+     * - its source's Task, Variable, segment and join records are byte-identical before and after, and every blob the
+     * source's Variables name is still there (the copy's own inputs share their blob with the source's).
+     */
+    @Test
+    public void test_deletingACopyByReference_keepsItsSourceByteIdentical() {
+        final Long sourceId = runToFinished(new SegmentFixtureShapes.Shape("S1x3", SegmentFixtureShapes.S1.mhsc(), "L1\nL2\nL3"));
+        final Long copyId = cloneService.cloneByReference(sourceId).clonedExecContextId();
+        final java.util.List<String> before = records(sourceId);
+        final Map<Kind, Long> copy = counts(copyId);
+        assertTrue(copy.get(Kind.SEGMENT) > 0, "FIXTURE: the copy has segments");
+        assertEquals(0L, copy.get(Kind.TASK), "FIXTURE: a copy by reference has no Task record");
+        assertTrue(copy.get(Kind.VARIABLE) > 0, "FIXTURE: the copy owns its ExecContext-level inputs");
+
+        // the ExecContext record only - no deletion event, so no listener competes with the steps below
+        execContextRepository.deleteById(copyId);
+        int steps = 0;
+        while (deletionTxService.deleteStep(copyId, BOUND, ExecContextChunkedDeletionTxService.ALL) != null) {
+            assertTrue(++steps < 10_000, "the deletion must end");
+        }
+
+        assertEquals(Map.of(Kind.SEGMENT, 0L, Kind.JOIN, 0L, Kind.TASK, 0L, Kind.VARIABLE, 0L), counts(copyId), "nothing of the copy left");
+        assertEquals(before, records(sourceId), "the source's records byte-identical");
+        for (ai.metaheuristic.ai.dispatcher.beans.Variable v : variables(sourceId)) {
+            if (v.variableBlobId != null) {
+                assertTrue(variableBlobRepository.existsById(v.variableBlobId), "the blob of the source's Variable #" + v.id + " is still there");
+            }
+        }
     }
 }
