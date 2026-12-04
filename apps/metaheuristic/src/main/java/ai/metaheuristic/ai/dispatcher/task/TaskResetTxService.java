@@ -69,13 +69,15 @@ public class TaskResetTxService {
     private final ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentReadService segmentReadService;
     private final ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentTxService segmentTxService;
     private final ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentStateTxService segmentStateTxService;
+    private final ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextMaterializeTxService materializeTxService;
 
     @Transactional
     public void resetTaskAndExecContextTx(Long execContextId, Long taskId) {
         resetTaskAndExecContext(execContextId, taskId);
     }
 
-    public void resetTaskAndExecContext(Long execContextId, Long taskId) {
+    // 072 Phase 12: the parameter was `Long taskId`; the reset runs on the real id of the requested Task (below)
+    public void resetTaskAndExecContext(Long execContextId, Long requestedTaskId) {
         TxUtils.checkTxExists();
 
         ExecContextSyncService.checkWriteLockPresent(execContextId);
@@ -85,6 +87,13 @@ public class TaskResetTxService {
         }
         ExecContextTaskStateSyncService.checkWriteLockPresent(ec.id);
         ExecContextTaskStateSyncService.checkWriteLockPresent(ec.id);
+
+        // 072 Phase 12 (2.2.8): in a copy by reference, the reset Task and every descendant that is a reference become real
+        // first - the reset writes them and their output Variables; nothing to do in an ExecContext with no reference
+        final Set<Long> toBeReal = new LinkedHashSet<>();
+        toBeReal.add(requestedTaskId);
+        segmentReadService.descendants(execContextId, requestedTaskId).forEach(v -> toBeReal.add(v.taskId));
+        final Long taskId = materializeTxService.materialize(execContextId, toBeReal).getOrDefault(requestedTaskId, requestedTaskId);
 
         // Set ExecContext to STARTED if it was FINISHED
         if (ec.state == EnumsApi.ExecContextState.FINISHED.code) {

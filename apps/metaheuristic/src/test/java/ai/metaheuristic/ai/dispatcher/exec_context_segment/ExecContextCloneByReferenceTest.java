@@ -70,7 +70,8 @@ import static org.junit.jupiter.api.Assertions.*;
 @AutoConfigureCache
 public class ExecContextCloneByReferenceTest extends PreparingSourceCode {
 
-    private static final SegmentFixtureShapes.Shape S6_ANCHORED = new SegmentFixtureShapes.Shape("S6-anchored", """
+    // 072 Phase 12: package-visible - ExecContextMaterializeTest runs the same source (was private)
+    static final SegmentFixtureShapes.Shape S6_ANCHORED = new SegmentFixtureShapes.Shape("S6-anchored", """
             source "clone-by-reference-s6-anchored-1.0" {
                 variables {
                     <- items

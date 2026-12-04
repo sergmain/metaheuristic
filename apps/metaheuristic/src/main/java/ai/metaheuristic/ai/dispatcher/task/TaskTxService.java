@@ -41,6 +41,17 @@ public class TaskTxService {
 
     private final TaskRepository taskRepository;
 
+    /**
+     * 072 Phase 12 (2.2.10) - {@link #save(TaskImpl)} on behalf of ExecContext {@code writingExecContextId}: a record of
+     * another ExecContext - a reference in {@code writingExecContextId} - is refused ({@code 01.965.010}).
+     */
+    public TaskImpl save(TaskImpl task, Long writingExecContextId) {
+        if (task.id != null) {
+            ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextMaterializeTxService.checkOwnRecord(writingExecContextId, task);
+        }
+        return save(task);
+    }
+
     public TaskImpl save(TaskImpl task) {
         TxUtils.checkTxExists();
 

@@ -93,6 +93,7 @@ public class VariableTxService {
     private final GeneralBlobTxService generalBlobTxService;
     private final DispatcherBlobStorage dispatcherBlobStorage;
     private final ExecContextRepository execContextRepository;
+    private final ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextMaterializeTxService materializeTxService;
 
     private Variable createInitialized(
             InputStream is, long size, String variable, @Nullable String filename,
@@ -292,6 +293,16 @@ public class VariableTxService {
         Variable v = getVariableNotNull(variableId);
 
         if (!execContextId.equals(v.execContextId)) {
+            // 072 Phase 12: an output of a reference Task of execContextId - the Task becomes real (its state kept) and the
+            // write goes to the copy of the Variable; the owner's record is never written
+            final Long realId = materializeTxService.realVariable(execContextId, variableId);
+            if (realId != null) {
+                final Variable real = getVariableNotNull(realId);
+                VariableSyncService.getWithSyncVoidForCreation(realId, () -> update(variableIS, length, real));
+                return;
+            }
+        }
+        if (!execContextId.equals(v.execContextId)) {
             final String es = "171.490 Task #"+taskId+" has the different execContextId than variable #"+variableId+", " +
                     "task execContextId: "+execContextId+", var execContextId: "+v.execContextId;
             log.warn(es);
@@ -311,6 +322,13 @@ public class VariableTxService {
 
         Variable v = getVariableNotNull(variableId);
 
+        if (!execContextId.equals(v.execContextId)) {
+            // 072 Phase 12: an output of a reference Task of execContextId - the Task becomes real, the reset goes to the copy
+            final Long realId = materializeTxService.realVariable(execContextId, variableId);
+            if (realId != null) {
+                v = getVariableNotNull(realId);
+            }
+        }
         if (!execContextId.equals(v.execContextId)) {
             final String es = "171.520 the different execContextId than variable #"+variableId+", " +
                     "task execContextId: #"+execContextId+", var execContextId: #"+v.execContextId;
