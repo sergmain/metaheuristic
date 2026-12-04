@@ -205,6 +205,56 @@ public final class SegmentFixtureShapes {
             }
             """, "L1\nL2");
 
+    /**
+     * 072 Phase 12 - two splitters one after the other on the root line, the shape of NRVV's RECOVERY flow: {@code csplit}
+     * fans out the lines {@code 1,x#n} of {@code cl} (cHead, cMid, cTail), the root line goes on with {@code cagree}, then
+     * {@code split} fans out the lines of {@code rl}, then {@code close}. Both splitters' lines are children of context
+     * {@code 1}: resetting a Task in the middle of a {@code cl} line while {@code split} is still to run is the case of
+     * decision 2.1.11.
+     */
+    public static final Shape TWO_SPLITTERS = new Shape("two-splitters", """
+            source "segment-two-splitters-1.0" {
+                variables {
+                    <- items
+                }
+                group cl reset-point cHead {
+                    cHead := internal mh.nop { }
+                    cMid := internal mh.nop { }
+                    cTail := internal mh.nop { }
+                }
+                group rl reset-point rHead {
+                    rHead := internal mh.nop { }
+                    rTail := internal mh.nop { }
+                }
+                csplit := internal mh.batch-line-splitter {
+                    <- items
+                    meta number-of-lines-per-task = "1",
+                         variable-for-splitting = "items",
+                         output-is-dynamic = "true",
+                         output-variable = "cv",
+                         is-array = "false"
+                    sequential {
+                        graft cl driver run-now
+                    }
+                }
+                cagree := internal mh.nop { }
+                split := internal mh.batch-line-splitter {
+                    <- items
+                    meta number-of-lines-per-task = "1",
+                         variable-for-splitting = "items",
+                         output-is-dynamic = "true",
+                         output-variable = "rv",
+                         is-array = "false"
+                    sequential {
+                        graft rl driver run-now
+                    }
+                }
+                close := internal mh.nop {
+                    tag terminal
+                }
+            }
+            """, "L1\nL2");
+
     public static final Shape S5 = new Shape("S5", """
             source "segment-baseline-s5-1.0" {
                 group g reset-point gHead {
