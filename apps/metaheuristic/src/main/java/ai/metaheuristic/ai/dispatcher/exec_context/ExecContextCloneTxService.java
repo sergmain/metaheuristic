@@ -319,6 +319,22 @@ public class ExecContextCloneTxService {
         return new VariableClonedIds(sourceVariableId, saved.id);
     }
 
+    /**
+     * 072 Phase 11 (2.2.7) - of {@code variableIds}, those of the top-level context, sorted: the ExecContext-level inputs
+     * among the input-only Variables. A splitter's dynamic Variable lives in its line's context and belongs to the splitter
+     * Task (2.1.2), so it is not one.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW, readOnly = true)
+    public java.util.Set<Long> topLevelVariableIds(java.util.Collection<Long> variableIds) {
+        final java.util.Set<Long> out = new java.util.TreeSet<>();
+        for (Variable v : variableRepository.findAllById(variableIds)) {
+            if (ai.metaheuristic.commons.CommonConsts.TOP_LEVEL_CONTEXT_ID.equals(v.taskContextId)) {
+                out.add(v.id);
+            }
+        }
+        return out;
+    }
+
     // 041 Phase 21: removed with the whole-ExecContext records -
     //   writeRewrittenChildren: "Stage 2: persist rewritten params for graph / task-state / variable-state
     //   and flip the new ExecContext to FINISHED."

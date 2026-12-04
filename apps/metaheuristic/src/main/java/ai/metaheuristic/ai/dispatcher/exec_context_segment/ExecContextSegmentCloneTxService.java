@@ -41,6 +41,9 @@ import java.util.Map;
  * {@code STRUCTURE_HASH} recomputed from the copied structure. A copied join record keeps its counts and closed flag
  * under the remapped join Task.
  *
+ * <p>072 Phase 11: {@link #copySegmentByReference} - a segment of a copy by reference ({@link SegmentClone#reference}).
+ * A copy by reference copies its join records with an empty Task id map: they keep the owner's join Task ids.
+ *
  * <p>Error code prefix: {@code 01.920.} (unique to this class).
  */
 @Service
@@ -65,6 +68,29 @@ public class ExecContextSegmentCloneTxService {
         target.forkTaskId = source.forkTaskId == null ? null : SegmentClone.remapped(source.forkTaskId, taskIdMap);
         target.createdOn = System.currentTimeMillis();
         final ExecContextSegmentParams p = SegmentClone.remap(source.getExecContextSegmentParams(), taskIdMap, variableIdMap, newExecContextId);
+        target.updateParams(p);
+        target.structureHash = SegmentStructureHash.structureHash(SegmentParamsConverter.segment(target.lineCtxId, target.forkTaskId, p));
+        segmentRepository.save(target);
+        return target.id;
+    }
+
+    /**
+     * 072 Phase 11 - copies source segment {@code sourceSegmentId} into ExecContext {@code newExecContextId} by reference:
+     * the source's {@code LINE_CTX_ID} and fork, params through {@link SegmentClone#reference}; returns the new segment's
+     * id. The structure hash is recomputed - it ignores {@code ref} and the ids did not change, so it equals the source's.
+     */
+    @Transactional
+    public Long copySegmentByReference(Long sourceSegmentId, Long newExecContextId, Map<Long, Long> inputVariableIdMap) {
+        TxUtils.checkTxExists();
+        final ExecContextSegment source = segmentRepository.findById(sourceSegmentId).orElseThrow(
+                () -> new IllegalStateException("01.920.020 segment #" + sourceSegmentId + " not found"));
+        final ExecContextSegment target = new ExecContextSegment();
+        target.id = idService.allocate();
+        target.execContextId = newExecContextId;
+        target.lineCtxId = source.lineCtxId;
+        target.forkTaskId = source.forkTaskId;
+        target.createdOn = System.currentTimeMillis();
+        final ExecContextSegmentParams p = SegmentClone.reference(source.getExecContextSegmentParams(), inputVariableIdMap);
         target.updateParams(p);
         target.structureHash = SegmentStructureHash.structureHash(SegmentParamsConverter.segment(target.lineCtxId, target.forkTaskId, p));
         segmentRepository.save(target);

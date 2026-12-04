@@ -223,6 +223,11 @@ public class ExecContextSegmentReadService {
         return SegmentClone.referencedVariableIds(storedVariableStates(execContextId));
     }
 
+    /** 072 Phase 11 - {@link SegmentClone#inputOnlyVariableIds} of the stored variable-state entries. */
+    public Set<Long> inputOnlyVariableIds(Long execContextId) {
+        return SegmentClone.inputOnlyVariableIds(storedVariableStates(execContextId));
+    }
+
     /**
      * The Task ids of the ExecContext's root line - its top-level chain - in chain order, read from the root segment only
      * (Phase 19: finding a top-level Task without reading every Task of the ExecContext); empty without a root segment.
