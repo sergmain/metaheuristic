@@ -56,18 +56,20 @@ class ExecContextCloneStepTimerTest {
             seen.add(step);
             body.run();
         };
-        final Integer value = ExecContextCloneService.step(recording, CloneStep.FILL, () -> {
+        // 072 Phase 15: was CloneStep.FILL - gone with the copying clone; VARIABLES is a step of a copy by reference
+        final Integer value = ExecContextCloneService.step(recording, CloneStep.VARIABLES, () -> {
             bodyThreads.add(Thread.currentThread());
             return 23_483;
         });
         assertEquals(23_483, value);
-        assertEquals(List.of(CloneStep.FILL), seen);
+        assertEquals(List.of(CloneStep.VARIABLES), seen);
         assertEquals(List.of(Thread.currentThread()), bodyThreads);
     }
 
     @Test
     void test_step_aBodyReturningNull_isAValue() {
-        assertNull(ExecContextCloneService.step(StepTimer.NONE, CloneStep.TASKS_READ, () -> null));
+        // 072 Phase 15: was CloneStep.TASKS_READ - gone with the copying clone
+        assertNull(ExecContextCloneService.step(StepTimer.NONE, CloneStep.SEGMENTS, () -> null));
     }
 
     @Test
@@ -116,13 +118,14 @@ class ExecContextCloneStepTimerTest {
     @Test
     void test_options_noTimerByDefault_withStepTimerKeepsTheRest() {
         assertSame(StepTimer.NONE, CloneOptions.DEFAULTS.stepTimer());
-        assertSame(StepTimer.NONE, new CloneOptions(2, Set.of(7L)).stepTimer());
+        // 072 Phase 15: was assertSame(StepTimer.NONE, new CloneOptions(2, Set.of(7L)).stepTimer()); - the allow-list is gone
         assertSame(StepTimer.NONE, new CloneOptions(3).stepTimer());
 
         final StepTimer timer = (step, body) -> body.run();
-        final CloneOptions timed = new CloneOptions(2, Set.of(7L)).withStepTimer(timer);
+        // 072 Phase 15: was final CloneOptions timed = new CloneOptions(2, Set.of(7L)).withStepTimer(timer);
+        final CloneOptions timed = new CloneOptions(2).withStepTimer(timer);
         assertSame(timer, timed.stepTimer());
         assertEquals(2, timed.variableThreads());
-        assertEquals(Set.of(7L), timed.taskIdAllowList());
+        // 072 Phase 15: was assertEquals(Set.of(7L), timed.taskIdAllowList()); - the allow-list is gone
     }
 }

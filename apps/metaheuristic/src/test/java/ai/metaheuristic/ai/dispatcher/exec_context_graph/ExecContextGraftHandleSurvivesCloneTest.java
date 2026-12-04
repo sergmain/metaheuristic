@@ -77,6 +77,7 @@ public class ExecContextGraftHandleSurvivesCloneTest extends PreparingSourceCode
     @Autowired private ExecContextGraftService execContextGraftService;
     @Autowired private ExecContextCloneService cloneService;
     @Autowired private TaskRepository taskRepository;
+    @Autowired private ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentReadService segmentReadService;
 
     @Override
     public SourceCodeUriAndLang getSourceCodeAndLang() {
@@ -132,29 +133,40 @@ public class ExecContextGraftHandleSurvivesCloneTest extends PreparingSourceCode
         assertEquals(ecId, srcHead.execContextId);
 
         // 4. CLONE the EC (the objection reopen path clones a committed leaf into a STAGE; MH just clones).
-        ExecContextCloneService.CloneResult r = cloneService.cloneExecContext(ecId);
+        // 072 Phase 15: was cloneService.cloneExecContext(ecId) - the copying clone is removed
+        ExecContextCloneService.CloneResult r = cloneService.cloneByReference(ecId);
         assertNotNull(r);
         assertNotEquals(ecId, r.clonedExecContextId(), "clone must be a distinct EC");
 
-        // 4a. the captured handle is covered by the clone's taskIdMap and RESOLVES in the clone's id space.
-        assertTrue(r.taskIdMap().containsKey(handle),
-                "the captured re-run handle must be covered by the clone taskIdMap");
-        final Long clonedHandle = r.taskIdMap().get(handle);
-        assertNotNull(clonedHandle, "the captured handle must remap to a clone-space task id");
+        // 072 Phase 15: was 4a-4d - the copying clone remapped the handle to a fresh clone-space Task row:
+        // // 4a. the captured handle is covered by the clone's taskIdMap and RESOLVES in the clone's id space.
+        // assertTrue(r.taskIdMap().containsKey(handle),
+        //         "the captured re-run handle must be covered by the clone taskIdMap");
+        // final Long clonedHandle = r.taskIdMap().get(handle);
+        // assertNotNull(clonedHandle, "the captured handle must remap to a clone-space task id");
+        // // 4b. it is a FRESH runtime id, never carried across - the reason a content hash must exclude it.
+        // assertNotEquals(handle, clonedHandle,
+        //         "the remapped handle must be a fresh clone-space id (runtime ids differ across clones)");
+        // // 4c. the remapped handle points at a real task that belongs to the CLONE EC, not the source.
+        // TaskImpl clonedHead = taskRepository.findByIdReadOnly(clonedHandle);
+        // assertNotNull(clonedHead, "the remapped handle must resolve to a real cloned task");
+        // assertEquals(r.clonedExecContextId(), clonedHead.execContextId,
+        //         "the remapped handle must belong to the clone EC, not the source");
+        // // 4d. the cloned handle retains the grafted head's process identity (same group body, new instance).
+        // assertEquals(srcHead.getTaskParamsYaml().task.processCode,
+        //         clonedHead.getTaskParamsYaml().task.processCode,
+        //         "the cloned handle must retain the grafted head's process identity");
 
-        // 4b. it is a FRESH runtime id, never carried across - the reason a content hash must exclude it.
-        assertNotEquals(handle, clonedHandle,
-                "the remapped handle must be a fresh clone-space id (runtime ids differ across clones)");
-
-        // 4c. the remapped handle points at a real task that belongs to the CLONE EC, not the source.
-        TaskImpl clonedHead = taskRepository.findByIdReadOnly(clonedHandle);
-        assertNotNull(clonedHead, "the remapped handle must resolve to a real cloned task");
-        assertEquals(r.clonedExecContextId(), clonedHead.execContextId,
-                "the remapped handle must belong to the clone EC, not the source");
-
-        // 4d. the cloned handle retains the grafted head's process identity (same group body, new instance).
-        assertEquals(srcHead.getTaskParamsYaml().task.processCode,
-                clonedHead.getTaskParamsYaml().task.processCode,
-                "the cloned handle must retain the grafted head's process identity");
+        // a copy by reference: the handle survives as the same id - a vertex of the copy's graph, a reference to the
+        // source's record (the copy has no Task row of its own)
+        assertTrue(segmentReadService.graph(r.clonedExecContextId()).nodes().containsKey(handle),
+                "the captured re-run handle is a vertex of the copy's graph");
+        assertTrue(taskRepository.findByExecContextIdReadOnly(r.clonedExecContextId()).isEmpty(),
+                "a copy by reference has no Task row");
+        final TaskImpl referencedHead = taskRepository.findByIdReadOnly(handle);
+        assertNotNull(referencedHead);
+        assertEquals(ecId, referencedHead.execContextId, "the handle's record is the source's");
+        assertEquals(srcHead.getTaskParamsYaml().task.processCode, referencedHead.getTaskParamsYaml().task.processCode,
+                "the handle keeps the grafted head's process identity");
     }
 }

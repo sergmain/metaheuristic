@@ -131,13 +131,20 @@ public class ExecContextAnchorResolveTest extends PreparingSourceCode {
         assertNull(h.resetPointAnchor(), "a group's reset-point implies no anchor");
 
         // the current (copying) clone: the same anchor value resolves to the clone's Task
-        ExecContextCloneService.CloneResult r = cloneService.cloneExecContext(ecId);
+        // 072 Phase 15: was the copying clone - the anchor resolved to the clone's own Task row:
+        // ExecContextCloneService.CloneResult r = cloneService.cloneExecContext(ecId);
+        // assertNotEquals(ecId, r.clonedExecContextId());
+        // final Long cloned = r.taskIdMap().get(g.resetPointTaskId());
+        // assertNotNull(cloned);
+        // assertEquals(cloned, anchorService.resolveTaskId(r.clonedExecContextId(), g.resetPointAnchor()),
+        //         "the anchor is the same value in the clone and resolves to the clone's Task");
+        // assertEquals(r.taskIdMap().get(startTaskId), anchorService.resolveTaskId(r.clonedExecContextId(), entry));
+        // a copy by reference: the same anchor value resolves to the same Task id - a reference to the source's record
+        ExecContextCloneService.CloneResult r = cloneService.cloneByReference(ecId);
         assertNotEquals(ecId, r.clonedExecContextId());
-        final Long cloned = r.taskIdMap().get(g.resetPointTaskId());
-        assertNotNull(cloned);
-        assertEquals(cloned, anchorService.resolveTaskId(r.clonedExecContextId(), g.resetPointAnchor()),
-                "the anchor is the same value in the clone and resolves to the clone's Task");
-        assertEquals(r.taskIdMap().get(startTaskId), anchorService.resolveTaskId(r.clonedExecContextId(), entry));
+        assertEquals(g.resetPointTaskId(), anchorService.resolveTaskId(r.clonedExecContextId(), g.resetPointAnchor()),
+                "the anchor is the same value in the copy and resolves to the reference - the source's Task id");
+        assertEquals(startTaskId, anchorService.resolveTaskId(r.clonedExecContextId(), entry));
         assertEquals(g.resetPointTaskId(), anchorService.resolveTaskId(ecId, g.resetPointAnchor()),
                 "the source is unchanged by the clone");
     }

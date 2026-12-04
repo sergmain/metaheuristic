@@ -44,6 +44,8 @@ import java.util.Map;
  * <p>072 Phase 11: {@link #copySegmentByReference} - a segment of a copy by reference ({@link SegmentClone#reference}).
  * A copy by reference copies its join records with an empty Task id map: they keep the owner's join Task ids.
  *
+ * <p>072 Phase 15: {@code copySegment} is removed with the copying clone - {@link #copySegmentByReference} is the copy.
+ *
  * <p>Error code prefix: {@code 01.920.} (unique to this class).
  */
 @Service
@@ -55,24 +57,8 @@ public class ExecContextSegmentCloneTxService {
     private final ExecContextJoinRepository joinRepository;
     private final ExecContextSegmentIdService idService;
 
-    /** Copies source segment {@code sourceSegmentId} into ExecContext {@code newExecContextId}; returns the new segment's id. */
-    @Transactional
-    public Long copySegment(Long sourceSegmentId, Long newExecContextId, Map<Long, Long> taskIdMap, Map<Long, Long> variableIdMap) {
-        TxUtils.checkTxExists();
-        final ExecContextSegment source = segmentRepository.findById(sourceSegmentId).orElseThrow(
-                () -> new IllegalStateException("01.920.010 segment #" + sourceSegmentId + " not found"));
-        final ExecContextSegment target = new ExecContextSegment();
-        target.id = idService.allocate();
-        target.execContextId = newExecContextId;
-        target.lineCtxId = source.lineCtxId;
-        target.forkTaskId = source.forkTaskId == null ? null : SegmentClone.remapped(source.forkTaskId, taskIdMap);
-        target.createdOn = System.currentTimeMillis();
-        final ExecContextSegmentParams p = SegmentClone.remap(source.getExecContextSegmentParams(), taskIdMap, variableIdMap, newExecContextId);
-        target.updateParams(p);
-        target.structureHash = SegmentStructureHash.structureHash(SegmentParamsConverter.segment(target.lineCtxId, target.forkTaskId, p));
-        segmentRepository.save(target);
-        return target.id;
-    }
+    // 072 Phase 15: removed with the copying clone - copySegment(Long, Long, Map, Map): "Copies source segment
+    //   sourceSegmentId into ExecContext newExecContextId; returns the new segment's id." (01.920.010 retired)
 
     /**
      * 072 Phase 11 - copies source segment {@code sourceSegmentId} into ExecContext {@code newExecContextId} by reference:

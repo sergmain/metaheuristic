@@ -47,9 +47,9 @@ import org.springframework.transaction.annotation.Transactional;
 public class ExecContextCloneTxService {
 
     private final ExecContextRepository execContextRepository;
-    private final TaskRepository taskRepository;
+    // 072 Phase 15: removed with the copying clone - private final TaskRepository taskRepository;
     private final VariableRepository variableRepository;
-    private final TaskTxService taskTxService;
+    // 072 Phase 15: removed with the copying clone - private final TaskTxService taskTxService;
 
     /**
      * Insert the new ExecContext row in {@code state=CLONING}. Graph / task-state /
@@ -79,214 +79,21 @@ public class ExecContextCloneTxService {
     // 041 Phase 21: insertNewGraph / insertNewTaskState / insertNewVariableState are gone with the whole-ExecContext
     // records - the clone copies segment and join records (ExecContextSegmentCloneTxService)
 
-    /**
-     * Insert one new Task. Returns the new (oldId, newId) pair. The caller
-     * places this pair into the per-clone {@code ConcurrentHashMap<oldTaskId,
-     * newTaskId>} so Stage 2 can rewrite references.
-     */
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public TaskClonedIds insertNewTask(Long sourceTaskId, Long newExecContextId) {
-        // Backward-compat overload: no variable/task rewrite (caller has not provided maps).
-        return insertNewTask(sourceTaskId, newExecContextId, java.util.Map.of(), java.util.Map.of());
-    }
-
-    public TaskClonedIds insertNewTask(Long sourceTaskId, Long newExecContextId,
-                                       java.util.Map<Long, Long> variableIdMap) {
-        // Backward-compat overload: variable rewrite only (no parentTaskIds remap).
-        return insertNewTask(sourceTaskId, newExecContextId, variableIdMap, java.util.Map.of());
-    }
-
-    /**
-     * Phase 13.G.5 — clone a task into the new ExecContext, rewriting:
-     *   (a) variable IDs in TaskParamsYaml.inputs/outputs from source-EC space
-     *       to clone-EC space (else {@code resetTask} fails 171.520 cross-EC),
-     *   (b) parent task IDs in TaskParamsYaml.task.init.parentTaskIds (else
-     *       {@code TaskVariableInitTxService} fails 179.240 vertex-not-found
-     *       when looking up parents in the cloned graph).
-     *
-     * Pass an empty taskIdMap to skip (b); pass an empty variableIdMap to skip (a).
-     */
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public TaskClonedIds insertNewTask(Long sourceTaskId, Long newExecContextId,
-                                       java.util.Map<Long, Long> variableIdMap,
-                                       java.util.Map<Long, Long> taskIdMapForParentRewrite) {
-        TaskImpl src = taskRepository.findByIdReadOnly(sourceTaskId);
-        if (src == null) {
-            throw new IllegalStateException("Source task not found: " + sourceTaskId);
-        }
-        TaskImpl dst = new TaskImpl();
-        // Phase 13.G.5 — preserve execState/completed/resultReceived/completedOn so
-        // FINISHED tasks in the source remain FINISHED in the clone. Without this,
-        // every cloned task starts in NONE and MH re-executes the entire DAG from
-        // scratch in the clone, which (a) re-fires upstream tasks like open-stage
-        // (now correctly idempotent) and (b) re-writes already-inited output
-        // Variables, hitting the 171.100 immutability guard. The orchestrator's
-        // explicit reset of a specific task is the only state mutation that should
-        // happen post-clone; everything else stays as the source left it.
-        // coreId/assignedOn/accessByProcessorOn ARE reset because those are processor-
-        // assignment metadata and would falsely point at processors that never saw
-        // the cloned task.
-        dst.coreId = null;
-        dst.assignedOn = null;
-        dst.accessByProcessorOn = null;
-        dst.completedOn = src.completedOn;
-        dst.completed = src.completed;
-        dst.functionExecResults = src.functionExecResults;
-        dst.execContextId = newExecContextId;
-        dst.execState = src.execState;
-        dst.resultReceived = src.resultReceived;
-        dst.resultResourceScheduledOn = src.resultResourceScheduledOn;
-        if (variableIdMap.isEmpty() && taskIdMapForParentRewrite.isEmpty()) {
-            dst.setParams(src.getParams());
-        } else {
-            String rewritten = rewriteTaskParamsIds(src.getParams(), variableIdMap, taskIdMapForParentRewrite);
-            dst.setParams(rewritten);
-        }
-        TaskImpl saved = taskRepository.save(dst);
-        log.info("Phase13.G.5 insertNewTask: srcTaskId={} -> clonedTaskId={} in clonedEC={}",
-                sourceTaskId, saved.id, newExecContextId);
-        return new TaskClonedIds(sourceTaskId, saved.id);
-    }
-
-    /**
-     * Phase 13.G.5 — rewrite the variable IDs and parent task IDs in a
-     * TaskParamsYaml string. Inputs/outputs variable IDs are remapped via
-     * {@code variableIdMap}; {@code task.init.parentTaskIds} are remapped via
-     * {@code taskIdMap}. Entries not present in either map are left untouched.
-     */
-    private static String rewriteTaskParamsIds(String paramsYaml,
-                                               java.util.Map<Long, Long> variableIdMap,
-                                               java.util.Map<Long, Long> taskIdMap) {
-        ai.metaheuristic.commons.yaml.task.TaskParamsYaml tpy =
-                ai.metaheuristic.commons.yaml.task.TaskParamsYamlUtils.UTILS.to(paramsYaml);
-        if (tpy == null || tpy.task == null) {
-            return paramsYaml;
-        }
-        for (ai.metaheuristic.commons.yaml.task.TaskParamsYaml.InputVariable in : tpy.task.inputs) {
-            Long mapped = variableIdMap.get(in.id);
-            if (mapped != null) {
-                in.id = mapped;
-            }
-        }
-        for (ai.metaheuristic.commons.yaml.task.TaskParamsYaml.OutputVariable out : tpy.task.outputs) {
-            Long mapped = variableIdMap.get(out.id);
-            if (mapped != null) {
-                out.id = mapped;
-            }
-        }
-        if (tpy.task.init != null && tpy.task.init.parentTaskIds != null) {
-            java.util.List<Long> remapped = new java.util.ArrayList<>(tpy.task.init.parentTaskIds.size());
-            for (Long pid : tpy.task.init.parentTaskIds) {
-                Long mapped = taskIdMap.get(pid);
-                remapped.add(mapped != null ? mapped : pid);
-            }
-            tpy.task.init.parentTaskIds = remapped;
-        }
-        return ai.metaheuristic.commons.yaml.task.TaskParamsYamlUtils.UTILS.toString(tpy);
-    }
-
-    /**
-     * Phase 13.G.5 — pass A of the clone: insert a minimal placeholder TaskImpl row
-     * to allocate a row id. The row is filled in pass B. Returns the allocated id.
-     */
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public TaskImpl preAllocateClonedTask(Long newExecContextId) {
-        TaskImpl placeholder = new TaskImpl();
-        placeholder.execContextId = newExecContextId;
-        placeholder.execState = EnumsApi.TaskExecState.NONE.value;
-        placeholder.completed = 0;
-        placeholder.resultReceived = 0;
-        placeholder.resultResourceScheduledOn = 0L;
-        placeholder.setParams("");
-
-        TaskImpl saved = taskTxService.save(placeholder);
-        return saved;
-    }
-
-    /**
-     * Phase 13.G.5 — pass B of the clone: fill the pre-allocated row at
-     * {@code clonedTaskId} with the source task's content (state, params),
-     * rewriting variable IDs in inputs/outputs via {@code variableIdMap} and
-     * parent task IDs in {@code task.init.parentTaskIds} via {@code taskIdMap}.
-     */
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void fillClonedTask(Long sourceTaskId, Long clonedTaskId, Long newExecContextId,
-                               java.util.Map<Long, Long> variableIdMap,
-                               java.util.Map<Long, Long> taskIdMap) {
-        TaskImpl src = taskRepository.findByIdReadOnly(sourceTaskId);
-        if (src == null) {
-            throw new IllegalStateException("Phase13.G.5 fillClonedTask: source task #" + sourceTaskId + " not found");
-        }
-        TaskImpl dst = taskRepository.findById(clonedTaskId).orElse(null);
-        if (dst == null) {
-            throw new IllegalStateException("Phase13.G.5 fillClonedTask: pre-allocated cloned task #" + clonedTaskId + " not found");
-        }
-        // Preserve execState/completion so FINISHED tasks in the source remain FINISHED
-        // in the clone (see insertNewTask javadoc).
-        dst.coreId = null;
-        dst.assignedOn = null;
-        dst.accessByProcessorOn = null;
-        dst.completedOn = src.completedOn;
-        dst.completed = src.completed;
-        dst.functionExecResults = src.functionExecResults;
-        dst.execContextId = newExecContextId;
-        dst.execState = src.execState;
-        dst.resultReceived = src.resultReceived;
-        dst.resultResourceScheduledOn = src.resultResourceScheduledOn;
-
-        String rewritten = rewriteTaskParamsIds(src.getParams(), variableIdMap, taskIdMap);
-        dst.setParams(rewritten);
-        taskRepository.save(dst);
-        log.info("Phase13.G.5 fillClonedTask: filled clonedTaskId={} (from srcTaskId={}) execState={}",
-                clonedTaskId, sourceTaskId, dst.execState);
-    }
-
-    /**
-     * Phase 13.G.5 — pass 2 of the clone: rewrite an already-cloned task's
-     * {@code TaskParamsYaml.task.init.parentTaskIds} from source-EC space to
-     * clone-EC space. Run after all task rows are inserted and the source→clone
-     * task ID map is complete. Only the parent-IDs are rewritten; variable IDs
-     * were already rewritten in pass 1.
-     */
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void rewriteClonedTaskParentIds(Long clonedTaskId, java.util.Map<Long, Long> taskIdMap) {
-        // Use findByIdReadOnly (a JPQL @Query) to bypass any L2-cache miss after the
-        // pass-1 REQUIRES_NEW insert. The row is committed but the L2 cache may not
-        // have it yet on the read path.
-        TaskImpl t = taskRepository.findByIdReadOnly(clonedTaskId);
-        if (t == null) {
-            log.warn("Phase13.G.5 rewriteClonedTaskParentIds: cloned task #{} not found via findByIdReadOnly", clonedTaskId);
-            return;
-        }
-        ai.metaheuristic.commons.yaml.task.TaskParamsYaml tpy =
-                ai.metaheuristic.commons.yaml.task.TaskParamsYamlUtils.UTILS.to(t.getParams());
-        if (tpy == null || tpy.task == null || tpy.task.init == null
-                || tpy.task.init.parentTaskIds == null
-                || tpy.task.init.parentTaskIds.isEmpty()) {
-            return;
-        }
-        boolean changed = false;
-        java.util.List<Long> remapped = new java.util.ArrayList<>(tpy.task.init.parentTaskIds.size());
-        for (Long pid : tpy.task.init.parentTaskIds) {
-            Long mapped = taskIdMap.get(pid);
-            if (mapped != null && !mapped.equals(pid)) {
-                changed = true;
-                remapped.add(mapped);
-            } else {
-                remapped.add(pid);
-            }
-        }
-        if (changed) {
-            tpy.task.init.parentTaskIds = remapped;
-            t.setParams(ai.metaheuristic.commons.yaml.task.TaskParamsYamlUtils.UTILS.toString(tpy));
-            taskRepository.save(t);
-            log.info("Phase13.G.5 rewriteClonedTaskParentIds: clonedTask=#{} parentTaskIds rewritten to {}",
-                    clonedTaskId, remapped);
-        } else {
-            log.info("Phase13.G.5 rewriteClonedTaskParentIds: clonedTask=#{} no change (parents already mapped or not in map): {}",
-                    clonedTaskId, tpy.task.init.parentTaskIds);
-        }
-    }
+    // 072 Phase 15: removed with the copying clone (the user, 2026-12-04) -
+    //   insertNewTask (three overloads): "Insert one new Task. Returns the new (oldId, newId) pair." / "Phase 13.G.5 —
+    //   clone a task into the new ExecContext, rewriting: (a) variable IDs in TaskParamsYaml.inputs/outputs from
+    //   source-EC space to clone-EC space (else resetTask fails 171.520 cross-EC), (b) parent task IDs in
+    //   TaskParamsYaml.task.init.parentTaskIds (else TaskVariableInitTxService fails 179.240 vertex-not-found when
+    //   looking up parents in the cloned graph)."
+    //   rewriteTaskParamsIds: "Phase 13.G.5 — rewrite the variable IDs and parent task IDs in a TaskParamsYaml string."
+    //   preAllocateClonedTask: "Phase 13.G.5 — pass A of the clone: insert a minimal placeholder TaskImpl row to
+    //   allocate a row id. The row is filled in pass B."
+    //   fillClonedTask: "Phase 13.G.5 — pass B of the clone: fill the pre-allocated row at clonedTaskId with the source
+    //   task's content (state, params), rewriting variable IDs in inputs/outputs via variableIdMap and parent task IDs
+    //   in task.init.parentTaskIds via taskIdMap."
+    //   rewriteClonedTaskParentIds: "Phase 13.G.5 — pass 2 of the clone: rewrite an already-cloned task's
+    //   TaskParamsYaml.task.init.parentTaskIds from source-EC space to clone-EC space."
+    // A copy by reference writes no Task record; becoming real (ExecContextMaterializeTxService) writes them.
 
     /**
      * Clone one Variable row. Variable's blob (variableBlobId) is shared, not
@@ -351,36 +158,11 @@ public class ExecContextCloneTxService {
         execContextRepository.save(ec);
     }
 
-    /**
-     * MINIMAL ISOLATION DIAGNOSTICS — two independent read paths to the same
-     * TaskImpl row, each in its own REQUIRES_NEW TX. Used by
-     * {@code test_minimalRepro_preAllocateThenReadInAnotherTx} to determine
-     * which (if any) read path can see a row inserted by
-     * {@link #preAllocateClonedTask} in a sibling REQUIRES_NEW TX.
-     */
-    @Transactional(propagation = Propagation.REQUIRES_NEW, readOnly = true)
-    public @Nullable TaskImpl debugFindById(Long id) {
-        TaskImpl t = taskRepository.findByIdReadOnly(id);
-        log.info("MINREPRO debugFindById({}) -> {}", id, t == null ? "null" : ("id=" + t.id + " ec=" + t.execContextId));
-        return t;
-    }
-
-    @Transactional(propagation = Propagation.REQUIRES_NEW, readOnly = true)
-    public @Nullable TaskImpl debugFindByIdReadOnly(Long id) {
-        TaskImpl t = taskRepository.findByIdReadOnly(id);
-        log.info("MINREPRO debugFindByIdReadOnly({}) -> {}", id, t == null ? "null" : ("id=" + t.id + " ec=" + t.execContextId));
-        return t;
-    }
-
-    /**
-     * MINIMAL DIAGNOSTIC HELPER — save a TaskImpl from outside any TX
-     * (used by tests that mutate a task's params and need it persisted).
-     */
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public TaskImpl debugSaveTask(TaskImpl t) {
-        return taskRepository.save(t);
-    }
-
-    public record TaskClonedIds(Long oldTaskId, Long newTaskId) {}
+    // 072 Phase 15: removed with the copying clone and the tests that used them (the user, 2026-12-04) -
+    //   debugFindById / debugFindByIdReadOnly: "MINIMAL ISOLATION DIAGNOSTICS — two independent read paths to the same
+    //   TaskImpl row, each in its own REQUIRES_NEW TX."
+    //   debugSaveTask: "MINIMAL DIAGNOSTIC HELPER — save a TaskImpl from outside any TX (used by tests that mutate a
+    //   task's params and need it persisted)."
+    //   record TaskClonedIds(Long oldTaskId, Long newTaskId)
     public record VariableClonedIds(Long oldVariableId, Long newVariableId) {}
 }
