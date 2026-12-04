@@ -19,6 +19,7 @@ package ai.metaheuristic.ai.yaml.exec_context_segment;
 import ai.metaheuristic.api.EnumsApi;
 import ai.metaheuristic.api.data.BaseParams;
 import ai.metaheuristic.api.data.exec_context.ExecContextApiData;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonPropertyOrder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -39,12 +40,16 @@ import java.util.Map;
  * its head is wired from {@link Line#forkTaskId} (null for the root chain of the ExecContext) and its tail joins the
  * derived join, which is not stored. That is everything the whole-ExecContext DOT carried: Task ids, ctx, tags and
  * the edges they imply.
+ *
+ * <p>072-EC-REFERENCE-CLONE-AND-ANCHORS-PLAN, Phase 2 (version 2): a Task entry ({@link Vertex}) also says whether its
+ * Task record is a reference to another ExecContext's record ({@link Vertex#ref}) and which anchor it carries
+ * ({@link Vertex#anchor}). Neither is structure: the structure hash ignores both.
  */
 @Data
 @JsonPropertyOrder({"version"})
 public class ExecContextSegmentParams implements BaseParams {
 
-    public final int version = 1;
+    public final int version = 2;
 
     @Override
     public boolean checkIntegrity() {
@@ -78,10 +83,31 @@ public class ExecContextSegmentParams implements BaseParams {
         public Long taskId;
         @Nullable
         public String tag;
+        /**
+         * 072 Phase 2: true - {@code taskId} names a Task record of another ExecContext (the reference's owner), terminal
+         * and read-only; false - the record is this ExecContext's own. Not structure: the structure hash ignores it.
+         * Written only when true.
+         */
+        @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+        public boolean ref;
+        /**
+         * 072 Phase 2: the name of the anchor this entry carries (the process's {@code anchor ID}), null when none. The
+         * same value in every copy of the ExecContext. Not structure: the structure hash ignores it.
+         */
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        @Nullable
+        public String anchor;
 
         public Vertex(Long taskId, @Nullable String tag) {
             this.taskId = taskId;
             this.tag = tag;
+        }
+
+        public Vertex(Long taskId, @Nullable String tag, boolean ref, @Nullable String anchor) {
+            this.taskId = taskId;
+            this.tag = tag;
+            this.ref = ref;
+            this.anchor = anchor;
         }
     }
 

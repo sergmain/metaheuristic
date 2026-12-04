@@ -26,11 +26,13 @@ import java.util.Map;
 public class ExecContextSegmentParamsUtils {
 
     private static final ExecContextSegmentParamsUtilsV1 UTILS_V_1 = new ExecContextSegmentParamsUtilsV1();
-    private static final ExecContextSegmentParamsUtilsV1 DEFAULT_UTILS = UTILS_V_1;
+    private static final ExecContextSegmentParamsUtilsV2 UTILS_V_2 = new ExecContextSegmentParamsUtilsV2();
+    private static final ExecContextSegmentParamsUtilsV2 DEFAULT_UTILS = UTILS_V_2;
 
     public static final BaseJsonUtils<ExecContextSegmentParams> BASE_UTILS = new BaseJsonUtils<>(
             Map.of(
-                    1, UTILS_V_1
+                    1, UTILS_V_1,
+                    2, UTILS_V_2
             ),
             DEFAULT_UTILS
     );
