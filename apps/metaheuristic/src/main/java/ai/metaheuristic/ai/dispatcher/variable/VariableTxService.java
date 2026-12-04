@@ -649,6 +649,13 @@ public class VariableTxService {
             if (obj!=null && !obj.isEmpty()) {
                 return obj.get(0);
             }
+            // 072 Phase 14: in a copy by reference a Variable at this context may be another ExecContext's record, named
+            // only by the copy's entries (a Task that became real re-initializes its inputs here - TaskVariableInitTxService);
+            // the same (id, filename) as an own row, after the own probe of the same context
+            final Variable referenced = referenceReadService.referencedVariable(execContextId, variable, taskCtxId);
+            if (referenced != null) {
+                return new Object[]{referenced.id, referenced.filename};
+            }
         }
         return null;
     }
