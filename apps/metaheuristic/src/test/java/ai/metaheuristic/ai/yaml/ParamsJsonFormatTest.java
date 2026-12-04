@@ -59,15 +59,20 @@ public class ParamsJsonFormatTest {
     }
 
     private static JsonNode assertCompactJsonV1(String s, String family) {
+        return assertCompactJson(s, family, 1);
+    }
+
+    // 072 Phase 3: ExecContextParams is version 2
+    private static JsonNode assertCompactJson(String s, String family, int expectedVersion) {
         assertTrue(s.startsWith("{") && s.endsWith("}"), family + ": expected a JSON object, got: " + head(s));
         assertEquals(-1, s.indexOf('\n'), family + ": JSON must not be pretty-printed");
         assertEquals(-1, s.indexOf('\r'), family + ": JSON must not be pretty-printed");
         // the version is read by a token scan that stops at 'version'; anywhere but first means a full extra lexing pass
-        assertTrue(s.startsWith("{\"version\":1,"), family + ": 'version' must be the first property, got: " + head(s));
+        assertTrue(s.startsWith("{\"version\":" + expectedVersion + ","), family + ": 'version' must be the first property, got: " + head(s));
         final JsonNode root = BaseJsonUtils.getMapper().readTree(s);
         final JsonNode version = root.get("version");
         assertNotNull(version, family + ": top-level 'version' is missing");
-        assertEquals(1, version.asInt(), family + ": version");
+        assertEquals(expectedVersion, version.asInt(), family + ": version");
         return root;
     }
 
@@ -160,7 +165,8 @@ public class ParamsJsonFormatTest {
     @Test
     public void test_execContextParams_isCompactJsonVersion1() {
         final String s = ExecContextParamsUtils.BASE_UTILS.toString(fullExecContextParams());
-        assertCompactJsonV1(s, "ExecContextParams");
+        // before plan 072 Phase 3: assertCompactJsonV1(s, "ExecContextParams");
+        assertCompactJson(s, "ExecContextParams", 2);
         assertFalse(s.contains("processMap"), "processMap is a runtime index, it must not be stored");
         // enums are stored by name(), never by toString(): DataSourcing carries a Lombok toString that is not its name,
         // and a stored value tied to toString() becomes unreadable the day that toString() changes

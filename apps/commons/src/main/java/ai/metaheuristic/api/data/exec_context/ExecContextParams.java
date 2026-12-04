@@ -39,7 +39,7 @@ import java.util.stream.Collectors;
 public class ExecContextParams implements BaseParams {
 
     @SuppressWarnings("FieldMayBeStatic")
-    public final int version = 1;
+    public final int version = 2;
 
     @Override
     public boolean checkIntegrity() {
@@ -314,6 +314,11 @@ public class ExecContextParams implements BaseParams {
         // expands the named group here via attachGroup instead of producing a task. NOT an internal function.
         @Nullable
         public Graft graft;
+
+        // DSL v3 (072) - the anchor this process declares (`anchor ID`): the Task it produces carries this name on its
+        // segment entry, the same in every copy of the ExecContext. Null when the process declares none.
+        @Nullable
+        public String anchor;
 
         public Process(String processName, String processCode, String internalContextId, FunctionDefinition function) {
             this.processName = processName;
