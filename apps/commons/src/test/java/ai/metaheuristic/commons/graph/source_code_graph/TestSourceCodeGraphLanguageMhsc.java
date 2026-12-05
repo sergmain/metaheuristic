@@ -1326,6 +1326,25 @@ public class TestSourceCodeGraphLanguageMhsc {
                 "def constant ${synthetic_var} should be resolved in meta STRING value");
     }
 
+    @Test
+    public void test_global_after_input_line_is_its_own_declaration() {
+        // metaheuristic-assets aws-deploy-mh-single-1.1: a 'global' line right after an '<-' line was read as part of
+        // that input's name - 562.120 named the input "artifactPathglobalaws_mh_single_template"
+        String mhsc = """
+            source "test-global-after-input" {
+                variables {
+                    <- a
+                    global g1
+                    <- b
+                }
+                p := internal mh.nop { }
+            }
+            """;
+        SourceCodeGraph graph = SourceCodeGraphFactory.parse(EnumsApi.SourceCodeLang.mhsc, mhsc);
+        assertEquals(List.of("a", "b"), graph.variables.inputs.stream().map(v -> v.name).toList());
+        assertEquals(List.of("g1"), graph.variables.globals);
+    }
+
     // ============ Helpers ============
 
     private static SourceCodeGraph parseYaml(String resourcePath) throws IOException {
