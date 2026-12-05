@@ -76,6 +76,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.security.core.Authentication;
 import org.springframework.context.annotation.Profile;
@@ -1467,7 +1468,11 @@ public class MhMcpToolDefinitions {
     private static final Tool LIST_SOURCE_CODES_TOOL = Tool.builder("mh_list_source_codes",
                     objectSchema(
                             Map.of("archived", Map.of("type", "boolean",
-                                    "description", "Optional. Absent or false lists ACTIVE SourceCodes; true lists the archived ones instead.")),
+                                    "description", "Optional. Absent or false lists ACTIVE SourceCodes; true lists the archived ones instead."),
+                                    "page", Map.of("type", "integer",
+                                    "description", "Optional. 0-based page number, default 0 - the same page numbers the UI uses. "
+                                            + "The page size is the dispatcher's (mh.dispatcher.rows-limit.source-code), not the caller's; "
+                                            + "a page past the last one lists nothing.")),
                             List.of()))
             .title("List SourceCodes")
             .description("List SourceCodes with general info: id, uid, companyId and valid flag. "
@@ -1475,26 +1480,54 @@ public class MhMcpToolDefinitions {
                     + "version retired with mh_archive_source_code leaves the default listing and appears in the "
                     + "archived one - which is what makes the default listing answer 'which version is current?'. "
                     + "Scoped to the calling account's company. Use this to discover available SourceCodes and their "
-                    + "uids before calling tools that require a sourceCodeUidPrefix.")
+                    + "uids before calling tools that require a sourceCodeUidPrefix. "
+                    + "Paged exactly as the UI pages it: newest first (descending id), one page per call, the page size "
+                    + "fixed by the dispatcher (mh.dispatcher.rows-limit.source-code, 25 by default). Returns "
+                    + "{content: [...], page: {size, number, totalElements, totalPages}}; to see every SourceCode, call "
+                    + "again with page = number + 1 while that is less than totalPages.")
             .build();
 
     public record SourceCodeListDto(Long id, String uid, Long companyId, boolean valid) {}
 
+    /**
+     * The paging data of one page - the four fields the UI reads from the 'page' of a REST answer (Spring's VIA_DTO
+     * serialisation of a Page), so an MCP caller pages with the same numbers the UI does.
+     */
+    public record PageInfoDto(int size, int number, long totalElements, int totalPages) {}
+
+    public record SourceCodeListPageDto(List<SourceCodeListDto> content, PageInfoDto page) {}
+
     private CallToolResult handleListSourceCodes(McpSyncServerExchange exchange, CallToolRequest request) {
         final Object raw = request.arguments().get("archived");
         final boolean archived = Boolean.TRUE.equals(raw) || "true".equals(String.valueOf(raw).strip());
-        log.info("260.250 MCP listSourceCodes(archived={})", archived);
+        final Integer pageArg = getOptionalInt(request.arguments(), "page");
+        final int page = pageArg==null ? 0 : pageArg;
+        if (page < 0) {
+            return errorResult("01.260.255 Parameter 'page' must be 0 or greater, was: " + page);
+        }
+        log.info("260.250 MCP listSourceCodes(archived={}, page={})", archived, page);
 
         // The same call the REST endpoints make - /source-codes for active, /source-codes-archived-only
         // for the rest - so the two surfaces cannot drift apart about what archived means. Reading the
         // flag here instead would be a second implementation of the same predicate.
+        // The same paging too: the service pins the page size to mh.dispatcher.rows-limit.source-code whatever
+        // size is asked for, so the size passed here is never what comes back - the answer's own 'page' says
+        // what was used, and that is what the caller pages by, exactly as the UI does.
         final SourceCodeApiData.SourceCodesResult result = sourceCodeTxService.getSourceCodes(
-                PageRequest.of(0, 1000), archived, userContextOf(exchange));
+                PageRequest.of(page, 1000), archived, userContextOf(exchange));
 
+        // 'items' is declared a Slice, but the service builds a PageImpl - and that is where the UI's totals come
+        // from, since Jackson writes the runtime type. Without a Page there are no totals to page by, so the
+        // tool says so rather than invent them.
+        if (!(result.items instanceof Page<?> p)) {
+            return errorResult("01.260.256 the SourceCode listing came back without totals ("
+                    + result.items.getClass().getSimpleName() + "), so it can't be paged");
+        }
         final List<SourceCodeListDto> items = result.items.getContent().stream()
                 .map(sc -> new SourceCodeListDto(sc.getId(), sc.getUid(), sc.getCompanyId(), sc.isValid()))
                 .toList();
-        return toCallToolResult(items);
+        return toCallToolResult(new SourceCodeListPageDto(items, new PageInfoDto(
+                p.getSize(), p.getNumber(), p.getTotalElements(), p.getTotalPages())));
     }
 
     // ==================== Tool 11: get source code (full entity, including params YAML) ====================
