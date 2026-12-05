@@ -1345,6 +1345,34 @@ public class TestSourceCodeGraphLanguageMhsc {
         assertEquals(List.of("g1"), graph.variables.globals);
     }
 
+    @Test
+    public void test_global_variable_as_process_input_has_global_context() {
+        // metaheuristic-assets aws-deploy-mh-single-1.2: the process input aws_mh_single_template, declared 'global' in
+        // the variables block, was compiled with context local - Task init looked for a local Variable (179.120), the
+        // Task was reset and assigned with no inputs and no outputs (100.050 on the Processor)
+        String mhsc = """
+            source "test-global-process-input" {
+                variables {
+                    global g1
+                    <- a
+                }
+                p := internal mh.nop {
+                    <- a, g1
+                    -> out: ext=".txt"
+                }
+            }
+            """;
+        SourceCodeGraph graph = SourceCodeGraphFactory.parse(EnumsApi.SourceCodeLang.mhsc, mhsc);
+        ExecContextParams.Process p = graph.processes.stream()
+                .filter(proc -> proc.processCode.equals("p"))
+                .findFirst().orElseThrow();
+        Map<String, EnumsApi.VariableContext> inputs = p.inputs.stream()
+                .collect(java.util.stream.Collectors.toMap(v -> v.name, v -> v.context));
+        assertEquals(EnumsApi.VariableContext.local, inputs.get("a"));
+        assertEquals(EnumsApi.VariableContext.global, inputs.get("g1"));
+        assertEquals(EnumsApi.VariableContext.local, p.outputs.getFirst().context);
+    }
+
     // ============ Helpers ============
 
     private static SourceCodeGraph parseYaml(String resourcePath) throws IOException {

@@ -32,7 +32,9 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.*;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 import static ai.metaheuristic.commons.CommonConsts.MH_FINISH_FUNCTION;
 import static ai.metaheuristic.commons.CommonConsts.TOP_LEVEL_CONTEXT_ID;
@@ -115,12 +117,36 @@ public class SourceCodeGraphLanguageMhsc implements SourceCodeGraphLanguage {
             if (!finishPresent) {
                 addFinishProcess();
             }
+            applyGlobalContext(scg);
             // DSL v3 (072): one anchor name per line
             checkUniqueAnchorsPerLine(scg.processes);
             for (ExecContextParams.Group g : scg.groups) {
                 checkUniqueAnchorsPerLine(g.body);
             }
             return scg;
+        }
+
+        /**
+         * A Variable whose name is declared {@code global} in a variables block is a Global Variable wherever it is used -
+         * the source's own I/O, a process's I/O, a group body process's I/O - as {@link SourceCodeGraphLanguageYaml}
+         * resolves it. Done once the walk is over, so where the declaration stands in the source does not matter.
+         * Without it a global process input was compiled as local, and Task init looked for a local Variable (179.120).
+         */
+        static void applyGlobalContext(SourceCodeGraph scg) {
+            if (scg.variables.globals == null || scg.variables.globals.isEmpty()) {
+                return;
+            }
+            final Set<String> globals = new HashSet<>(scg.variables.globals);
+            final Consumer<List<ExecContextParams.Variable>> markGlobals = vars -> vars.stream()
+                    .filter(v -> globals.contains(v.name))
+                    .forEach(v -> v.context = EnumsApi.VariableContext.global);
+            markGlobals.accept(scg.variables.inputs);
+            markGlobals.accept(scg.variables.outputs);
+            Stream.concat(scg.processes.stream(), scg.groups.stream().flatMap(g -> g.body.stream()))
+                    .forEach(p -> {
+                        markGlobals.accept(p.inputs);
+                        markGlobals.accept(p.outputs);
+                    });
         }
 
         /**
