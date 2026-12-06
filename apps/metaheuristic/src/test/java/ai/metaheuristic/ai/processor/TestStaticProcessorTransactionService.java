@@ -100,7 +100,7 @@ class TestStaticProcessorTransactionService {
                 "0:00 - 23:59",
                 "[unknown]", "[unknown]",  true,
                 1, EnumsApi.OS.unknown, "/users/yyy", null,
-                null, null);  // Stage 4: publicKeySpki, keyFingerprint
+                null, null, null);  // Stage 4: publicKeySpki, keyFingerprint + kemPublicKeySpki
 
 //        ProcessorStatusYaml ss1 = ProcessorStatusYamlUtils.BASE_YAML_UTILS.to(s.status);
         assertTrue(ProcessorUtils.isProcessorStatusDifferent(psy, ss), S.f("ss1:\n%s\n\nss:\n%s", psy, ss));

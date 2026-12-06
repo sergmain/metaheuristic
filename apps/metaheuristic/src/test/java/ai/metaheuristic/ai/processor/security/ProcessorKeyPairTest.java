@@ -19,8 +19,12 @@ package ai.metaheuristic.ai.processor.security;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 
+import ai.metaheuristic.commons.security.KemKeys;
+
 import java.security.KeyFactory;
 import java.security.PublicKey;
+import java.security.interfaces.RSAPublicKey;
+import java.security.spec.NamedParameterSpec;
 import java.security.spec.X509EncodedKeySpec;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -56,5 +60,23 @@ class ProcessorKeyPairTest {
         other.init();
         assertFalse(java.util.Arrays.equals(kp.getPublicKeySpki(), other.getPublicKeySpki()),
             "Two fresh ProcessorKeyPair instances must produce different public keys");
+    }
+
+    @Test
+    void test_init_rsa3072_andMlKem1024() throws Exception {
+        ProcessorKeyPair kp = new ProcessorKeyPair();
+        kp.init();
+
+        assertEquals(3072, ((RSAPublicKey) kp.getPublicKey()).getModulus().bitLength());
+
+        assertNotNull(kp.getKemPrivateKey());
+        PublicKey kem = KemKeys.decodePublicKey(kp.getKemPublicKeySpki());
+        assertArrayEquals(kp.getKemPublicKeySpki(), kem.getEncoded());
+        assertEquals(NamedParameterSpec.ML_KEM_1024.getName(), ((NamedParameterSpec) kem.getParams()).getName());
+
+        ProcessorKeyPair other = new ProcessorKeyPair();
+        other.init();
+        assertFalse(java.util.Arrays.equals(kp.getKemPublicKeySpki(), other.getKemPublicKeySpki()),
+            "Two fresh ProcessorKeyPair instances must produce different ML-KEM keys");
     }
 }

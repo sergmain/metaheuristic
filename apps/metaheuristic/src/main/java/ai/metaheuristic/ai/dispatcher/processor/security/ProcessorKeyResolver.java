@@ -19,6 +19,7 @@ package ai.metaheuristic.ai.dispatcher.processor.security;
 import ai.metaheuristic.ai.dispatcher.beans.Processor;
 import ai.metaheuristic.ai.dispatcher.processor.ProcessorCache;
 import ai.metaheuristic.ai.yaml.processor_status.ProcessorStatusYaml;
+import ai.metaheuristic.commons.security.KemKeys;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
@@ -30,6 +31,7 @@ import java.security.KeyFactory;
 import java.security.PublicKey;
 import java.security.spec.X509EncodedKeySpec;
 import java.util.Base64;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -43,6 +45,11 @@ import java.util.concurrent.ConcurrentHashMap;
  * reboot → fresh keypair) silently evicts the stale cache entry.
  *
  * <p>Stateless and idempotent for callers. No `@Transactional` — read-only.
+ *
+ * <p>Next to the RSA key, {@link #keysFor} also decodes the Processor's ML-KEM-1024 public key
+ * ({@code kemPublicKeySpki}) when the Processor sends one; a Processor that predates it has only the RSA key.
+ * An ML-KEM key that does not decode is NOT silently dropped - that would downgrade the Processor to RSA-only
+ * sealing - the Processor is reported as not enrolled instead, the same as an RSA key that does not decode.
  *
  * @author Sergio Lissner
  */
@@ -65,6 +72,17 @@ public class ProcessorKeyResolver {
      * decodes the new SPKI and replaces the entry.
      */
     public Optional<PublicKey> publicKeyFor(long processorId) {
+        return keysFor(processorId).map(ProcessorPublicKeys::rsa);
+    }
+
+    /** The Processor's public keys: RSA always, ML-KEM when the Processor sends one. */
+    public record ProcessorPublicKeys(PublicKey rsa, @Nullable PublicKey kem) {}
+
+    /**
+     * Both public keys of the Processor, or {@link Optional#empty()} if the Processor is unknown, has not
+     * uploaded its RSA key yet, or sent a key that does not decode.
+     */
+    public Optional<ProcessorPublicKeys> keysFor(long processorId) {
         Processor row = processorCache.findById(processorId);
         if (row == null) {
             return Optional.empty();
@@ -76,17 +94,30 @@ public class ProcessorKeyResolver {
             return Optional.empty();
         }
 
+        String kemSpkiB64 = psy.kemPublicKeySpki;
+
         CacheEntry hit = cache.get(processorId);
-        if (hit != null && hit.fingerprint.equals(fingerprint)) {
-            return Optional.of(hit.publicKey);
+        if (hit != null && hit.fingerprint.equals(fingerprint) && Objects.equals(hit.kemSpkiB64, kemSpkiB64)) {
+            return Optional.of(hit.keys);
         }
 
         try {
             byte[] spki = Base64.getDecoder().decode(spkiB64);
             PublicKey pk = KeyFactory.getInstance("RSA")
                 .generatePublic(new X509EncodedKeySpec(spki));
-            cache.put(processorId, new CacheEntry(fingerprint, pk));
-            return Optional.of(pk);
+            PublicKey kem = null;
+            if (kemSpkiB64 != null) {
+                try {
+                    kem = KemKeys.decodePublicKey(Base64.getDecoder().decode(kemSpkiB64));
+                } catch (Exception e) {
+                    log.error("808.020 Failed to decode ML-KEM SPKI for processorId={}, fingerprint={}: {}",
+                        processorId, fingerprint, e.getMessage());
+                    return Optional.empty();
+                }
+            }
+            ProcessorPublicKeys keys = new ProcessorPublicKeys(pk, kem);
+            cache.put(processorId, new CacheEntry(fingerprint, kemSpkiB64, keys));
+            return Optional.of(keys);
         } catch (Exception e) {
             log.error("808.010 Failed to decode SPKI for processorId={}, fingerprint={}: {}",
                 processorId, fingerprint, e.getMessage());
@@ -99,5 +130,5 @@ public class ProcessorKeyResolver {
         cache.clear();
     }
 
-    private record CacheEntry(String fingerprint, PublicKey publicKey) {}
+    private record CacheEntry(String fingerprint, @Nullable String kemSpkiB64, ProcessorPublicKeys keys) {}
 }

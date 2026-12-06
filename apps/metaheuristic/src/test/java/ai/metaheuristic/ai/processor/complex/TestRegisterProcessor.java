@@ -158,7 +158,7 @@ public class TestRegisterProcessor extends MhSharedItTest {
                 "0:00 - 23:59",
                 "[unknown]", "[unknown]", false,
                 1, EnumsApi.OS.unknown, null, null,
-                null, null);  // Stage 4: publicKeySpki, keyFingerprint
+                null, null, null);  // Stage 4: publicKeySpki, keyFingerprint + kemPublicKeySpki
 
         ss.currDir = ss1.currDir;
         ss1.schedule = ss.schedule;

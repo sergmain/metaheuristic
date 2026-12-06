@@ -221,7 +221,7 @@ public class PreparingSourceCodeService {
                 "0:00 - 23:59",
                 "[unknown]", "[unknown]", true,
             TaskParamsYamlUtils.UTILS.getDefault().getVersion(), EnumsApi.OS.unknown, "/users/yyy", null,
-                null, null);  // Stage 4: publicKeySpki, keyFingerprint
+                null, null, null);  // Stage 4: publicKeySpki, keyFingerprint + kemPublicKeySpki
         pr.processorCommContext = new KeepAliveRequestParamYaml.ProcessorCommContext(processorIdAndCoreIds.processorId, processorIdAndCoreIds.sessionId);
 
         String yamlRequest = KeepAliveRequestParamYamlUtils.BASE_YAML_UTILS.toString(karpy);

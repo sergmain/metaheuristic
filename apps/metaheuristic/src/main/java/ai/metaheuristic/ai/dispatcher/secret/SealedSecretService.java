@@ -110,12 +110,14 @@ public class SealedSecretService {
      * @return an {@link Outcome} carrying either the sealed payload or a reason.
      */
     public Outcome sealFor(long processorId, long taskCompanyId, String keyCode) {
-        Optional<PublicKey> pubKeyOpt = processorKeyResolver.publicKeyFor(processorId);
-        if (pubKeyOpt.isEmpty()) {
+        Optional<ProcessorKeyResolver.ProcessorPublicKeys> keysOpt = processorKeyResolver.keysFor(processorId);
+        if (keysOpt.isEmpty()) {
             log.info("0664.010 Processor {} has no publicKeySpki on file yet — answering processorNotEnrolled", processorId);
             return Outcome.processorNotEnrolled();
         }
-        PublicKey pubKey = pubKeyOpt.get();
+        PublicKey pubKey = keysOpt.get().rsa();
+        // ML-KEM public key of the Processor; null only for a Processor that predates the hybrid v2 sealing
+        PublicKey kemPubKey = keysOpt.get().kem();
 
         // The management company's Vault has priority over the task company's own Vault for the same keyCode.
         // Everything below works against the Vault that answers, so it is resolved here and named companyId.
@@ -141,7 +143,14 @@ public class SealedSecretService {
         }
         byte[] plaintext = plainOpt.get();
         try {
-            SealedSecret sealed = AsymmetricEncryptor.encrypt(plaintext, pubKey);
+            final SealedSecret sealed;
+            if (kemPubKey != null) {
+                sealed = AsymmetricEncryptor.encryptHybrid(plaintext, pubKey, kemPubKey);
+            } else {
+                log.info("0664.040 Processor {} sent no ML-KEM key (it predates hybrid sealing) - sealing keyCode={} with RSA only (v1)",
+                    processorId, keyCode);
+                sealed = AsymmetricEncryptor.encrypt(plaintext, pubKey);
+            }
             byte[] wire = SealedSecretCodec.toBytes(sealed);
             String sealedB64 = Base64.getEncoder().encodeToString(wire);
             String fingerprint = sha256Hex(plaintext);

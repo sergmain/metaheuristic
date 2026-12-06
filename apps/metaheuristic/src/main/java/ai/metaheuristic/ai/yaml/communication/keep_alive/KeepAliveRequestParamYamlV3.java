@@ -145,6 +145,10 @@ public class KeepAliveRequestParamYamlV3 implements BaseParams {
 
         @Nullable
         public String keyFingerprint;
+
+        // Processor's ML-KEM-1024 public key (Base64 of X.509 SPKI DER) for the hybrid SealedSecret v2.
+        @Nullable
+        public String kemPublicKeySpki;
     }
 
 /*

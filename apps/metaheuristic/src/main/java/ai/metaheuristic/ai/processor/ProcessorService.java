@@ -100,7 +100,8 @@ public class ProcessorService {
                 logFile!=null && Files.exists(logFile),
                 TaskParamsYamlUtils.UTILS.getDefault().getVersion(),
                 globals.os, globals.processorPath.toAbsolutePath().toString(), null,
-                null, null);  // Stage 4: publicKeySpki, keyFingerprint — assigned later in caller
+                null, null,   // Stage 4: publicKeySpki, keyFingerprint — assigned later in caller
+                null);        // kemPublicKeySpki — assigned below
 
         try {
             InetAddress inetAddress = InetAddress.getLocalHost();
@@ -117,6 +118,9 @@ public class ProcessorService {
             byte[] spki = processorKeyPair.getPublicKeySpki();
             status.publicKeySpki = Base64.getEncoder().encodeToString(spki);
             status.keyFingerprint = sha256Hex(spki);
+            // the ML-KEM half of the hybrid SealedSecret v2; generated together with the RSA key,
+            // so the RSA fingerprint above changes whenever this one does
+            status.kemPublicKeySpki = Base64.getEncoder().encodeToString(processorKeyPair.getKemPublicKeySpki());
         } catch (Exception e) {
             log.error("749.020 Failed to attach public key to keep-alive", e);
             status.addError(ExceptionUtils.getStackTrace(e));

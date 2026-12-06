@@ -17,12 +17,14 @@
 package ai.metaheuristic.ai.processor.security;
 
 import ai.metaheuristic.commons.security.CreateKeys;
+import ai.metaheuristic.commons.security.KemKeys;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
+import java.security.KeyPair;
 import java.security.PrivateKey;
 import java.security.PublicKey;
 
@@ -39,6 +41,10 @@ import java.security.PublicKey;
  * normal re-execution path. This trade-off is accepted to shrink the trust
  * boundary to the running process.
  *
+ * <p>Post-quantum: the RSA key is 3072-bit, and next to it the Processor holds an ML-KEM-1024 keypair whose
+ * public half travels in {@code kemPublicKeySpki}. Dispatcher seals for such a Processor with the hybrid
+ * {@code SealedSecret} version 2, so a recorded payload stays secret unless both RSA and ML-KEM fall.
+ *
  * @author Sergio Lissner
  */
 @Component
@@ -52,13 +58,22 @@ public class ProcessorKeyPair {
     @Nullable
     private volatile PublicKey publicKey;
 
+    @Nullable
+    private volatile PrivateKey kemPrivateKey;
+
+    @Nullable
+    private volatile PublicKey kemPublicKey;
+
     @PostConstruct
     public void init() {
         try {
-            CreateKeys ck = new CreateKeys(2048);
+            CreateKeys ck = new CreateKeys(3072);
             this.privateKey = ck.getPrivateKey();
             this.publicKey  = ck.getPublicKey();
-            log.info("Processor keypair generated in memory (RSA-2048)");
+            KeyPair kem = KemKeys.generate();
+            this.kemPrivateKey = kem.getPrivate();
+            this.kemPublicKey  = kem.getPublic();
+            log.info("Processor keypairs generated in memory (RSA-3072, ML-KEM-1024)");
         } catch (Exception e) {
             // Fail fast so Spring boot aborts and the operator sees the cause.
             throw new IllegalStateException("Failed to generate processor keypair: " + e.getMessage(), e);
@@ -84,5 +99,26 @@ public class ProcessorKeyPair {
     /** SPKI-DER bytes — what the Processor sends to Dispatcher on every keep-alive. */
     public byte[] getPublicKeySpki() {
         return getPublicKey().getEncoded();
+    }
+
+    public PrivateKey getKemPrivateKey() {
+        PrivateKey pk = this.kemPrivateKey;
+        if (pk == null) {
+            throw new IllegalStateException("Processor ML-KEM private key not initialized");
+        }
+        return pk;
+    }
+
+    public PublicKey getKemPublicKey() {
+        PublicKey pk = this.kemPublicKey;
+        if (pk == null) {
+            throw new IllegalStateException("Processor ML-KEM public key not initialized");
+        }
+        return pk;
+    }
+
+    /** SPKI-DER bytes of the ML-KEM-1024 public key, sent next to {@link #getPublicKeySpki()}. */
+    public byte[] getKemPublicKeySpki() {
+        return getKemPublicKey().getEncoded();
     }
 }

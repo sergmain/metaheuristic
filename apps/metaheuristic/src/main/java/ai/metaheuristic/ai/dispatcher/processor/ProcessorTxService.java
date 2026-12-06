@@ -169,6 +169,7 @@ public class ProcessorTxService {
                 "", sessionId, System.currentTimeMillis(), "", "", null, false,
                 1, EnumsApi.OS.unknown, Consts.UNKNOWN_INFO, null,
                 null, null,           // Stage 4: publicKeySpki, keyFingerprint
+                null,                 // kemPublicKeySpki
                 null);
 
         final Processor p = createProcessor(null, null, psy);
@@ -270,6 +271,7 @@ public class ProcessorTxService {
             // Stage 4: copy Processor's RSA public key fields into the persisted YAML.
             psy.publicKeySpki = status.publicKeySpki;
             psy.keyFingerprint = status.keyFingerprint;
+            psy.kemPublicKeySpki = status.kemPublicKeySpki;
         }
 /*
         if (processorFunctionDownloadStatusDifferent) {
@@ -320,6 +322,7 @@ public class ProcessorTxService {
                 sessionId, System.currentTimeMillis(),
                 Consts.UNKNOWN_INFO, Consts.UNKNOWN_INFO, null, false, 1, EnumsApi.OS.unknown, Consts.UNKNOWN_INFO, null,
                 null, null,           // Stage 4: publicKeySpki, keyFingerprint
+                null,                 // kemPublicKeySpki
                 null);
         Processor p = createProcessor(description, remoteAddress, psy);
 

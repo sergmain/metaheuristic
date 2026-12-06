@@ -82,7 +82,7 @@ public class ProcessorCoreRepositoryTest extends MhSharedItTest {
             ""+ UUID.randomUUID(), System.currentTimeMillis(),
             Consts.UNKNOWN_INFO, Consts.UNKNOWN_INFO, null, false,
             TaskParamsYamlUtils.UTILS.getDefault().getVersion(), EnumsApi.OS.unknown, Consts.UNKNOWN_INFO, null,
-            null, null, null);  // Stage 4: publicKeySpki, keyFingerprint + functions
+            null, null, null, null);  // Stage 4: publicKeySpki, keyFingerprint + kemPublicKeySpki + functions
 
         processor = processorTxService.createProcessor("processor for testing", "127.0.0.1", psy);
 

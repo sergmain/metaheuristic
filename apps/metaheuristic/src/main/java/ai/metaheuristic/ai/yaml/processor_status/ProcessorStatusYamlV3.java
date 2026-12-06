@@ -129,6 +129,10 @@ public class ProcessorStatusYamlV3 implements BaseParams {
     @Nullable
     public String keyFingerprint;    // SHA-256 hex of the SPKI bytes
 
+    // Processor's ML-KEM-1024 public key for the hybrid SealedSecret v2. Null for a Processor that predates it.
+    @Nullable
+    public String kemPublicKeySpki;  // Base64 of X.509 SPKI DER
+
     @Deprecated(forRemoval = true)
     // key - code of function, value - stae of function
     private @Nullable Map<String, EnumsApi.FunctionState> functions = new HashMap<>();

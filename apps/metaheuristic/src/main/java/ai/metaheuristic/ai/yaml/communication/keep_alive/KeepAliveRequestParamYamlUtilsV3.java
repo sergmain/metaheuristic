@@ -87,6 +87,7 @@ public class KeepAliveRequestParamYamlUtilsV3 extends
             // schedule/ip/host/etc. when env is null — out of scope to fix here).
             t.processor.status.publicKeySpki = src.processor.status.publicKeySpki;
             t.processor.status.keyFingerprint = src.processor.status.keyFingerprint;
+            t.processor.status.kemPublicKeySpki = src.processor.status.kemPublicKeySpki;
         }
         if (src.processor.processorCommContext != null) {
             t.processor.processorCommContext = new KeepAliveRequestParamYaml.ProcessorCommContext(

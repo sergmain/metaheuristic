@@ -20,12 +20,14 @@ import ai.metaheuristic.ai.dispatcher.processor.security.ProcessorKeyResolver;
 import ai.metaheuristic.ai.dispatcher.vault.VaultService;
 import ai.metaheuristic.commons.security.AsymmetricEncryptor;
 import ai.metaheuristic.commons.security.CreateKeys;
+import ai.metaheuristic.commons.security.KemKeys;
 import ai.metaheuristic.commons.security.SealedSecret;
 import ai.metaheuristic.commons.security.SealedSecretCodec;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 
 import java.nio.charset.StandardCharsets;
+import java.security.KeyPair;
 import java.security.PrivateKey;
 import java.security.PublicKey;
 import java.util.Base64;
@@ -111,6 +113,45 @@ class SealedSecretServiceTest {
         assertNull(outcome.payload());
     }
 
+    @Test
+    void test_sealFor_processorWithKemKey_sealsHybridV2() throws Exception {
+        CreateKeys rsa = new CreateKeys(3072);
+        KeyPair kem = KemKeys.generate();
+
+        InMemoryVault vault = new InMemoryVault();
+        vault.unlock(7L);
+        vault.put(7L, "openai_api_key", "sk-test-1234");
+
+        SealedSecretService svc = new SealedSecretService(vault, new Enrolled(rsa.getPublicKey(), kem.getPublic()));
+        SealedSecretService.Outcome outcome = svc.sealFor(42L, 7L, "openai_api_key");
+
+        assertEquals(SealedSecretService.Outcome.Reason.OK, outcome.reason());
+        SealedSecret sealed = SealedSecretCodec.fromBytes(Base64.getDecoder().decode(outcome.payload().sealed()));
+        assertEquals(SealedSecret.VERSION_2, sealed.version());
+        // the RSA key alone cannot open it
+        assertThrows(java.security.GeneralSecurityException.class, () -> AsymmetricEncryptor.decrypt(sealed, rsa.getPrivateKey()));
+        assertArrayEquals("sk-test-1234".getBytes(StandardCharsets.UTF_8),
+            AsymmetricEncryptor.decrypt(sealed, rsa.getPrivateKey(), kem.getPrivate()));
+    }
+
+    @Test
+    void test_sealFor_processorWithoutKemKey_stillSealsV1() throws Exception {
+        // a Processor that predates hybrid sealing sends no ML-KEM key and must keep receiving what it can read
+        CreateKeys rsa = new CreateKeys(2048);
+
+        InMemoryVault vault = new InMemoryVault();
+        vault.unlock(7L);
+        vault.put(7L, "openai_api_key", "sk-test-1234");
+
+        SealedSecretService svc = new SealedSecretService(vault, new Enrolled(rsa.getPublicKey()));
+        SealedSecretService.Outcome outcome = svc.sealFor(42L, 7L, "openai_api_key");
+
+        assertEquals(SealedSecretService.Outcome.Reason.OK, outcome.reason());
+        SealedSecret sealed = SealedSecretCodec.fromBytes(Base64.getDecoder().decode(outcome.payload().sealed()));
+        assertEquals(SealedSecret.VERSION_1, sealed.version());
+        assertArrayEquals("sk-test-1234".getBytes(StandardCharsets.UTF_8), AsymmetricEncryptor.decrypt(sealed, rsa.getPrivateKey()));
+    }
+
     /** A real, if simple, Vault: unlock state and entries, both honest enough to disagree with a test. */
     static class InMemoryVault extends VaultService {
         private final Set<Long> opened = new HashSet<>();
@@ -151,15 +192,22 @@ class SealedSecretServiceTest {
 
     static class Enrolled extends ProcessorKeyResolver {
         private final PublicKey pub;
+        private final PublicKey kem;
 
         Enrolled(PublicKey pub) {
-            super(null);
-            this.pub = pub;
+            this(pub, null);
         }
 
+        Enrolled(PublicKey pub, PublicKey kem) {
+            super(null);
+            this.pub = pub;
+            this.kem = kem;
+        }
+
+        // sealFor reads both keys through keysFor; publicKeyFor delegates to it
         @Override
-        public Optional<PublicKey> publicKeyFor(long processorId) {
-            return Optional.of(pub);
+        public Optional<ProcessorPublicKeys> keysFor(long processorId) {
+            return Optional.of(new ProcessorPublicKeys(pub, kem));
         }
     }
 
@@ -169,7 +217,7 @@ class SealedSecretServiceTest {
         }
 
         @Override
-        public Optional<PublicKey> publicKeyFor(long processorId) {
+        public Optional<ProcessorPublicKeys> keysFor(long processorId) {
             return Optional.empty();
         }
     }

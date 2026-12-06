@@ -30,13 +30,28 @@ package ai.metaheuristic.commons.security;
  *
  * <p>Wire format is defined by {@link SealedSecretCodec}.
  *
+ * <p>Version 2 is the hybrid post-quantum form (RSA-OAEP + ML-KEM), see {@link AsymmetricEncryptor#encryptHybrid}:
+ * <ul>
+ *   <li>{@code wrappedAesKey}      — for version 2 NOT an AES key: the RSA-OAEP-wrapped 32-byte RSA share of the
+ *       secret the AES key is derived from.</li>
+ *   <li>{@code kemCiphertext}      — the ML-KEM encapsulation of the ML-KEM share. Empty for version 1.</li>
+ * </ul>
+ * The AES-256 key of version 2 is derived from BOTH shares, so it stays secret while either RSA or ML-KEM holds.
+ *
  * @author Sergio Lissner
  */
 public record SealedSecret(
     byte version,
     byte[] wrappedAesKey,
     byte[] gcmIv,
-    byte[] ciphertextWithTag
+    byte[] ciphertextWithTag,
+    byte[] kemCiphertext
 ) {
     public static final byte VERSION_1 = 0x01;
+    public static final byte VERSION_2 = 0x02;
+
+    /** Version 1 form: no ML-KEM encapsulation. */
+    public SealedSecret(byte version, byte[] wrappedAesKey, byte[] gcmIv, byte[] ciphertextWithTag) {
+        this(version, wrappedAesKey, gcmIv, ciphertextWithTag, new byte[0]);
+    }
 }

@@ -101,4 +101,69 @@ public class TestProcessorStatusPublicKeyFields {
         assertEquals(SAMPLE_SPKI_B64, out.processor.status.publicKeySpki);
         assertEquals(SAMPLE_FP, out.processor.status.keyFingerprint);
     }
+
+    private static final String SAMPLE_KEM_SPKI_B64 = "TUwtS0VNLTEwMjQtU1BLSQ==";
+
+    @Test
+    public void test_processorStatusYaml_roundTripsKemPublicKey() {
+        ProcessorStatusYaml in = new ProcessorStatusYaml();
+        in.sessionId = "abc";
+        in.sessionCreatedOn = 0L;
+        in.ip = "1.2.3.4";
+        in.host = "h";
+        in.schedule = "";
+        in.logDownloadable = false;
+        in.taskParamsVersion = 0;
+        in.currDir = ".";
+        in.publicKeySpki = SAMPLE_SPKI_B64;
+        in.keyFingerprint = SAMPLE_FP;
+        in.kemPublicKeySpki = SAMPLE_KEM_SPKI_B64;
+
+        String yaml = ProcessorStatusYamlUtils.BASE_YAML_UTILS.toString(in);
+        ProcessorStatusYaml out = ProcessorStatusYamlUtils.BASE_YAML_UTILS.to(yaml);
+
+        assertEquals(SAMPLE_SPKI_B64, out.publicKeySpki);
+        assertEquals(SAMPLE_FP, out.keyFingerprint);
+        assertEquals(SAMPLE_KEM_SPKI_B64, out.kemPublicKeySpki);
+    }
+
+    @Test
+    public void test_processorStatusYaml_storedBeforeKemKey_loadsWithNullKem() {
+        // a status persisted for a Processor that predates the ML-KEM key
+        String storedYaml = """
+            version: 3
+            sessionId: "abc"
+            sessionCreatedOn: 0
+            ip: "1.2.3.4"
+            host: "h"
+            schedule: ""
+            logDownloadable: false
+            taskParamsVersion: 0
+            currDir: "."
+            publicKeySpki: "QkFTRTY0LVNQS0k="
+            keyFingerprint: "abc"
+            """;
+        ProcessorStatusYaml out = ProcessorStatusYamlUtils.BASE_YAML_UTILS.to(storedYaml);
+        assertEquals("QkFTRTY0LVNQS0k=", out.publicKeySpki);
+        assertNull(out.kemPublicKeySpki);
+    }
+
+    @Test
+    public void test_keepAliveRequestParamYaml_processorStatus_roundTripsKemPublicKey() {
+        KeepAliveRequestParamYaml karpy = new KeepAliveRequestParamYaml();
+        karpy.processor.status = new KeepAliveRequestParamYaml.ProcessorStatus();
+        karpy.processor.status.publicKeySpki = SAMPLE_SPKI_B64;
+        karpy.processor.status.keyFingerprint = SAMPLE_FP;
+        karpy.processor.status.kemPublicKeySpki = SAMPLE_KEM_SPKI_B64;
+        karpy.processor.status.schedule = "";
+        karpy.processor.status.ip = "1.2.3.4";
+        karpy.processor.status.host = "h";
+        karpy.processor.status.currDir = ".";
+
+        String yaml = KeepAliveRequestParamYamlUtils.BASE_YAML_UTILS.toString(karpy);
+        KeepAliveRequestParamYaml out = KeepAliveRequestParamYamlUtils.BASE_YAML_UTILS.to(yaml);
+
+        assertNotNull(out.processor.status);
+        assertEquals(SAMPLE_KEM_SPKI_B64, out.processor.status.kemPublicKeySpki);
+    }
 }

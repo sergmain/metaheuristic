@@ -111,6 +111,7 @@ public class ProcessorUtils {
                 !Objects.equals(ss.currDir, status.currDir) ||
                 // Stage 4: public key fields trigger persistence too — Processor reboot rotates the keypair.
                 !Objects.equals(ss.publicKeySpki, status.publicKeySpki) ||
-                !Objects.equals(ss.keyFingerprint, status.keyFingerprint);
+                !Objects.equals(ss.keyFingerprint, status.keyFingerprint) ||
+                !Objects.equals(ss.kemPublicKeySpki, status.kemPublicKeySpki);
     }
 }

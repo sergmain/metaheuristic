@@ -342,7 +342,7 @@ public class TaskProcessor {
             try {
                 if (secretPlan.kind() == TaskSecretPlan.Kind.READY) {
                     try {
-                        keyBytes = AsymmetricEncryptor.decrypt(secretPlan.sealed(), processorKeyPair.getPrivateKey());
+                        keyBytes = AsymmetricEncryptor.decrypt(secretPlan.sealed(), processorKeyPair.getPrivateKey(), processorKeyPair.getKemPrivateKey());
                     } catch (Throwable th) {
                         String es = "100.142 Failed to decrypt sealed secret for task #" + task.taskId + ", key " + secretPlan.keyCode() + ": " + th.getMessage();
                         log.warn(es, th);
