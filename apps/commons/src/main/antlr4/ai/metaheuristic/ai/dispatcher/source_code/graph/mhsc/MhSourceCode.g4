@@ -323,8 +323,11 @@ graftAt
 // Supports: simpleId, some{L}, some{L+1}, some.complex.id{L}
 // DSL v3 (072): 'anchor' may start an idRef (a variable or meta key named anchor) but never continues one, so in
 // `-> out1 anchor reset` and `internal mh.nop anchor reset` the idRef ends before the anchor mark
+// An idRef continues only with a part that touches the previous one, no whitespace between them. Without that a keyword
+// on the next line was read as part of the identifier: `<- a` followed by `global g1` gave one input "aglobalg1".
 idRef
-    : idPart ( {!"anchor".equals(_input.LT(1).getText())}? idPart )*
+    : idPart ( {!"anchor".equals(_input.LT(1).getText())
+                && _input.LT(1).getStartIndex() == _input.LT(-1).getStopIndex() + 1}? idPart )*
     ;
 
 idPart

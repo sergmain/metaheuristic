@@ -91,6 +91,8 @@ public class MultiHttpSecurityConfig {
             .authorizeHttpRequests((requests) -> requests
                     .requestMatchers(OPTIONS).permitAll() // allow CORS option calls for Swagger UI
                     .requestMatchers("/","/index.html", "/*.js", "/*.css", "/favicon.ico", "/assets/**","/resources/**", "/rest/login").permitAll()
+                    // liveness probe of a deployment (load balancer, smoke check): a constant string, no data
+                    .requestMatchers("/test-index").permitAll()
                     .requestMatchers("/rest/v1/standalone/anon/**", "/rest/v1/dispatcher/anon/**").permitAll()
                     .requestMatchers("/rest/v1/dispatcher/status/**").hasAuthority("ROLE_MAIN_ADMIN")
                     .requestMatchers("/rest/v1/mcp", "/rest/v1/mcp/**").hasAuthority("ROLE_ADMIN")
