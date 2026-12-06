@@ -19,6 +19,7 @@ package ai.metaheuristic.commons.spi.license;
 import org.jspecify.annotations.Nullable;
 
 import java.security.KeyFactory;
+import java.security.PublicKey;
 import java.security.interfaces.ECPublicKey;
 import java.security.spec.X509EncodedKeySpec;
 import java.util.Base64;
@@ -37,6 +38,11 @@ import java.util.function.Function;
  * <p>What it does NOT buy: a customer who supplies their own public key can sign themselves a
  * desktop licence. That is accepted, and it is why nothing valuable rides on the desktop licence.
  *
+ * <p>Two kids, two keys, both optional and independent: {@link #KID_V1} is the EC P-256 key every ES256 licence
+ * issued so far is signed under - it keeps working unchanged, nothing is re-issued - and {@link #KID_V2} is the
+ * ML-DSA-87 key of post-quantum licences ({@link MlDsaJws}). Each kid answers only with its own key, so a token
+ * cannot pick another kid's key by naming it.
+ *
  * <p>Error code prefix: {@code 01.253.} (unique to this class).
  *
  * @author Serge
@@ -45,6 +51,9 @@ public final class LicenseVerificationKeys {
 
     /** The kid a production desktop licence is signed under. */
     public static final String KID_V1 = "mh-lm-1";
+
+    /** The kid of an ML-DSA-87 (post-quantum) production licence. */
+    public static final String KID_V2 = "mh-lm-2";
 
     private LicenseVerificationKeys() {
     }
@@ -64,11 +73,24 @@ public final class LicenseVerificationKeys {
      *                   correct answer for a dispatcher that was never given a key
      */
     public static LicenseKeyResolver resolver(@Nullable String base64X509) {
-        if (base64X509 == null || base64X509.isBlank()) {
+        return resolver(base64X509, null);
+    }
+
+    /**
+     * @param es256Base64X509   the EC P-256 public half for {@link #KID_V1}, or null/blank
+     * @param mlDsaBase64X509   the ML-DSA-87 public half for {@link #KID_V2}, or null/blank
+     * @return a resolver over whatever is configured; with neither, the unconfigured resolver -
+     *         every licence is refused NO_VERIFICATION_KEY, as before
+     */
+    public static LicenseKeyResolver resolver(@Nullable String es256Base64X509, @Nullable String mlDsaBase64X509) {
+        final boolean hasEs256 = es256Base64X509 != null && !es256Base64X509.isBlank();
+        final boolean hasMlDsa = mlDsaBase64X509 != null && !mlDsaBase64X509.isBlank();
+        if (!hasEs256 && !hasMlDsa) {
             return LicenseKeyResolver.none();
         }
-        final ECPublicKey key = parse(base64X509);
-        return LicenseKeyResolver.of(kid -> KID_V1.equals(kid) ? key : null);
+        final ECPublicKey es256Key = hasEs256 ? parse(es256Base64X509) : null;
+        final PublicKey mlDsaKey = hasMlDsa ? MlDsaJws.decodePublicKey(mlDsaBase64X509) : null;
+        return LicenseKeyResolver.of(kid -> KID_V1.equals(kid) ? es256Key : KID_V2.equals(kid) ? mlDsaKey : null);
     }
 
     public static ECPublicKey parse(String base64X509) {

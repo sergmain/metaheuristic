@@ -125,7 +125,7 @@ public class LicenseArtifactUtilsTest {
         final String message = LicenseArtifactUtils.refusalMessage(LicenseState.NO_VERIFICATION_KEY);
 
         assertEquals("01.267.010 no license verification key is configured on this dispatcher "
-                + "(mh.key-store.license.public-key), so no license can be verified here - the "
+                + "(mh.key-store.license.public-key, mh.key-store.license.ml-dsa-public-key), so no license can be verified here - the "
                 + "license itself was never examined, state: NO_VERIFICATION_KEY", message);
     }
 

@@ -107,7 +107,7 @@ public class LicenseArtifactUtils {
         // entirely on this side - hence a code of its own.
         if (state==LicenseState.NO_VERIFICATION_KEY) {
             return "01.267.010 no license verification key is configured on this dispatcher "
-                    + "(mh.key-store.license.public-key), so no license can be verified here - the "
+                    + "(mh.key-store.license.public-key, mh.key-store.license.ml-dsa-public-key), so no license can be verified here - the "
                     + "license itself was never examined, state: " + state;
         }
         return "01.267.020 this is not a valid license, state: " + state;

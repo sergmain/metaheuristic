@@ -29,6 +29,7 @@ import com.nimbusds.jwt.PlainJWT;
 import com.nimbusds.jwt.SignedJWT;
 import org.jspecify.annotations.Nullable;
 
+import java.security.PublicKey;
 import java.security.interfaces.ECPublicKey;
 import java.time.Duration;
 import java.time.Instant;
@@ -46,6 +47,11 @@ import java.util.Set;
  * field that actually failed rather than to the signature, the mandatory exp, optional installation_id binding, and the exp/nbf window
  * with +-60s leeway (Appendix F). Pure and Spring-less: the clock, install id and key resolver are
  * all parameters.
+ * <br/>
+ * Two signature algorithms are accepted: ES256 (every license issued before ML-DSA keeps verifying exactly as
+ * before, unchanged and without re-issue) and ML-DSA-87 ({@link MlDsaJws}, post-quantum). The 'alg' must be the one
+ * the key selected by kid is for - an ES256 header over an ML-DSA key, or the reverse, is UNSUPPORTED_ALGORITHM and
+ * no verifier runs.
  * <br/>
  * Deliberately NOT checked here: the running database and storage. Those are properties of the
  * installation, not of a token, and are decided once against the union of every valid license
@@ -93,7 +99,8 @@ public class LicenseTokenCodec {
             // a JWT container this build has never heard of: nothing here can be read.
             return invalid(token, LicenseState.UNPARSEABLE);
         }
-        if (!JWSAlgorithm.ES256.equals(jwt.getHeader().getAlgorithm())) {
+        final JWSAlgorithm alg = jwt.getHeader().getAlgorithm();
+        if (!JWSAlgorithm.ES256.equals(alg) && !MlDsaJws.JWS_ALGORITHM.equals(alg)) {
             return invalid(token, LicenseState.UNSUPPORTED_ALGORITHM);
         }
         final JOSEObjectType typ = jwt.getHeader().getType();
@@ -104,7 +111,7 @@ public class LicenseTokenCodec {
         if (kid == null || kid.isBlank()) {
             return invalid(token, LicenseState.MISSING_KID);
         }
-        final ECPublicKey pub = keys.keyFor(kid);
+        final PublicKey pub = keys.keyFor(kid);
         if (pub == null) {
             // The signature is NOT examined here. Reporting SIGNATURE_INVALID would name the
             // wrong artifact: a perfectly good signature under a kid nobody configured.
@@ -117,9 +124,16 @@ public class LicenseTokenCodec {
                     ? LicenseState.UNKNOWN_KID
                     : LicenseState.NO_VERIFICATION_KEY);
         }
+        // the header may not pick the algorithm for the key: the kid's key decides which one is acceptable.
+        final boolean es256 = JWSAlgorithm.ES256.equals(alg);
+        if (es256 ? !(pub instanceof ECPublicKey) : !MlDsaJws.isMlDsa87(pub)) {
+            return invalid(token, LicenseState.UNSUPPORTED_ALGORITHM);
+        }
         final boolean signatureOk;
         try {
-            signatureOk = jwt.verify(new ECDSAVerifier(pub));
+            signatureOk = es256
+                    ? jwt.verify(new ECDSAVerifier((ECPublicKey) pub))
+                    : MlDsaJws.verify(pub, jwt.getSigningInput(), jwt.getSignature().decode());
         }
         catch (Exception e) {
             // the verifier itself refused the key or the signature bytes: still about the signature.

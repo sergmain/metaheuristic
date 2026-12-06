@@ -97,7 +97,7 @@ public class LicenseArtifactService {
         final String trimmed = token.strip();
 
         final LicenseVerificationResult verified = LicenseTokenCodec.verify(
-                trimmed, LicenseVerificationKeys.resolver(globals.keyStore.license.publicKey),
+                trimmed, LicenseVerificationKeys.resolver(globals.keyStore.license.publicKey, globals.keyStore.license.mlDsaPublicKey),
                 Instant.now(Clock.systemUTC()), licenseInstallationService.installationId());
 
         if (!LicenseArtifactUtils.isInstallable(verified.state())) {

@@ -91,17 +91,20 @@ public class LicenseConfiguration {
         // is refused NO_VERIFICATION_KEY. Said at startup because the alternative is finding out
         // by installing a licence and being told the licence is at fault. Nothing else here
         // reports it: the dispatcher starts, serves, and looks entirely healthy.
-        if (S.b(globals.keyStore.license.publicKey)) {
+        // Two independent keys since ML-DSA: the EC key verifies every ES256 licence (kid mh-lm-1), the
+        // ML-DSA-87 key the post-quantum ones (kid mh-lm-2). Only when NEITHER is set can nothing verify.
+        if (S.b(globals.keyStore.license.publicKey) && S.b(globals.keyStore.license.mlDsaPublicKey)) {
             log.error("01.266.010 mh.key-store.license.public-key isn't configured. NO license can "
                     + "be verified on this installation - every licence, however it was signed, is "
                     + "refused with the state NO_VERIFICATION_KEY and every licensed capability "
                     + "stays off. Configure the base64 X.509 EC P-256 public half of the vendor "
-                    + "signing key.");
+                    + "signing key (mh.key-store.license.public-key, ES256 licences) and/or the "
+                    + "ML-DSA-87 one (mh.key-store.license.ml-dsa-public-key, post-quantum licences).");
         }
 
         final SignedFileLicenseSource source = new SignedFileLicenseSource(
                 licenseTokenSupplier::tokens,
-                LicenseVerificationKeys.resolver(globals.keyStore.license.publicKey),
+                LicenseVerificationKeys.resolver(globals.keyStore.license.publicKey, globals.keyStore.license.mlDsaPublicKey),
                 () -> Instant.now(Clock.systemUTC()),
                 deploymentValuesResolverHolder::current,
                 licenseInstallationService::installationId,

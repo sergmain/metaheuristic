@@ -53,6 +53,7 @@ public enum LicenseState {
     /** The header carries no kid at all, so no key can be selected. */
     MISSING_KID,
     /** alg is not ES256 on a token that IS signed. */
+    // Since ML-DSA-87: alg is neither ES256 nor ML-DSA-87, or it is not the algorithm of the key the kid selected.
     UNSUPPORTED_ALGORITHM,
     /**
      * A PlainJWT: alg:none, no signature present at all. Not an unsupported algorithm - there is

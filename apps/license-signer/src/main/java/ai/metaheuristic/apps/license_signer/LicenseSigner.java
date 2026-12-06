@@ -18,6 +18,7 @@ package ai.metaheuristic.apps.license_signer;
 
 import ai.metaheuristic.commons.spi.license.JwsSigner;
 import ai.metaheuristic.commons.spi.license.LicenseClaimsBuilder;
+import ai.metaheuristic.commons.spi.license.MlDsaJws;
 import ai.metaheuristic.api.data.license.LicenseClaims;
 import ai.metaheuristic.api.data.license.LicenseConfigYaml;
 import ai.metaheuristic.commons.yaml.license.LicenseConfigYamlUtils;
@@ -32,8 +33,8 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.GeneralSecurityException;
 import java.security.KeyPair;
-import java.security.interfaces.ECPrivateKey;
 import org.jspecify.annotations.Nullable;
 import java.time.Instant;
 import java.util.Date;
@@ -46,6 +47,9 @@ import java.util.Date;
  * the config - the tool never expands an 'edition' into a capability closure, so no proprietary closure
  * concept enters MH. The deployment axes ('databases', 'storages') are plain MH values and are copied
  * just as verbatim. The 'signing' section of the config governs the key/output and never enters the token.
+ * <br/>
+ * signing.algorithm is ES256 (the default, every licence issued so far) or ML-DSA-87 (post-quantum, the kid
+ * the dispatcher knows for it is mh-lm-2). The key file must hold a key of that algorithm.
  *
  * @author Serge
  */
@@ -64,7 +68,12 @@ public class LicenseSigner implements CommandLineRunner {
         }
         final String cmd = args[0];
         if ("gen-key".equals(cmd)) {
-            genKey();
+            final String alg = args.length>1 ? args[1] : "ES256";
+            if (!"ES256".equals(alg) && !MlDsaJws.ALG.equals(alg)) {
+                System.out.println("249.085 usage: gen-key [ES256 | " + MlDsaJws.ALG + "], got: " + alg);
+                return;
+            }
+            genKey(MlDsaJws.ALG.equals(alg));
             return;
         }
         if ("sign".equals(cmd)) {
@@ -95,11 +104,12 @@ public class LicenseSigner implements CommandLineRunner {
 
     private static void printUsage() {
         System.out.println("""
-                license-signer - creates a signed license file (compact JWS, ES256).
+                license-signer - creates a signed license file (compact JWS, ES256 or ML-DSA-87).
 
                 Commands:
-                  gen-key
-                      generate an EC P-256 signing keypair (base64 PKCS#8 / X.509)
+                  gen-key [ES256 | ML-DSA-87]
+                      generate a signing keypair (base64 PKCS#8 / X.509): EC P-256 for ES256 (the default),
+                      ML-DSA-87 for post-quantum licences
 
                   sign <license-config.yaml> --key <private-key-file>
                       sign with a key you already hold - the normal vendor path
@@ -111,15 +121,17 @@ public class LicenseSigner implements CommandLineRunner {
                       the operator's decision - for a test licence it is used once and destroyed,
                       since only the public half is needed to verify.
 
+                The algorithm is signing.algorithm in the recipe (ES256 when absent); the key must match it.
                 The signing key is NEVER named by the recipe; it is a command-line concern.
                 The YAML config carries opaque capability keys; no capability closure is computed here.
                 """);
     }
 
-    private static void genKey() throws Exception {
-        final KeyPair kp = EcP256Keys.generate();
-        System.out.println("EC P-256 private key (base64 PKCS#8):\n" + EcP256Keys.encodeBase64(kp.getPrivate()) + "\n");
-        System.out.println("EC P-256 public key (base64 X.509):\n" + EcP256Keys.encodeBase64(kp.getPublic()));
+    private static void genKey(boolean mlDsa) throws Exception {
+        final KeyPair kp = mlDsa ? MlDsaJws.generate() : EcP256Keys.generate();
+        final String name = mlDsa ? MlDsaJws.ALG : "EC P-256";
+        System.out.println(name + " private key (base64 PKCS#8):\n" + EcP256Keys.encodeBase64(kp.getPrivate()) + "\n");
+        System.out.println(name + " public key (base64 X.509):\n" + EcP256Keys.encodeBase64(kp.getPublic()));
         System.out.println("""
 
                 The label lines above are not part of the keys and must not be stored in a key file.
@@ -138,8 +150,9 @@ public class LicenseSigner implements CommandLineRunner {
         final LicenseConfigYaml config = LicenseConfigYamlUtils.BASE_YAML_UTILS.to(yaml);
 
         final LicenseConfigYaml.Signing signing = config.signing;
-        if (!"ES256".equals(signing.algorithm)) {
-            System.out.println("249.030 only ES256 is supported by this backend, got: " + signing.algorithm);
+        final boolean mlDsa = MlDsaJws.ALG.equals(signing.algorithm);
+        if (!"ES256".equals(signing.algorithm) && !mlDsa) {
+            System.out.println("249.030 only ES256 and " + MlDsaJws.ALG + " are supported by this backend, got: " + signing.algorithm);
             return;
         }
         if (signing.kid==null || signing.kid.isBlank()) {
@@ -161,7 +174,7 @@ public class LicenseSigner implements CommandLineRunner {
             return;
         }
 
-        final ECPrivateKey privateKey;
+        final JwsSigner jwsSigner;
         Path mintedPrivatePath = null;
         Path mintedPublicPath = null;
         if (keyFileOrNull==null) {
@@ -177,8 +190,8 @@ public class LicenseSigner implements CommandLineRunner {
                         + (Files.exists(mintedPrivatePath) ? mintedPrivatePath : mintedPublicPath));
                 return;
             }
-            final KeyPair kp = EcP256Keys.generate();
-            privateKey = (ECPrivateKey) kp.getPrivate();
+            final KeyPair kp = mlDsa ? MlDsaJws.generate() : EcP256Keys.generate();
+            jwsSigner = mlDsa ? new LocalMlDsa87JwsSigner(kp.getPrivate()) : new LocalEcP256JwsSigner((java.security.interfaces.ECPrivateKey) kp.getPrivate());
             Files.writeString(mintedPrivatePath, EcP256Keys.encodeBase64(kp.getPrivate()), StandardCharsets.UTF_8);
             Files.writeString(mintedPublicPath, EcP256Keys.encodeBase64(kp.getPublic()), StandardCharsets.UTF_8);
         }
@@ -187,11 +200,19 @@ public class LicenseSigner implements CommandLineRunner {
                 System.out.println("249.070 private key file doesn't exist: " + keyFileOrNull);
                 return;
             }
-            privateKey = EcP256Keys.readPrivateKey(Files.readString(keyFileOrNull, StandardCharsets.UTF_8));
+            final String keyText = Files.readString(keyFileOrNull, StandardCharsets.UTF_8);
+            try {
+                jwsSigner = mlDsa
+                        ? new LocalMlDsa87JwsSigner(MlDsaJws.decodePrivateKey(keyText))
+                        : new LocalEcP256JwsSigner(EcP256Keys.readPrivateKey(keyText));
+            }
+            catch (GeneralSecurityException | ClassCastException e) {
+                System.out.println("249.090 the key file doesn't hold a " + signing.algorithm + " private key: " + keyFileOrNull + " (" + e.getMessage() + ")");
+                return;
+            }
         }
-        final JwsSigner jwsSigner = new LocalEcP256JwsSigner(privateKey);
 
-        final String headerJson = new JWSHeader.Builder(JWSAlgorithm.ES256)
+        final String headerJson = new JWSHeader.Builder(mlDsa ? MlDsaJws.JWS_ALGORITHM : JWSAlgorithm.ES256)
                 .keyID(signing.kid)
                 .type(new JOSEObjectType("license+jws"))
                 .build()

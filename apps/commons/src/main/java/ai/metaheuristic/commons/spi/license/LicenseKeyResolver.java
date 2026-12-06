@@ -18,7 +18,7 @@ package ai.metaheuristic.commons.spi.license;
 
 import org.jspecify.annotations.Nullable;
 
-import java.security.interfaces.ECPublicKey;
+import java.security.PublicKey;
 import java.util.function.Function;
 
 /**
@@ -39,13 +39,16 @@ import java.util.function.Function;
  * <p>Still functional in shape: the lookup is a lambda supplied by the caller, so a test resolver
  * is one line and no key material has to exist to exercise the codec.
  *
+ * <p>The key is a plain {@link PublicKey}: a kid answers with an EC P-256 key (ES256, every license issued before
+ * ML-DSA) or with an ML-DSA-87 key, and the codec refuses a token whose 'alg' is not the one that key is for.
+ *
  * @param configured whether any key material was supplied. {@code false} means no kid can ever
  *                   resolve here, and the codec reports NO_VERIFICATION_KEY rather than UNKNOWN_KID.
  * @param keyByKid   the lookup itself; may return null for a kid it does not answer to.
  *
  * @author Serge
  */
-public record LicenseKeyResolver(boolean configured, Function<String, @Nullable ECPublicKey> keyByKid) {
+public record LicenseKeyResolver(boolean configured, Function<String, @Nullable PublicKey> keyByKid) {
 
     /** No key material at all: nothing verifies, and every licence is refused NO_VERIFICATION_KEY. */
     public static LicenseKeyResolver none() {
@@ -53,12 +56,12 @@ public record LicenseKeyResolver(boolean configured, Function<String, @Nullable 
     }
 
     /** A resolver built over real key material. A kid it does not answer to is UNKNOWN_KID. */
-    public static LicenseKeyResolver of(Function<String, @Nullable ECPublicKey> keyByKid) {
+    public static LicenseKeyResolver of(Function<String, @Nullable PublicKey> keyByKid) {
         return new LicenseKeyResolver(true, keyByKid);
     }
 
     @Nullable
-    public ECPublicKey keyFor(String kid) {
+    public PublicKey keyFor(String kid) {
         return keyByKid.apply(kid);
     }
 }

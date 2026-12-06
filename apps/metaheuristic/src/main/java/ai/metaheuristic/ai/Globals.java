@@ -339,6 +339,14 @@ public class Globals {
          */
         @Nullable
         public String publicKey;
+
+        /**
+         * {@code mh.key-store.license.ml-dsa-public-key}: Base64 X.509 ML-DSA-87 public half of the post-quantum
+         * licence signing key, kid {@code mh-lm-2}. Independent of {@link #publicKey}: licences signed under the
+         * EC key keep verifying with it, unchanged, whether or not this one is set.
+         */
+        @Nullable
+        public String mlDsaPublicKey;
     }
 
     /**
