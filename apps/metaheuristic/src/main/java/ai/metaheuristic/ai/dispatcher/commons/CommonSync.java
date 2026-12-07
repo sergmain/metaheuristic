@@ -29,7 +29,18 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
  */
 public class CommonSync<T> {
 
-    private static final int MAX_SYNC_MAP_SIZE = 10000;
+    // 2026-12-06 (NRVV CRITERIA #13673, ExecContext 16332): the 10,001st entry evicted the eldest one even while its
+    // lock was held - "978.020 Must be locked by WriteLock" on 36 Tasks. The map holds only active entries: nothing is
+    // evicted by the number of entries; a new id past MAX_SYNC_MAP_SIZE is refused with CommonSyncMapIsFullException.
+    // Was: private static final int MAX_SYNC_MAP_SIZE = 10000;
+    public static final int MAX_SYNC_MAP_SIZE = 100_000;
+
+    /** Error code prefix: {@code 01.990.} (unique to this class). */
+    public static class CommonSyncMapIsFullException extends IllegalStateException {
+        public CommonSyncMapIsFullException(String message) {
+            super(message);
+        }
+    }
     // private static final long TEN_MINUTES_TO_MILLS = TimeUnit.MINUTES.toMillis(10);
     private static final long ONE_HOUR_TO_MILLS = TimeUnit.HOURS.toMillis(1);
 
@@ -55,7 +66,9 @@ public class CommonSync<T> {
             //  when a number of active locks greater than MAX_SYNC_MAP_SIZE and the last lock is active,
             //  then deleting this lock (the last lock in map) and in the same time requesting a new lock for the same T
             //  will lead to situation when there are 2 WriteLock for one T
-            return this.size()>MAX_SYNC_MAP_SIZE || System.currentTimeMillis() - eldest.getValue().mills > ONE_HOUR_TO_MILLS;
+            // 2026-12-06: no eviction by size - getLock refuses a new id once the map is full. Was:
+            // return this.size()>MAX_SYNC_MAP_SIZE || System.currentTimeMillis() - eldest.getValue().mills > ONE_HOUR_TO_MILLS;
+            return System.currentTimeMillis() - eldest.getValue().mills > ONE_HOUR_TO_MILLS;
         }
     };
 
@@ -73,6 +86,10 @@ public class CommonSync<T> {
     public ReentrantReadWriteLock getLock(T id) {
         writeLock.lock();
         try {
+            if (map.size() >= MAX_SYNC_MAP_SIZE && !map.containsKey(id)) {
+                throw new CommonSyncMapIsFullException("01.990.010 CommonSync.map is full: " + map.size()
+                        + " entries, MAX_SYNC_MAP_SIZE " + MAX_SYNC_MAP_SIZE + " - no lock for id " + id);
+            }
             final TimedLock timedLock = map.computeIfAbsent(id, (o) ->new TimedLock());
             timedLock.mills = System.currentTimeMillis();
             return timedLock.lock;
