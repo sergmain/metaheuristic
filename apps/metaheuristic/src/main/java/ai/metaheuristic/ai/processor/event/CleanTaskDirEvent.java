@@ -29,9 +29,11 @@ import lombok.EqualsAndHashCode;
  * <p>❗ equals is the dedup key of the queue, which runs with checkForDouble==true: a Task dir of a core is queued once,
  * whichever scan queued it - the moment of the scan isn't a part of the key. taskId is compared first, it's what tells
  * two events of a core apart.
+ * The key is the taskId only (the user, 2026-12-06) - a queue is per core, so within a queue a taskId is one Task dir.
+ * Was: {@code @EqualsAndHashCode(of = {"taskId", "core"})}.
  */
 @AllArgsConstructor
-@EqualsAndHashCode(of = {"taskId", "core"})
+@EqualsAndHashCode(of = {"taskId"})
 public class CleanTaskDirEvent implements EventWithId<ProcessorData.ProcessorCoreAndProcessorIdAndDispatcherUrlRef> {
     public final ProcessorData.ProcessorCoreAndProcessorIdAndDispatcherUrlRef core;
     public final long taskId;

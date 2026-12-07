@@ -23,12 +23,15 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Execution;
 
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -63,10 +66,28 @@ class ProcessorTaskSyncServiceTest {
         assertNotEquals(ProcessorTaskService.taskYamlKey(processorPath, core, 123456L), ProcessorTaskService.taskYamlKey(processorPath, core, 123457L));
     }
 
+    // was: test_oneKey_oneLock - assertSame(getWriteLock(key), getWriteLock(key)); the lock isn't handed out any more
+
     @Test
-    public void test_oneKey_oneLock(@TempDir Path dir) {
+    public void test_getWithSync_removesTheKeyOnceDone(@TempDir Path dir) {
         final String key = ProcessorTaskSyncService.key(dir.resolve(Consts.TASK_YAML));
-        assertSame(ProcessorTaskSyncService.getWriteLock(key), ProcessorTaskSyncService.getWriteLock(key));
+        assertFalse(ProcessorTaskSyncService.isInMap(key));
+
+        final boolean inMapWhileLocked = ProcessorTaskSyncService.getWithSync(key, () -> ProcessorTaskSyncService.isInMap(key));
+
+        assertTrue(inMapWhileLocked, "the key is in the map while the supplier runs");
+        assertFalse(ProcessorTaskSyncService.isInMap(key), "the map holds only the keys being processed");
+    }
+
+    @Test
+    public void test_getWithSync_removesTheKey_evenWhenTheSupplierFails(@TempDir Path dir) {
+        final String key = ProcessorTaskSyncService.key(dir.resolve(Consts.TASK_YAML));
+
+        assertThrows(IllegalStateException.class, () -> ProcessorTaskSyncService.getWithSync(key, () -> {
+            throw new IllegalStateException("a failure of the cleaning");
+        }));
+
+        assertFalse(ProcessorTaskSyncService.isInMap(key));
     }
 
     @Test
@@ -75,45 +96,40 @@ class ProcessorTaskSyncServiceTest {
         final String other = ProcessorTaskSyncService.key(dir.resolve("2").resolve(Consts.TASK_YAML));
         final CountDownLatch isHeld = new CountDownLatch(1);
         final CountDownLatch release = new CountDownLatch(1);
+        final CountDownLatch secondEntered = new CountDownLatch(1);
 
         try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
-            final CompletableFuture<Void> holder = CompletableFuture.runAsync(() -> ProcessorTaskSyncService.getWithSyncVoid(locked, () -> {
+            final CompletableFuture<Object> holder = CompletableFuture.supplyAsync(() -> ProcessorTaskSyncService.getWithSync(locked, () -> {
                 isHeld.countDown();
-                try {
-                    release.await();
-                } catch (InterruptedException e) {
-                    throw new RuntimeException(e);
-                }
+                awaitQuietly(release);
+                return null;
             }), executor);
             try {
-                isHeld.await();
-                assertFalse(tryWriteLock(locked), "the task is locked by another thread");
-                assertTrue(tryWriteLock(other), "another task isn't blocked by it");
-                assertFalse(tryReadLock(locked), "a read of the locked task waits for the write");
+                assertTrue(isHeld.await(10, TimeUnit.SECONDS));
+                final CompletableFuture<Object> second = CompletableFuture.supplyAsync(() -> ProcessorTaskSyncService.getWithSync(locked, () -> {
+                    secondEntered.countDown();
+                    return null;
+                }), executor);
+                assertFalse(secondEntered.await(300, TimeUnit.MILLISECONDS), "the task is locked by another thread");
+                assertEquals(42, ProcessorTaskSyncService.getWithSync(other, () -> 42), "another task isn't blocked by it");
+                release.countDown();
+                assertTrue(secondEntered.await(10, TimeUnit.SECONDS), "released");
+                second.join();
             } finally {
                 release.countDown();
             }
             holder.join();
         }
-        assertTrue(tryWriteLock(locked), "released");
     }
 
-    private static boolean tryWriteLock(String key) {
-        final ReentrantReadWriteLock.WriteLock lock = ProcessorTaskSyncService.getWriteLock(key);
-        if (!lock.tryLock()) {
-            return false;
+    private static void awaitQuietly(CountDownLatch latch) {
+        try {
+            if (!latch.await(10, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("not released in 10 seconds");
+            }
+        } catch (InterruptedException e) {
+            throw new RuntimeException(e);
         }
-        lock.unlock();
-        return true;
-    }
-
-    private static boolean tryReadLock(String key) {
-        final ReentrantReadWriteLock.ReadLock lock = ProcessorTaskSyncService.getReadLock(key);
-        if (!lock.tryLock()) {
-            return false;
-        }
-        lock.unlock();
-        return true;
     }
 
     @Test
@@ -121,33 +137,34 @@ class ProcessorTaskSyncServiceTest {
         final String key = ProcessorTaskSyncService.key(dir.resolve(Consts.TASK_YAML));
 
         final IllegalStateException e = assertThrows(IllegalStateException.class,
-            () -> ProcessorTaskSyncService.getWithSyncVoid(key, () -> ProcessorTaskSyncService.getWithSyncVoid(key, () -> {})));
+            () -> ProcessorTaskSyncService.getWithSync(key, () -> ProcessorTaskSyncService.getWithSync(key, () -> 1)));
 
         assertTrue(e.getMessage().startsWith("01.718.040 "), e.getMessage());
-        assertTrue(tryWriteLock(key), "the outer lock must be released after the failure");
+        // was: assertTrue(tryWriteLock(key), "the outer lock must be released after the failure");
+        assertFalse(ProcessorTaskSyncService.isInMap(key), "the outer lock is released and its key removed after the failure");
+        assertEquals(1, ProcessorTaskSyncService.getWithSync(key, () -> 1));
     }
 
-    @Test
-    public void test_checkWriteLockPresent(@TempDir Path dir) {
-        final String key = ProcessorTaskSyncService.key(dir.resolve(Consts.TASK_YAML));
-
-        final IllegalStateException e = assertThrows(IllegalStateException.class, () -> ProcessorTaskSyncService.checkWriteLockPresent(key));
-        assertTrue(e.getMessage().startsWith("01.718.020 "), e.getMessage());
-
-        assertDoesNotThrow(() -> ProcessorTaskSyncService.getWithSyncVoid(key, () -> ProcessorTaskSyncService.checkWriteLockPresent(key)));
-    }
-
-    @Test
-    public void test_readUnderOwnWriteLock_isAllowed(@TempDir Path dir) {
-        final String key = ProcessorTaskSyncService.key(dir.resolve(Consts.TASK_YAML));
-
-        assertEquals(42, ProcessorTaskSyncService.getWithSync(key, () -> ProcessorTaskSyncService.getWithReadSync(key, () -> 42)));
-    }
+    // was: test_checkWriteLockPresent and test_readUnderOwnWriteLock_isAllowed - checkWriteLockPresent() and the read
+    // locks are gone: ProcessorTaskSyncService is used only by ProcessorTaskService.applyCleaning() (the user, 2026-12-06)
 
     @Test
     public void test_theWriteLockOfATask_isTakenOnlyByTheStandardMethods() {
         // getWithSync(), getWithSyncNullable(), getWithSyncVoid() check the nested lock and lock it themselves -
         // there isn't a method which hands the write lock out to be locked by a caller
         assertTrue(Arrays.stream(ProcessorTaskSyncService.class.getDeclaredMethods()).map(Method::getName).noneMatch("getWriteLockNotHeld"::equals));
+    }
+
+    @Test
+    public void test_onlyKeyAndOneLambdaMethod_arePublic() {
+        // ProcessorTaskSyncService is used only by ProcessorTaskService.applyCleaning(), the processFunc of the cleaning
+        // queue (the user, 2026-12-06) - via getWithSync(), which removes the key once the lock is released
+        final List<String> publicMethods = Arrays.stream(ProcessorTaskSyncService.class.getDeclaredMethods())
+                .filter(m -> Modifier.isPublic(m.getModifiers()))
+                .map(Method::getName)
+                .sorted()
+                .toList();
+
+        assertEquals(List.of("getWithSync", "key"), publicMethods);
     }
 }

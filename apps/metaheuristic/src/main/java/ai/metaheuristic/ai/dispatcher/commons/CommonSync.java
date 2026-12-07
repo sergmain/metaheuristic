@@ -98,5 +98,27 @@ public class CommonSync<T> {
         }
     }
 
+    /**
+     * Removes the entry of id. Only for a caller which is the only user of its ids - no other thread holds or waits for
+     * the lock of id when it's removed, see ProcessorTaskSyncService.getWithSync() (the user, 2026-12-06).
+     */
+    public void remove(T id) {
+        writeLock.lock();
+        try {
+            map.remove(id);
+        } finally {
+            writeLock.unlock();
+        }
+    }
+
+    public boolean contains(T id) {
+        writeLock.lock();
+        try {
+            return map.containsKey(id);
+        } finally {
+            writeLock.unlock();
+        }
+    }
+
 
 }

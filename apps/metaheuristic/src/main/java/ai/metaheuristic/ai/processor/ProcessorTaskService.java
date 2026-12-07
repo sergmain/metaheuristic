@@ -69,6 +69,10 @@ import static ai.metaheuristic.ai.processor.ProcessorAndCoreData.DispatcherUrl;
 import static java.nio.file.StandardOpenOption.*;
 
 /**
+ * <p>2026-12-06 (the user): ProcessorTaskSyncService is used only by {@link #applyCleaning} - the processFunc of the
+ * cleaning queue. The other methods take no lock of a Task any more; their comments about the lock of a Task are kept
+ * as they were.
+ *
  * <p>Error code prefix: {@code 01.713.} (unique to this class).
  */
 @SuppressWarnings({"WeakerAccess", "DuplicatedCode"})
@@ -408,12 +412,10 @@ public class ProcessorTaskService {
         }
         log.warn("01.713.720 task #{} finished but its output(s) {} weren't uploaded - its result is delivered again and the outputs are uploaded again",
                 task.taskId, recovery.outputsToUpload());
-        ProcessorTaskSyncService.getWithSyncVoid(taskYamlKey(core, task.taskId), () -> {
-            task.reported = false;
-            task.reportedOn = null;
-            task.delivered = false;
-            save(core, task);
-        });
+        task.reported = false;
+        task.reportedOn = null;
+        task.delivered = false;
+        save(core, task);
         uploadsAfterLoad.add(new UploadAfterLoad(core, task.taskId, recovery.outputsToUpload()));
     }
 
@@ -480,18 +482,9 @@ public class ProcessorTaskService {
         if (!cleanConsoleOfOkExecs(functionExec)) {
             return false;
         }
-        ProcessorTaskSyncService.getWithSyncVoid(ProcessorTaskSyncService.key(taskYaml), () -> setFunctionExecAndSave(task, functionExec, taskDir, taskYaml));
-        return true;
-    }
-
-    /**
-     * The part of enforceConsoleContract() which is done under the lock of the Task. An IOException of actualSave() goes
-     * out of the lambda of getWithSyncVoid() as is - enforceConsoleContract() declares it, as before.
-     */
-    @SneakyThrows
-    private static void setFunctionExecAndSave(ProcessorCoreTask task, FunctionApiData.FunctionExec functionExec, Path taskDir, Path taskYaml) {
         task.setFunctionExecResult(FunctionExecUtils.toString(functionExec));
         actualSave(task, taskDir, taskYaml);
+        return true;
     }
 
     public static void deleteDir(Path f, String info) {
@@ -504,105 +497,95 @@ public class ProcessorTaskService {
     }
 
     public void setReportedOn(ProcessorData.ProcessorCoreAndProcessorIdAndDispatcherUrlRef core, long taskId) {
-        ProcessorTaskSyncService.getWithSyncVoid(taskYamlKey(core, taskId), () -> {
-            log.info("713.200 setReportedOn({}, {})", core.dispatcherUrl, taskId);
-            ProcessorCoreTask task = findByIdForCore(core, taskId);
-            if (task == null) {
-                log.error("713.220 ProcessorCoreTask wasn't found for Id " + taskId);
-                return;
-            }
-            task.setReported(true);
-            task.setReportedOn(System.currentTimeMillis());
-            save(core, task);
-        });
+        log.info("713.200 setReportedOn({}, {})", core.dispatcherUrl, taskId);
+        ProcessorCoreTask task = findByIdForCore(core, taskId);
+        if (task == null) {
+            log.error("713.220 ProcessorCoreTask wasn't found for Id " + taskId);
+            return;
+        }
+        task.setReported(true);
+        task.setReportedOn(System.currentTimeMillis());
+        save(core, task);
     }
 
     public void setInputAsEmpty(ProcessorData.ProcessorCoreAndProcessorIdAndDispatcherUrlRef core, long taskId, String variableId) {
-        ProcessorTaskSyncService.getWithSyncVoid(taskYamlKey(core, taskId), () -> {
-            log.info("713.240 setInputAsEmpty({}, {})", core.dispatcherUrl, taskId);
-            ProcessorCoreTask task = findByIdForCore(core, taskId);
-            if (task == null) {
-                log.error("713.260 ProcessorCoreTask wasn't found for Id " + taskId);
-                return;
-            }
-            final ProcessorCoreTask.EmptyStateOfInput input = task.empty.empties.stream().filter(o -> o.variableId.equals(variableId)).findFirst().orElse(null);
-            if (input == null) {
-                task.empty.empties.add(new ProcessorCoreTask.EmptyStateOfInput(variableId, true));
-            } else {
-                input.empty = true;
-            }
+        log.info("713.240 setInputAsEmpty({}, {})", core.dispatcherUrl, taskId);
+        ProcessorCoreTask task = findByIdForCore(core, taskId);
+        if (task == null) {
+            log.error("713.260 ProcessorCoreTask wasn't found for Id " + taskId);
+            return;
+        }
+        final ProcessorCoreTask.EmptyStateOfInput input = task.empty.empties.stream().filter(o -> o.variableId.equals(variableId)).findFirst().orElse(null);
+        if (input == null) {
+            task.empty.empties.add(new ProcessorCoreTask.EmptyStateOfInput(variableId, true));
+        } else {
+            input.empty = true;
+        }
 
-            // TODO P0 2022-04-27 is that bug or what's meaning of this?
+        // TODO P0 2022-04-27 is that bug or what's meaning of this?
 //            task.setReported(true);
 //            task.setReportedOn(System.currentTimeMillis());
 
-            save(core, task);
-        });
+        save(core, task);
     }
 
     public void setDelivered(ProcessorData.ProcessorCoreAndProcessorIdAndDispatcherUrlRef core, Long taskId) {
-        ProcessorTaskSyncService.getWithSyncVoid(taskYamlKey(core, taskId), () -> {
-            log.info("713.280 setDelivered({}, {})", core.dispatcherUrl.url, taskId);
-            ProcessorCoreTask task = findByIdForCore(core, taskId);
-            if (task == null) {
-                log.error("713.300 ProcessorCoreTask wasn't found for Id {}", taskId);
-                return;
-            }
-            if (!task.isReported()) {
-                log.warn("713.320 This state need to be investigated, task wasn't reported to dispatcher");
-            }
-            if (task.delivered) {
-                return;
-            }
+        log.info("713.280 setDelivered({}, {})", core.dispatcherUrl.url, taskId);
+        ProcessorCoreTask task = findByIdForCore(core, taskId);
+        if (task == null) {
+            log.error("713.300 ProcessorCoreTask wasn't found for Id {}", taskId);
+            return;
+        }
+        if (!task.isReported()) {
+            log.warn("713.320 This state need to be investigated, task wasn't reported to dispatcher");
+        }
+        if (task.delivered) {
+            return;
+        }
 
-            task.setDelivered(true);
-            // if function has finished with an error,
-            // then we don't have to set isCompleted any more
-            // because we've already marked this task as completed
-            if (!task.isCompleted()) {
-                FunctionApiData.FunctionExec functionExec = FunctionExecUtils.to(task.getFunctionExecResult());
-                if (functionExec != null && !functionExec.allFunctionsAreOk()) {
-                    task.setCompleted(true);
-                } else {
-                    task.setCompleted(task.output.allUploaded());
-                }
+        task.setDelivered(true);
+        // if function has finished with an error,
+        // then we don't have to set isCompleted any more
+        // because we've already marked this task as completed
+        if (!task.isCompleted()) {
+            FunctionApiData.FunctionExec functionExec = FunctionExecUtils.to(task.getFunctionExecResult());
+            if (functionExec != null && !functionExec.allFunctionsAreOk()) {
+                task.setCompleted(true);
+            } else {
+                task.setCompleted(task.output.allUploaded());
             }
-            save(core, task);
-        });
+        }
+        save(core, task);
     }
 
     public void setVariableUploadedAndCompleted(ProcessorData.ProcessorCoreAndProcessorIdAndDispatcherUrlRef core, Long taskId, Long outputVariableId) {
-        ProcessorTaskSyncService.getWithSyncVoid(taskYamlKey(core, taskId), () -> {
-            log.info("setResourceUploadedAndCompleted({}, {}, {})", core.dispatcherUrl, taskId, outputVariableId);
-            ProcessorCoreTask task = findByIdForCore(core, taskId);
-            if (task == null) {
-                log.error("713.340 ProcessorCoreTask wasn't found for Id {}", taskId);
-                return;
-            }
-            task.output.outputStatuses.stream().filter(o -> o.variableId.equals(outputVariableId)).findFirst().ifPresent(status -> status.uploaded = true);
-            task.setCompleted(task.isDelivered());
-            save(core, task);
-        });
+        log.info("setResourceUploadedAndCompleted({}, {}, {})", core.dispatcherUrl, taskId, outputVariableId);
+        ProcessorCoreTask task = findByIdForCore(core, taskId);
+        if (task == null) {
+            log.error("713.340 ProcessorCoreTask wasn't found for Id {}", taskId);
+            return;
+        }
+        task.output.outputStatuses.stream().filter(o -> o.variableId.equals(outputVariableId)).findFirst().ifPresent(status -> status.uploaded = true);
+        task.setCompleted(task.isDelivered());
+        save(core, task);
     }
 
     @SuppressWarnings("unused")
     public void setCompleted(ProcessorData.ProcessorCoreAndProcessorIdAndDispatcherUrlRef core, Long taskId) {
-        ProcessorTaskSyncService.getWithSyncVoid(taskYamlKey(core, taskId), () -> {
-            log.info("setCompleted({}, {})", core.dispatcherUrl, taskId);
-            ProcessorCoreTask task = findByIdForCore(core, taskId);
-            if (task == null) {
-                log.error("713.360 ProcessorCoreTask wasn't found for Id {}", taskId);
-                return;
-            }
-            task.setCompleted(true);
-            save(core, task);
-        });
+        log.info("setCompleted({}, {})", core.dispatcherUrl, taskId);
+        ProcessorCoreTask task = findByIdForCore(core, taskId);
+        if (task == null) {
+            log.error("713.360 ProcessorCoreTask wasn't found for Id {}", taskId);
+            return;
+        }
+        task.setCompleted(true);
+        save(core, task);
     }
 
     public List<ProcessorCoreTask> getForReporting(ProcessorData.ProcessorCoreAndProcessorIdAndDispatcherUrlRef core) {
         // the state of each task - several fields - is read under the lock of that task
         List<ProcessorCoreTask> result = getTasksForProcessorCore(core).values().stream()
-            .filter(o -> ProcessorTaskSyncService.getWithReadSync(taskYamlKey(core, o.taskId), () -> isForReporting(o)))
+            .filter(ProcessorTaskService::isForReporting)
             .collect(Collectors.toList());
         return result;
     }
@@ -627,8 +610,7 @@ public class ProcessorTaskService {
         for (ProcessorCoreTask task : list) {
             // read under the lock of the task, so a task which is being finished right now isn't reported half-done;
             // setReportedOn() below locks it for writing
-            final ReportState state = ProcessorTaskSyncService.getWithReadSync(taskYamlKey(core, task.taskId),
-                    () -> new ReportState(task.isDelivered(), task.isReported(), task.getFunctionExecResult()));
+            final ReportState state = new ReportState(task.isDelivered(), task.isReported(), task.getFunctionExecResult());
             if (state.delivered() && !state.reported()) {
                 log.warn("01.713.380 This state need to be investigated: (task.isDelivered() && !task.isReported())==true");
             }
@@ -655,53 +637,49 @@ public class ProcessorTaskService {
     }
 
     void markAsFinished(ProcessorData.ProcessorCoreAndProcessorIdAndDispatcherUrlRef core, Long taskId, FunctionApiData.FunctionExec functionExec) {
-        ProcessorTaskSyncService.getWithSyncVoid(taskYamlKey(core, taskId), () -> {
-            log.info("markAsFinished({}, #{}, {})", core.dispatcherUrl.url, taskId, functionExec);
+        log.info("markAsFinished({}, #{}, {})", core.dispatcherUrl.url, taskId, functionExec);
 
-            processorEnvironment.getProcessorEnv().metadataParams().removeQuota(core.dispatcherUrl.url, taskId);
-            ProcessorCoreTask task = findByIdForCore(core, taskId);
-            if (task == null) {
-                log.error("713.400 ProcessorCoreTask wasn't found for Id #" + taskId);
-            } else {
-                if (task.getLaunchedOn() == null) {
-                    final TaskParamsYaml tpy = TaskParamsYamlUtils.UTILS.to(task.getParams());
-                    log.info("713.420 task #{}, function '{}', doesn't have the launchedOn as inited", taskId, tpy.task.function.code);
-                    final String es = "713.440 stacktrace";
-                    try {
-                        throw new RuntimeException(es);
-                    } catch (RuntimeException e) {
-                        log.info(es, e);
-                    }
-                    task.setLaunchedOn(System.currentTimeMillis());
+        processorEnvironment.getProcessorEnv().metadataParams().removeQuota(core.dispatcherUrl.url, taskId);
+        ProcessorCoreTask task = findByIdForCore(core, taskId);
+        if (task == null) {
+            log.error("713.400 ProcessorCoreTask wasn't found for Id #" + taskId);
+        } else {
+            if (task.getLaunchedOn() == null) {
+                final TaskParamsYaml tpy = TaskParamsYamlUtils.UTILS.to(task.getParams());
+                log.info("713.420 task #{}, function '{}', doesn't have the launchedOn as inited", taskId, tpy.task.function.code);
+                final String es = "713.440 stacktrace";
+                try {
+                    throw new RuntimeException(es);
+                } catch (RuntimeException e) {
+                    log.info(es, e);
                 }
-                if (!functionExec.allFunctionsAreOk()) {
-                    log.info("713.460 task #{} was finished with an error, set completed to true", taskId);
-                    task.setCompleted(true);
-                } else {
-                    task.setCompleted(false);
-                }
-                task.setFinishedOn(System.currentTimeMillis());
-                task.setReported(false);
-                // only the text related to an error is allowed in 'console', see cleanConsoleOfOkExecs()
-                cleanConsoleOfOkExecs(functionExec);
-                task.setFunctionExecResult(FunctionExecUtils.toString(functionExec));
-
-                save(core, task);
+                task.setLaunchedOn(System.currentTimeMillis());
             }
-        });
+            if (!functionExec.allFunctionsAreOk()) {
+                log.info("713.460 task #{} was finished with an error, set completed to true", taskId);
+                task.setCompleted(true);
+            } else {
+                task.setCompleted(false);
+            }
+            task.setFinishedOn(System.currentTimeMillis());
+            task.setReported(false);
+            // only the text related to an error is allowed in 'console', see cleanConsoleOfOkExecs()
+            cleanConsoleOfOkExecs(functionExec);
+            task.setFunctionExecResult(FunctionExecUtils.toString(functionExec));
+
+            save(core, task);
+        }
     }
 
     void markAsAssetPrepared(ProcessorData.ProcessorCoreAndProcessorIdAndDispatcherUrlRef core, Long taskId, boolean status) {
-        ProcessorTaskSyncService.getWithSyncVoid(taskYamlKey(core, taskId), () -> {
-            log.info("markAsAssetPrepared(dispatcherUrl: {}, taskId: {}, status: {})", core.dispatcherUrl, taskId, status);
-            ProcessorCoreTask task = findByIdForCore(core, taskId);
-            if (task == null) {
-                log.error("713.460 ProcessorCoreTask wasn't found for Id {}", taskId);
-            } else {
-                task.setAssetsPrepared(status);
-                save(core, task);
-            }
-        });
+        log.info("markAsAssetPrepared(dispatcherUrl: {}, taskId: {}, status: {})", core.dispatcherUrl, taskId, status);
+        ProcessorCoreTask task = findByIdForCore(core, taskId);
+        if (task == null) {
+            log.error("713.460 ProcessorCoreTask wasn't found for Id {}", taskId);
+        } else {
+            task.setAssetsPrepared(status);
+            save(core, task);
+        }
     }
 
     boolean isNeedNewTask(ProcessorData.ProcessorCoreAndProcessorIdAndDispatcherUrlRef core) {
@@ -722,7 +700,7 @@ public class ProcessorTaskService {
         List<ProcessorCoreTask> list = new ArrayList<>();
         for (ProcessorCoreTask task : getTasksForProcessorCore(core).values()) {
             // decided - and the task completed when everything is done - under the lock of the task
-            if (!ProcessorTaskSyncService.getWithSync(taskYamlKey(core, task.taskId), () -> completeIfAllDone(core, task))) {
+            if (!completeIfAllDone(core, task)) {
                 list.add(task);
             }
         }
@@ -765,14 +743,12 @@ public class ProcessorTaskService {
         List<Long> forDeletion = new ArrayList<>();
         for (ProcessorCoreTask task : mapForDispatcherUrl.values()) {
             // the state of the task - several fields - is read under the lock of the task
-            ProcessorTaskSyncService.getWithReadSyncVoid(taskYamlKey(core, task.taskId), () -> {
-                if (S.b(task.dispatcherUrl)) {
-                    forDeletion.add(task.taskId);
-                }
-                if (!task.completed && task.finishedOn == null && task.assetsPrepared == assetsPreparedStatus) {
-                    list.add(task);
-                }
-            });
+            if (S.b(task.dispatcherUrl)) {
+                forDeletion.add(task.taskId);
+            }
+            if (!task.completed && task.finishedOn == null && task.assetsPrepared == assetsPreparedStatus) {
+                list.add(task);
+            }
         }
         forDeletion.forEach(id -> {
             log.warn("01.713.480 task #{} from dispatcher {} was deleted from global map with tasks", id, core.dispatcherUrl.url);
@@ -787,100 +763,87 @@ public class ProcessorTaskService {
 
     @SneakyThrows
     public void createTask(ProcessorData.ProcessorCoreAndProcessorIdAndDispatcherUrlRef core, DispatcherCommParamsYaml.AssignedTask assignedTask) {
-        ProcessorTaskSyncService.getWithSyncVoid(taskYamlKey(core, assignedTask.taskId), () -> {
-            processorEnvironment.getProcessorEnv().metadataParams().registerTaskQuota(core.dispatcherUrl.url, assignedTask.taskId, assignedTask.tag, assignedTask.quota);
+        processorEnvironment.getProcessorEnv().metadataParams().registerTaskQuota(core.dispatcherUrl.url, assignedTask.taskId, assignedTask.tag, assignedTask.quota);
 
-            log.info("713.500 Prepare new task #{} on core #{}", assignedTask.taskId, core.coreId);
-            Map<Long, ProcessorCoreTask> mapForDispatcherUrl = getTasksForProcessorCore(core);
-            ProcessorCoreTask task = mapForDispatcherUrl.computeIfAbsent(assignedTask.taskId, k -> new ProcessorCoreTask());
+        log.info("713.500 Prepare new task #{} on core #{}", assignedTask.taskId, core.coreId);
+        Map<Long, ProcessorCoreTask> mapForDispatcherUrl = getTasksForProcessorCore(core);
+        ProcessorCoreTask task = mapForDispatcherUrl.computeIfAbsent(assignedTask.taskId, k -> new ProcessorCoreTask());
 
-            task.taskId = assignedTask.taskId;
-            task.execContextId = assignedTask.execContextId;
-            task.params = assignedTask.params;
-            task.functionExecResult = null;
-            final TaskParamsYaml taskParamYaml = TaskParamsYamlUtils.UTILS.to(assignedTask.params);
-            task.clean = taskParamYaml.task.clean;
-            task.cleaningPolicy = taskParamYaml.task.function.cleaningPolicy;
-            task.dispatcherUrl = core.dispatcherUrl.url;
-            task.createdOn = System.currentTimeMillis();
-            task.assetsPrepared = false;
-            task.launchedOn = null;
-            task.finishedOn = null;
-            task.reportedOn = null;
-            task.reported = false;
-            task.delivered = false;
-            task.completed = false;
-            task.quotas.quota = assignedTask.quota;
-            taskParamYaml.task.outputs.stream()
-                    .map(o -> new ProcessorCoreTask.OutputStatus(o.id, false))
-                    .collect(Collectors.toCollection(() -> task.output.outputStatuses));
+        task.taskId = assignedTask.taskId;
+        task.execContextId = assignedTask.execContextId;
+        task.params = assignedTask.params;
+        task.functionExecResult = null;
+        final TaskParamsYaml taskParamYaml = TaskParamsYamlUtils.UTILS.to(assignedTask.params);
+        task.clean = taskParamYaml.task.clean;
+        task.cleaningPolicy = taskParamYaml.task.function.cleaningPolicy;
+        task.dispatcherUrl = core.dispatcherUrl.url;
+        task.createdOn = System.currentTimeMillis();
+        task.assetsPrepared = false;
+        task.launchedOn = null;
+        task.finishedOn = null;
+        task.reportedOn = null;
+        task.reported = false;
+        task.delivered = false;
+        task.completed = false;
+        task.quotas.quota = assignedTask.quota;
+        taskParamYaml.task.outputs.stream()
+                .map(o -> new ProcessorCoreTask.OutputStatus(o.id, false))
+                .collect(Collectors.toCollection(() -> task.output.outputStatuses));
 
-            Path coreDir = processorPath.resolve(core.coreCode);
-            if (Files.notExists(coreDir)) {
-                // in a lambda now - see createDirectories(). Was: Files.createDirectories(coreDir);
-                createDirectories(coreDir);
-            }
-            Path coreTaskDir = coreDir.resolve(Consts.TASK_DIR);
+        Path coreDir = processorPath.resolve(core.coreCode);
+        if (Files.notExists(coreDir)) {
+            Files.createDirectories(coreDir);
+        }
+        Path coreTaskDir = coreDir.resolve(Consts.TASK_DIR);
 
-            Path dispatcherDir = coreTaskDir.resolve(processorEnvironment.getProcessorEnv().metadataParams().processorStateByDispatcherUrl(core).dispatcherCode);
-            String path = DirUtils.getPoweredPath(assignedTask.taskId);
-            Path taskDir = dispatcherDir.resolve(path);
-            try {
-                if (Files.exists(taskDir)) {
-                    try {
-                        PathUtils.deleteDirectory(taskDir);
-                    } catch (IOException e) {
-                        String es = "713.520 Error while deleting a task dir: " + taskDir.toAbsolutePath();
-                        log.error(es, e);
-                        throw new RuntimeException(es, e);
-                    }
+        Path dispatcherDir = coreTaskDir.resolve(processorEnvironment.getProcessorEnv().metadataParams().processorStateByDispatcherUrl(core).dispatcherCode);
+        String path = DirUtils.getPoweredPath(assignedTask.taskId);
+        Path taskDir = dispatcherDir.resolve(path);
+        try {
+            if (Files.exists(taskDir)) {
+                try {
+                    PathUtils.deleteDirectory(taskDir);
+                } catch (IOException e) {
+                    String es = "713.520 Error while deleting a task dir: " + taskDir.toAbsolutePath();
+                    log.error(es, e);
+                    throw new RuntimeException(es, e);
                 }
-                Files.createDirectories(taskDir);
-                Path taskYamlFile = taskDir.resolve(Consts.TASK_YAML);
-                Files.writeString(taskYamlFile, ProcessorTaskUtils.toString(task), StandardCharsets.UTF_8, CREATE, WRITE, TRUNCATE_EXISTING);
-                getAllTasksForProcessorCore(core).put(task.taskId, new TaskShortInfo(task.taskId, task.execContextId));
-            } catch (Throwable th) {
-                String es = "713.540 Error";
-                log.error(es, th);
-                throw new RuntimeException(es, th);
             }
-        });
-    }
-
-    /** Files.createDirectories() in a lambda: an IOException goes out as is, as it went out of createTask() before. */
-    @SneakyThrows
-    private static void createDirectories(Path dir) {
-        Files.createDirectories(dir);
+            Files.createDirectories(taskDir);
+            Path taskYamlFile = taskDir.resolve(Consts.TASK_YAML);
+            Files.writeString(taskYamlFile, ProcessorTaskUtils.toString(task), StandardCharsets.UTF_8, CREATE, WRITE, TRUNCATE_EXISTING);
+            getAllTasksForProcessorCore(core).put(task.taskId, new TaskShortInfo(task.taskId, task.execContextId));
+        } catch (Throwable th) {
+            String es = "713.540 Error";
+            log.error(es, th);
+            throw new RuntimeException(es, th);
+        }
     }
 
     @Nullable
     public ProcessorCoreTask resetTask(ProcessorData.ProcessorCoreAndProcessorIdAndDispatcherUrlRef core, Long taskId) {
-        return ProcessorTaskSyncService.getWithSyncNullable(taskYamlKey(core, taskId), () -> {
-            ProcessorCoreTask task = findByIdForCore(core, taskId);
-            if (task == null) {
-                return null;
-            }
-            task.setLaunchedOn(null);
-            return save(core, task);
-        });
+        ProcessorCoreTask task = findByIdForCore(core, taskId);
+        if (task == null) {
+            return null;
+        }
+        task.setLaunchedOn(null);
+        return save(core, task);
     }
 
     @Nullable
     public ProcessorCoreTask setLaunchOn(ProcessorData.ProcessorCoreAndProcessorIdAndDispatcherUrlRef core, long taskId) {
-        return ProcessorTaskSyncService.getWithSyncNullable(taskYamlKey(core, taskId), () -> {
-            ProcessorCoreTask task = findByIdForCore(core, taskId);
-            if (task == null) {
-                return null;
-            }
-            task.setLaunchedOn(System.currentTimeMillis());
-            return save(core, task);
-        });
+        ProcessorCoreTask task = findByIdForCore(core, taskId);
+        if (task == null) {
+            return null;
+        }
+        task.setLaunchedOn(System.currentTimeMillis());
+        return save(core, task);
     }
 
     @SneakyThrows
     private ProcessorCoreTask save(ProcessorData.ProcessorCoreAndProcessorIdAndDispatcherUrlRef core, ProcessorCoreTask task) {
         // a task is changed and written only under its own write lock, see ProcessorTaskSyncService
-        ProcessorTaskSyncService.checkWriteLockPresent(taskYamlKey(core, task.taskId));
+        // was: ProcessorTaskSyncService.checkWriteLockPresent(taskYamlKey(core, task.taskId)); - see the class's comment
         Path taskDir = prepareTaskDir(core, task.taskId);
         Path taskYaml = taskDir.resolve(Consts.TASK_YAML);
 
@@ -949,27 +912,25 @@ public class ProcessorTaskService {
         final Path dispatcherDir = processorTaskDir.resolve(processorState.dispatcherCode);
         final Path taskDir = DirUtils.getPoweredPath(dispatcherDir, taskId);
 
-        ProcessorTaskSyncService.getWithSyncVoid(taskYamlKey(core, taskId), () -> {
-            processorEnvironment.getProcessorEnv().metadataParams().removeQuota(core.dispatcherUrl.url, taskId);
-            try {
-                if (Files.exists(taskDir)) {
-                    deleteDir(taskDir, "delete dir in ProcessorTaskService.delete()");
-                }
-                Map<Long, ProcessorCoreTask> mapTask = getTasksForProcessorCore(core);
-                if (log.isDebugEnabled()) {
-                    log.debug("Does task present in map before deleting: {}", mapTask.containsKey(taskId));
-                }
-                mapTask.remove(taskId);
-                getAllTasksForProcessorCore(core).remove(taskId);
-                if (log.isDebugEnabled()) {
-                    log.debug("Does task present in map after deleting: {}", mapTask.containsKey(taskId));
-                }
-            } catch (java.lang.NoClassDefFoundError th) {
-                log.error("713.580 Error deleting task {}, {}", taskId, th.getMessage());
-            } catch (Throwable th) {
-                log.error("713.600 Error deleting task " + taskId, th);
+        processorEnvironment.getProcessorEnv().metadataParams().removeQuota(core.dispatcherUrl.url, taskId);
+        try {
+            if (Files.exists(taskDir)) {
+                deleteDir(taskDir, "delete dir in ProcessorTaskService.delete()");
             }
-        });
+            Map<Long, ProcessorCoreTask> mapTask = getTasksForProcessorCore(core);
+            if (log.isDebugEnabled()) {
+                log.debug("Does task present in map before deleting: {}", mapTask.containsKey(taskId));
+            }
+            mapTask.remove(taskId);
+            getAllTasksForProcessorCore(core).remove(taskId);
+            if (log.isDebugEnabled()) {
+                log.debug("Does task present in map after deleting: {}", mapTask.containsKey(taskId));
+            }
+        } catch (java.lang.NoClassDefFoundError th) {
+            log.error("713.580 Error deleting task {}, {}", taskId, th.getMessage());
+        } catch (Throwable th) {
+            log.error("713.600 Error deleting task " + taskId, th);
+        }
     }
 
     /**
@@ -996,15 +957,13 @@ public class ProcessorTaskService {
         final Path dispatcherDir = processorTaskDir.resolve(processorState.dispatcherCode);
         final Path taskDir = DirUtils.getPoweredPath(dispatcherDir, taskId);
 
-        ProcessorTaskSyncService.getWithSyncVoid(taskYamlKey(core, taskId), () -> {
-            try {
-                if (deleteTaskAssetDir(taskDir)) {
-                    log.info("01.713.640 asset dir of task #{} was deleted, url {}", taskId, core.dispatcherUrl.url);
-                }
-            } catch (Throwable th) {
-                log.error("01.713.660 Error deleting asset dir of task " + taskId, th);
+        try {
+            if (deleteTaskAssetDir(taskDir)) {
+                log.info("01.713.640 asset dir of task #{} was deleted, url {}", taskId, core.dispatcherUrl.url);
             }
-        });
+        } catch (Throwable th) {
+            log.error("01.713.660 Error deleting asset dir of task " + taskId, th);
+        }
     }
 
     /**

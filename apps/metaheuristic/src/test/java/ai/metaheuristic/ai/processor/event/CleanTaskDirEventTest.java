@@ -27,6 +27,7 @@ import static org.junit.jupiter.api.parallel.ExecutionMode.CONCURRENT;
 /**
  * equals of CleanTaskDirEvent is the dedup key of the cleaning queue of ProcessorTaskService, which runs with
  * checkForDouble==true: a Task dir of a core, whichever scan queued it. getId() is the tenant of the queue - the core.
+ * The key is the taskId (the user, 2026-12-06) - a queue is per core, so within a queue a taskId is one Task dir.
  */
 @Execution(CONCURRENT)
 public class CleanTaskDirEventTest {
@@ -47,11 +48,18 @@ public class CleanTaskDirEventTest {
     }
 
     @Test
-    public void test_equals_anotherTask_or_anotherCore_isAnotherEvent() {
-        final CleanTaskDirEvent event = new CleanTaskDirEvent(CORE_1, 318_193L, 1_000L);
+    public void test_equals_anotherTask_isAnotherEvent() {
+        assertNotEquals(new CleanTaskDirEvent(CORE_1, 318_193L, 1_000L), new CleanTaskDirEvent(CORE_1, 318_194L, 1_000L));
+    }
 
-        assertNotEquals(event, new CleanTaskDirEvent(CORE_1, 318_194L, 1_000L));
-        assertNotEquals(event, new CleanTaskDirEvent(CORE_2, 318_193L, 1_000L), "the same id in the dir of another core is another Task dir");
+    @Test
+    public void test_equals_theKeyIsTheTaskIdOnly() {
+        final CleanTaskDirEvent event = new CleanTaskDirEvent(CORE_1, 318_193L, 1_000L);
+        final CleanTaskDirEvent ofAnotherCore = new CleanTaskDirEvent(CORE_2, 318_193L, 2_000L);
+
+        // was: assertNotEquals(event, new CleanTaskDirEvent(CORE_2, 318_193L, 1_000L), "the same id in the dir of another core is another Task dir");
+        assertEquals(event, ofAnotherCore, "the key of an event in the cleaning queue is the taskId");
+        assertEquals(event.hashCode(), ofAnotherCore.hashCode());
     }
 
     @Test
