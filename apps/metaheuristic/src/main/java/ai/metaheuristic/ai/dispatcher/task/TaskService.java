@@ -198,8 +198,18 @@ public class TaskService {
             return result;
         }
         // the function's result is received and the Task isn't finished - the outputs are what is missing
-        List<TaskImpl> tasks = taskRepository.findForMissingResultVariables(coreIds, System.currentTimeMillis(), EnumsApi.TaskExecState.IN_PROGRESS.value);
-        for (TaskImpl task : tasks) {
+        // 2026-12-06 (the user): the query reads only id and resultResourceScheduledOn, the timeout is checked here and only
+        // the Tasks whose outputs are due are read whole. Was:
+        // List<TaskImpl> tasks = taskRepository.findForMissingResultVariables(coreIds, System.currentTimeMillis(), EnumsApi.TaskExecState.IN_PROGRESS.value);
+        // for (TaskImpl task : tasks) {
+        final long mills = System.currentTimeMillis();
+        final List<Long> taskIds = taskIdsWithOutputsDue(
+                taskRepository.findForMissingResultVariables(coreIds, EnumsApi.TaskExecState.IN_PROGRESS.value), mills);
+        for (Long taskId : taskIds) {
+            final TaskImpl task = taskRepository.findByIdReadOnly(taskId);
+            if (task==null) {
+                continue;
+            }
             ExecContextImpl ec = execContextCache.findById(task.execContextId, true);
             if (ec==null || EnumsApi.ExecContextState.isFinishedState(ec.state)) {
                 continue;
@@ -218,6 +228,23 @@ public class TaskService {
             }
         }
         return result;
+    }
+
+    /** The outputs of a Task are due this long after its result was stored, see ExecContextFSM.storeExecResult(). */
+    public static final long OUTPUTS_DUE_AFTER_MILLS = 15_000;
+
+    /**
+     * The timeout of the outputs - it was a part of the JPQL of TaskRepository.findForMissingResultVariables() before
+     * (2026-12-06): {@code :mills - t.resultResourceScheduledOn > 15000}. Pure - testable without a Spring context.
+     *
+     * @param rows {@code t.id, t.resultResourceScheduledOn}, see TaskRepository.findForMissingResultVariables()
+     * @return the ids of the Tasks whose outputs are due at mills, in the order of rows
+     */
+    public static List<Long> taskIdsWithOutputsDue(List<Object[]> rows, long mills) {
+        return rows.stream()
+                .filter(o -> mills - ((Number) o[1]).longValue() > OUTPUTS_DUE_AFTER_MILLS)
+                .map(o -> ((Number) o[0]).longValue())
+                .toList();
     }
 
 }
