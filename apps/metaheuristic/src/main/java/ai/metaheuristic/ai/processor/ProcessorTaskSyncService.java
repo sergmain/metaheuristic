@@ -64,19 +64,11 @@ public class ProcessorTaskSyncService {
 
     // Was: public static ReentrantReadWriteLock.ReadLock getReadLock(String key) - the read locks are gone, see below
 
-    /** @return true while the key is in the map - i.e. while its Task dir is being cleaned. For tests. */
-    static boolean isInMap(String key) {
-        return commonSync.contains(key);
-    }
 
     // Was: getWriteLockNotHeld(key) - "@return the write lock of a Task for locking it - after checking that the current
     // thread doesn't hold it already". Removed (the user, 2026-12-06): the write lock of a Task is taken only by
     // getWithSync(), getWithSyncNullable() and getWithSyncVoid(), which check it themselves, as TaskSyncService does.
 
-    /**
-     * Runs supplier under the write lock of key, then removes key from the map - see the class's comment: the only user
-     * is ProcessorTaskService.applyCleaning(), so no other thread holds or waits for the key when it's removed.
-     */
     public static <T> T getWithSync(String key, Supplier<T> supplier) {
         checkWriteLockNotPresent(key);
 
@@ -86,7 +78,6 @@ public class ProcessorTaskSyncService {
             return supplier.get();
         } finally {
             lock.unlock();
-            commonSync.remove(key);
         }
     }
 

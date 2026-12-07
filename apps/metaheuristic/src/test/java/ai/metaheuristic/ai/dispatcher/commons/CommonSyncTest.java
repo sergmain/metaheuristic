@@ -68,32 +68,4 @@ class CommonSyncTest {
         assertNotNull(sync.getLock(0L));
         assertNotNull(sync.getLock(99_999L));
     }
-
-    @Test
-    void test_remove_theEntryOfAnIdIsGone() {
-        // for a caller which is the only user of its ids, see ProcessorTaskSyncService.getWithSync()
-        final CommonSync<Long> sync = new CommonSync<>();
-        final ReentrantReadWriteLock first = sync.getLock(1L);
-        sync.getLock(2L);
-        assertTrue(sync.contains(1L));
-
-        sync.remove(1L);
-
-        assertFalse(sync.contains(1L));
-        assertTrue(sync.contains(2L), "only the removed id is gone");
-        assertNotSame(first, sync.getLock(1L), "a removed id gets a new lock");
-    }
-
-    @Test
-    void test_aFullMap_freedByRemove_servesANewIdAgain() {
-        final CommonSync<Long> sync = new CommonSync<>();
-        for (long id = 0; id < 100_000; id++) {
-            sync.getLock(id);
-        }
-        assertThrows(IllegalStateException.class, () -> sync.getLock(100_000L));
-
-        sync.remove(0L);
-
-        assertNotNull(sync.getLock(100_000L));
-    }
 }

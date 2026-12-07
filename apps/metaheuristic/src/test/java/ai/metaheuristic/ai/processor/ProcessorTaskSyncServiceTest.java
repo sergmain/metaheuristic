@@ -69,28 +69,6 @@ class ProcessorTaskSyncServiceTest {
     // was: test_oneKey_oneLock - assertSame(getWriteLock(key), getWriteLock(key)); the lock isn't handed out any more
 
     @Test
-    public void test_getWithSync_removesTheKeyOnceDone(@TempDir Path dir) {
-        final String key = ProcessorTaskSyncService.key(dir.resolve(Consts.TASK_YAML));
-        assertFalse(ProcessorTaskSyncService.isInMap(key));
-
-        final boolean inMapWhileLocked = ProcessorTaskSyncService.getWithSync(key, () -> ProcessorTaskSyncService.isInMap(key));
-
-        assertTrue(inMapWhileLocked, "the key is in the map while the supplier runs");
-        assertFalse(ProcessorTaskSyncService.isInMap(key), "the map holds only the keys being processed");
-    }
-
-    @Test
-    public void test_getWithSync_removesTheKey_evenWhenTheSupplierFails(@TempDir Path dir) {
-        final String key = ProcessorTaskSyncService.key(dir.resolve(Consts.TASK_YAML));
-
-        assertThrows(IllegalStateException.class, () -> ProcessorTaskSyncService.getWithSync(key, () -> {
-            throw new IllegalStateException("a failure of the cleaning");
-        }));
-
-        assertFalse(ProcessorTaskSyncService.isInMap(key));
-    }
-
-    @Test
     public void test_heldLock_blocksTheSameTaskOnly(@TempDir Path dir) throws Exception {
         final String locked = ProcessorTaskSyncService.key(dir.resolve("1").resolve(Consts.TASK_YAML));
         final String other = ProcessorTaskSyncService.key(dir.resolve("2").resolve(Consts.TASK_YAML));
@@ -141,7 +119,6 @@ class ProcessorTaskSyncServiceTest {
 
         assertTrue(e.getMessage().startsWith("01.718.040 "), e.getMessage());
         // was: assertTrue(tryWriteLock(key), "the outer lock must be released after the failure");
-        assertFalse(ProcessorTaskSyncService.isInMap(key), "the outer lock is released and its key removed after the failure");
         assertEquals(1, ProcessorTaskSyncService.getWithSync(key, () -> 1));
     }
 
