@@ -74,13 +74,16 @@ public class TaskTxService {
         if (ids.isEmpty()) {
             return states;
         }
-        try (Stream<TaskImpl> stream = taskRepository.findByIds(ids)) {
+        // 2026-12-06: read in chunks of ids (idChunks). Was: try (Stream<TaskImpl> stream = taskRepository.findByIds(ids)) {
+        for (List<Long> chunk : idChunks(ids)) {
+        try (Stream<TaskImpl> stream = taskRepository.findByIds(chunk)) {
             stream.forEach(t-> {
                 // 072 Phase 13: the state built by toState(t), shared with getExecStateOfTasksThroughEntries
                 TaskApiData.TaskState taskState = toState(t);
                 states.put(taskState.taskId(), taskState);
                 log.info("540.045 task #{}, execState={}, taskContextId='{}', processCode='{}'", t.id, t.execState, taskState.taskContextId(), taskState.processCode());
             });
+        }
         }
         log.info("540.040 getExecStateOfTasks() with {} tasks was finished for {} mills", ids.size(), System.currentTimeMillis()-mills);
         return states;
@@ -101,11 +104,30 @@ public class TaskTxService {
         if (references.isEmpty()) {
             return states;
         }
-        try (Stream<TaskImpl> stream = taskRepository.findByIds(references)) {
+        // 2026-12-06: in chunks of ids, as getExecStateOfTasks. Was: try (Stream<TaskImpl> stream = taskRepository.findByIds(references)) {
+        for (List<Long> chunk : idChunks(references)) {
+        try (Stream<TaskImpl> stream = taskRepository.findByIds(chunk)) {
             stream.forEach(t -> states.put(t.id, toState(t)));
+        }
         }
         return states;
     }
+
+    /**
+     * The ids of one {@code findByIds} call, in their order: an {@code IN} list of every Task id of a large ExecContext is
+     * refused by PostgreSQL's JDBC driver past 65,535 parameters (NRVV CRITERIA #13674, ExecContext 16334, 70,582 Tasks,
+     * 2026-12-06: the reconciliation, the state page and the readiness check at start all failed).
+     */
+    public static List<List<Long>> idChunks(List<Long> ids) {
+        final List<List<Long>> chunks = new java.util.ArrayList<>();
+        for (int from = 0; from < ids.size(); from += MAX_IDS_PER_QUERY) {
+            chunks.add(ids.subList(from, Math.min(from + MAX_IDS_PER_QUERY, ids.size())));
+        }
+        return chunks;
+    }
+
+    /** The most Task ids one {@code findByIds} call binds - well below PostgreSQL's 65,535 parameters. */
+    public static final int MAX_IDS_PER_QUERY = 10_000;
 
     private static TaskApiData.TaskState toState(TaskImpl t) {
         long updatedOn = t.updatedOn!=null ? t.updatedOn : 0;
