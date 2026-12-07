@@ -31,12 +31,6 @@ import java.util.function.Supplier;
  * under its read lock. A nested lock of the same Task by the same thread isn't allowed - see {@link #checkWriteLockNotPresent}.
  * Reference: ai.metaheuristic.ai.dispatcher.task.TaskSyncService.
  *
- * <p>2026-12-06 (the user): used only by ProcessorTaskService.applyCleaning() - the processFunc of the cleaning queue,
- * an MTQ with one queue per core - and only via the lambda-based {@link #getWithSync}, which removes the key once the
- * lock is released. A core cleans one Task dir at a time and a task.yaml path belongs to one core, so no other thread
- * holds or waits for that key, and the map holds only the keys being cleaned right now - one per core at most.
- * Before, every Task dir the cleaning touched left its key in the map for an hour and filled it.
- *
  * <p>Error code prefix: {@code 01.718.} (unique to this class).
  */
 @Slf4j

@@ -88,7 +88,7 @@ public class CommonSync<T> {
     public ReentrantReadWriteLock getLock(T id) {
         writeLock.lock();
         try {
-            if (map.size() >= MAX_SYNC_MAP_SIZE && !map.containsKey(id)) {
+            if (map.size() >= MAX_SYNC_MAP_SIZE) {
                 throw new CommonSyncMapIsFullException("01.990.010 CommonSync.map is full: " + map.size()
                         + " entries, MAX_SYNC_MAP_SIZE " + MAX_SYNC_MAP_SIZE + " - no lock for id " + id);
             }

@@ -65,7 +65,9 @@ class CommonSyncTest {
         assertEquals("CommonSyncMapIsFullException", e.getClass().getSimpleName());
         assertTrue(e.getMessage().contains("CommonSync.map is full"), e.getMessage());
         // an id the map holds is still served
-        assertNotNull(sync.getLock(0L));
-        assertNotNull(sync.getLock(99_999L));
+        // 2026-12-06 (the user): not any more - getLock() doesn't check whether the map holds id, a full map refuses every id. Was:
+        // assertNotNull(sync.getLock(0L));
+        // assertNotNull(sync.getLock(99_999L));
+        assertThrows(CommonSync.CommonSyncMapIsFullException.class, () -> sync.getLock(0L));
     }
 }
