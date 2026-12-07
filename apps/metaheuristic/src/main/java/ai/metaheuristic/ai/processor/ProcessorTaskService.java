@@ -19,6 +19,7 @@ import ai.metaheuristic.ai.Consts;
 import ai.metaheuristic.ai.Enums;
 import ai.metaheuristic.ai.Globals;
 import ai.metaheuristic.ai.processor.data.ProcessorData;
+import ai.metaheuristic.ai.processor.event.CleanTaskDirEvent;
 import ai.metaheuristic.ai.processor.processor_environment.MetadataParams;
 import ai.metaheuristic.ai.processor.processor_environment.ProcessorEnvironment;
 import ai.metaheuristic.ai.yaml.communication.dispatcher.DispatcherCommParamsYaml;
@@ -32,6 +33,7 @@ import ai.metaheuristic.api.data.FunctionApiData;
 import ai.metaheuristic.commons.S;
 import ai.metaheuristic.commons.utils.DigitUtils;
 import ai.metaheuristic.commons.utils.DirUtils;
+import ai.metaheuristic.commons.utils.threads.MultiTenantedQueue;
 import ai.metaheuristic.commons.yaml.task.TaskParamsYaml;
 import ai.metaheuristic.commons.yaml.task.TaskParamsYamlUtils;
 import jakarta.annotation.PostConstruct;
@@ -50,6 +52,7 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -57,6 +60,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -111,6 +115,26 @@ public class ProcessorTaskService {
      * value - TaskShortInfo
      */
     private final ConcurrentHashMap<DispatcherUrl, ConcurrentHashMap<String, ConcurrentHashMap<Long, TaskShortInfo>>> allTasks = new ConcurrentHashMap<>();
+
+    /**
+     * The cleaning of Task dirs by SourceCode's 'clean' and Functions' cleaning policies - ProcessorTaskDirCleaner queues
+     * every Task dir it finds, see {@link #putToCleaningQueue}. One queue per core of a Dispatcher, its Task dirs are cleaned
+     * one by one, and a Task dir which is still queued isn't queued a second time - checkForDouble==true, the key is
+     * {@link CleanTaskDirEvent#equals}. Its processFunc, {@link #applyCleaning}, is the only place where the cleaning takes
+     * the lock of a Task.
+     */
+    private final MultiTenantedQueue<ProcessorData.ProcessorCoreAndProcessorIdAndDispatcherUrlRef, CleanTaskDirEvent> cleaningQueue =
+            cleaningQueue(this::applyCleaning);
+
+    /** The cleaning queue as {@link #cleaningQueue} is built, with a processFunc of the caller - testable without a Spring context. */
+    public static MultiTenantedQueue<ProcessorData.ProcessorCoreAndProcessorIdAndDispatcherUrlRef, CleanTaskDirEvent> cleaningQueue(Consumer<CleanTaskDirEvent> processFunc) {
+        return new MultiTenantedQueue<>(100, Duration.ZERO, true, "task-dir-cleaner-", processFunc);
+    }
+
+    /** Queues a Task dir for the cleaning which is due for it, see {@link #applyCleaning}. Returns at once. */
+    public void putToCleaningQueue(CleanTaskDirEvent event) {
+        cleaningQueue.putToQueue(event);
+    }
 
     public Path processorPath;
 
@@ -384,16 +408,12 @@ public class ProcessorTaskService {
         }
         log.warn("01.713.720 task #{} finished but its output(s) {} weren't uploaded - its result is delivered again and the outputs are uploaded again",
                 task.taskId, recovery.outputsToUpload());
-        final ReentrantReadWriteLock.WriteLock lock = ProcessorTaskSyncService.getWriteLockNotHeld(taskYamlKey(core, task.taskId));
-        try {
-            lock.lock();
+        ProcessorTaskSyncService.getWithSyncVoid(taskYamlKey(core, task.taskId), () -> {
             task.reported = false;
             task.reportedOn = null;
             task.delivered = false;
             save(core, task);
-        } finally {
-            lock.unlock();
-        }
+        });
         uploadsAfterLoad.add(new UploadAfterLoad(core, task.taskId, recovery.outputsToUpload()));
     }
 
@@ -460,15 +480,18 @@ public class ProcessorTaskService {
         if (!cleanConsoleOfOkExecs(functionExec)) {
             return false;
         }
-        final ReentrantReadWriteLock.WriteLock lock = ProcessorTaskSyncService.getWriteLockNotHeld(ProcessorTaskSyncService.key(taskYaml));
-        try {
-            lock.lock();
-            task.setFunctionExecResult(FunctionExecUtils.toString(functionExec));
-            actualSave(task, taskDir, taskYaml);
-            return true;
-        } finally {
-            lock.unlock();
-        }
+        ProcessorTaskSyncService.getWithSyncVoid(ProcessorTaskSyncService.key(taskYaml), () -> setFunctionExecAndSave(task, functionExec, taskDir, taskYaml));
+        return true;
+    }
+
+    /**
+     * The part of enforceConsoleContract() which is done under the lock of the Task. An IOException of actualSave() goes
+     * out of the lambda of getWithSyncVoid() as is - enforceConsoleContract() declares it, as before.
+     */
+    @SneakyThrows
+    private static void setFunctionExecAndSave(ProcessorCoreTask task, FunctionApiData.FunctionExec functionExec, Path taskDir, Path taskYaml) {
+        task.setFunctionExecResult(FunctionExecUtils.toString(functionExec));
+        actualSave(task, taskDir, taskYaml);
     }
 
     public static void deleteDir(Path f, String info) {
@@ -481,9 +504,7 @@ public class ProcessorTaskService {
     }
 
     public void setReportedOn(ProcessorData.ProcessorCoreAndProcessorIdAndDispatcherUrlRef core, long taskId) {
-        final ReentrantReadWriteLock.WriteLock lock = ProcessorTaskSyncService.getWriteLockNotHeld(taskYamlKey(core, taskId));
-        try {
-            lock.lock();
+        ProcessorTaskSyncService.getWithSyncVoid(taskYamlKey(core, taskId), () -> {
             log.info("713.200 setReportedOn({}, {})", core.dispatcherUrl, taskId);
             ProcessorCoreTask task = findByIdForCore(core, taskId);
             if (task == null) {
@@ -493,15 +514,11 @@ public class ProcessorTaskService {
             task.setReported(true);
             task.setReportedOn(System.currentTimeMillis());
             save(core, task);
-        } finally {
-            lock.unlock();
-        }
+        });
     }
 
     public void setInputAsEmpty(ProcessorData.ProcessorCoreAndProcessorIdAndDispatcherUrlRef core, long taskId, String variableId) {
-        final ReentrantReadWriteLock.WriteLock lock = ProcessorTaskSyncService.getWriteLockNotHeld(taskYamlKey(core, taskId));
-        try {
-            lock.lock();
+        ProcessorTaskSyncService.getWithSyncVoid(taskYamlKey(core, taskId), () -> {
             log.info("713.240 setInputAsEmpty({}, {})", core.dispatcherUrl, taskId);
             ProcessorCoreTask task = findByIdForCore(core, taskId);
             if (task == null) {
@@ -520,16 +537,11 @@ public class ProcessorTaskService {
 //            task.setReportedOn(System.currentTimeMillis());
 
             save(core, task);
-        } finally {
-            lock.unlock();
-        }
+        });
     }
 
     public void setDelivered(ProcessorData.ProcessorCoreAndProcessorIdAndDispatcherUrlRef core, Long taskId) {
-        final ReentrantReadWriteLock.WriteLock lock = ProcessorTaskSyncService.getWriteLockNotHeld(taskYamlKey(core, taskId));
-        try {
-            lock.lock();
-
+        ProcessorTaskSyncService.getWithSyncVoid(taskYamlKey(core, taskId), () -> {
             log.info("713.280 setDelivered({}, {})", core.dispatcherUrl.url, taskId);
             ProcessorCoreTask task = findByIdForCore(core, taskId);
             if (task == null) {
@@ -556,15 +568,11 @@ public class ProcessorTaskService {
                 }
             }
             save(core, task);
-        } finally {
-            lock.unlock();
-        }
+        });
     }
 
     public void setVariableUploadedAndCompleted(ProcessorData.ProcessorCoreAndProcessorIdAndDispatcherUrlRef core, Long taskId, Long outputVariableId) {
-        final ReentrantReadWriteLock.WriteLock lock = ProcessorTaskSyncService.getWriteLockNotHeld(taskYamlKey(core, taskId));
-        try {
-            lock.lock();
+        ProcessorTaskSyncService.getWithSyncVoid(taskYamlKey(core, taskId), () -> {
             log.info("setResourceUploadedAndCompleted({}, {}, {})", core.dispatcherUrl, taskId, outputVariableId);
             ProcessorCoreTask task = findByIdForCore(core, taskId);
             if (task == null) {
@@ -574,16 +582,12 @@ public class ProcessorTaskService {
             task.output.outputStatuses.stream().filter(o -> o.variableId.equals(outputVariableId)).findFirst().ifPresent(status -> status.uploaded = true);
             task.setCompleted(task.isDelivered());
             save(core, task);
-        } finally {
-            lock.unlock();
-        }
+        });
     }
 
     @SuppressWarnings("unused")
     public void setCompleted(ProcessorData.ProcessorCoreAndProcessorIdAndDispatcherUrlRef core, Long taskId) {
-        final ReentrantReadWriteLock.WriteLock lock = ProcessorTaskSyncService.getWriteLockNotHeld(taskYamlKey(core, taskId));
-        try {
-            lock.lock();
+        ProcessorTaskSyncService.getWithSyncVoid(taskYamlKey(core, taskId), () -> {
             log.info("setCompleted({}, {})", core.dispatcherUrl, taskId);
             ProcessorCoreTask task = findByIdForCore(core, taskId);
             if (task == null) {
@@ -592,9 +596,7 @@ public class ProcessorTaskService {
             }
             task.setCompleted(true);
             save(core, task);
-        } finally {
-            lock.unlock();
-        }
+        });
     }
 
     public List<ProcessorCoreTask> getForReporting(ProcessorData.ProcessorCoreAndProcessorIdAndDispatcherUrlRef core) {
@@ -653,9 +655,7 @@ public class ProcessorTaskService {
     }
 
     void markAsFinished(ProcessorData.ProcessorCoreAndProcessorIdAndDispatcherUrlRef core, Long taskId, FunctionApiData.FunctionExec functionExec) {
-        final ReentrantReadWriteLock.WriteLock lock = ProcessorTaskSyncService.getWriteLockNotHeld(taskYamlKey(core, taskId));
-        try {
-            lock.lock();
+        ProcessorTaskSyncService.getWithSyncVoid(taskYamlKey(core, taskId), () -> {
             log.info("markAsFinished({}, #{}, {})", core.dispatcherUrl.url, taskId, functionExec);
 
             processorEnvironment.getProcessorEnv().metadataParams().removeQuota(core.dispatcherUrl.url, taskId);
@@ -688,15 +688,11 @@ public class ProcessorTaskService {
 
                 save(core, task);
             }
-        } finally {
-            lock.unlock();
-        }
+        });
     }
 
     void markAsAssetPrepared(ProcessorData.ProcessorCoreAndProcessorIdAndDispatcherUrlRef core, Long taskId, boolean status) {
-        final ReentrantReadWriteLock.WriteLock lock = ProcessorTaskSyncService.getWriteLockNotHeld(taskYamlKey(core, taskId));
-        try {
-            lock.lock();
+        ProcessorTaskSyncService.getWithSyncVoid(taskYamlKey(core, taskId), () -> {
             log.info("markAsAssetPrepared(dispatcherUrl: {}, taskId: {}, status: {})", core.dispatcherUrl, taskId, status);
             ProcessorCoreTask task = findByIdForCore(core, taskId);
             if (task == null) {
@@ -705,9 +701,7 @@ public class ProcessorTaskService {
                 task.setAssetsPrepared(status);
                 save(core, task);
             }
-        } finally {
-            lock.unlock();
-        }
+        });
     }
 
     boolean isNeedNewTask(ProcessorData.ProcessorCoreAndProcessorIdAndDispatcherUrlRef core) {
@@ -793,9 +787,7 @@ public class ProcessorTaskService {
 
     @SneakyThrows
     public void createTask(ProcessorData.ProcessorCoreAndProcessorIdAndDispatcherUrlRef core, DispatcherCommParamsYaml.AssignedTask assignedTask) {
-        final ReentrantReadWriteLock.WriteLock lock = ProcessorTaskSyncService.getWriteLockNotHeld(taskYamlKey(core, assignedTask.taskId));
-        try {
-            lock.lock();
+        ProcessorTaskSyncService.getWithSyncVoid(taskYamlKey(core, assignedTask.taskId), () -> {
             processorEnvironment.getProcessorEnv().metadataParams().registerTaskQuota(core.dispatcherUrl.url, assignedTask.taskId, assignedTask.tag, assignedTask.quota);
 
             log.info("713.500 Prepare new task #{} on core #{}", assignedTask.taskId, core.coreId);
@@ -825,7 +817,8 @@ public class ProcessorTaskService {
 
             Path coreDir = processorPath.resolve(core.coreCode);
             if (Files.notExists(coreDir)) {
-                Files.createDirectories(coreDir);
+                // in a lambda now - see createDirectories(). Was: Files.createDirectories(coreDir);
+                createDirectories(coreDir);
             }
             Path coreTaskDir = coreDir.resolve(Consts.TASK_DIR);
 
@@ -851,41 +844,37 @@ public class ProcessorTaskService {
                 log.error(es, th);
                 throw new RuntimeException(es, th);
             }
-        } finally {
-            lock.unlock();
-        }
+        });
+    }
+
+    /** Files.createDirectories() in a lambda: an IOException goes out as is, as it went out of createTask() before. */
+    @SneakyThrows
+    private static void createDirectories(Path dir) {
+        Files.createDirectories(dir);
     }
 
     @Nullable
     public ProcessorCoreTask resetTask(ProcessorData.ProcessorCoreAndProcessorIdAndDispatcherUrlRef core, Long taskId) {
-        final ReentrantReadWriteLock.WriteLock lock = ProcessorTaskSyncService.getWriteLockNotHeld(taskYamlKey(core, taskId));
-        try {
-            lock.lock();
+        return ProcessorTaskSyncService.getWithSyncNullable(taskYamlKey(core, taskId), () -> {
             ProcessorCoreTask task = findByIdForCore(core, taskId);
             if (task == null) {
                 return null;
             }
             task.setLaunchedOn(null);
             return save(core, task);
-        } finally {
-            lock.unlock();
-        }
+        });
     }
 
     @Nullable
     public ProcessorCoreTask setLaunchOn(ProcessorData.ProcessorCoreAndProcessorIdAndDispatcherUrlRef core, long taskId) {
-        final ReentrantReadWriteLock.WriteLock lock = ProcessorTaskSyncService.getWriteLockNotHeld(taskYamlKey(core, taskId));
-        try {
-            lock.lock();
+        return ProcessorTaskSyncService.getWithSyncNullable(taskYamlKey(core, taskId), () -> {
             ProcessorCoreTask task = findByIdForCore(core, taskId);
             if (task == null) {
                 return null;
             }
             task.setLaunchedOn(System.currentTimeMillis());
             return save(core, task);
-        } finally {
-            lock.unlock();
-        }
+        });
     }
 
     @SneakyThrows
@@ -960,9 +949,7 @@ public class ProcessorTaskService {
         final Path dispatcherDir = processorTaskDir.resolve(processorState.dispatcherCode);
         final Path taskDir = DirUtils.getPoweredPath(dispatcherDir, taskId);
 
-        final ReentrantReadWriteLock.WriteLock lock = ProcessorTaskSyncService.getWriteLockNotHeld(taskYamlKey(core, taskId));
-        try {
-            lock.lock();
+        ProcessorTaskSyncService.getWithSyncVoid(taskYamlKey(core, taskId), () -> {
             processorEnvironment.getProcessorEnv().metadataParams().removeQuota(core.dispatcherUrl.url, taskId);
             try {
                 if (Files.exists(taskDir)) {
@@ -982,9 +969,7 @@ public class ProcessorTaskService {
             } catch (Throwable th) {
                 log.error("713.600 Error deleting task " + taskId, th);
             }
-        } finally {
-            lock.unlock();
-        }
+        });
     }
 
     /**
@@ -1011,17 +996,15 @@ public class ProcessorTaskService {
         final Path dispatcherDir = processorTaskDir.resolve(processorState.dispatcherCode);
         final Path taskDir = DirUtils.getPoweredPath(dispatcherDir, taskId);
 
-        final ReentrantReadWriteLock.WriteLock lock = ProcessorTaskSyncService.getWriteLockNotHeld(taskYamlKey(core, taskId));
-        try {
-            lock.lock();
-            if (deleteTaskAssetDir(taskDir)) {
-                log.info("01.713.640 asset dir of task #{} was deleted, url {}", taskId, core.dispatcherUrl.url);
+        ProcessorTaskSyncService.getWithSyncVoid(taskYamlKey(core, taskId), () -> {
+            try {
+                if (deleteTaskAssetDir(taskDir)) {
+                    log.info("01.713.640 asset dir of task #{} was deleted, url {}", taskId, core.dispatcherUrl.url);
+                }
+            } catch (Throwable th) {
+                log.error("01.713.660 Error deleting asset dir of task " + taskId, th);
             }
-        } catch (Throwable th) {
-            log.error("01.713.660 Error deleting asset dir of task " + taskId, th);
-        } finally {
-            lock.unlock();
-        }
+        });
     }
 
     /**
@@ -1031,36 +1014,43 @@ public class ProcessorTaskService {
      * dir was listed is judged by its new state. A Task of a FINISHED ExecContext, which isn't loaded, is covered the same
      * way - only its dir is needed.
      *
-     * @param decision what is due for a Task, see ArtifactCleanerAtProcessor.cleaningAction()
+     * <p>The processFunc of {@link #cleaningQueue} and called by nothing else - ProcessorTaskDirCleaner queues the Task
+     * dirs via {@link #putToCleaningQueue}. It's the only place where the cleaning takes the lock of a Task, and it never
+     * throws: an exception would end the thread of the core's queue while Task dirs of that core are still queued.
+     *
+     * @param event a Task dir of a core and the moment of the scan which queued it. Was: "@param decision what is due for a
+     *              Task, see ArtifactCleanerAtProcessor.cleaningAction()" - the decision is ArtifactCleanerAtProcessor.cleaningAction()
+     *              at the moment of the scan now
      * @return what was done, NONE when nothing was due or the dir has no readable task.yaml
      */
-    public Enums.TaskCleaningAction applyCleaning(ProcessorData.ProcessorCoreAndProcessorIdAndDispatcherUrlRef core, final long taskId,
-                                                  Function<ProcessorCoreTask, Enums.TaskCleaningAction> decision) {
-        MetadataParamsYaml.ProcessorSession processorState = processorEnvironment.getProcessorEnv().metadataParams().processorStateByDispatcherUrl(core);
-
-        final Path processorDir = processorPath.resolve(core.coreCode);
-        final Path processorTaskDir = processorDir.resolve(Consts.TASK_DIR);
-        final Path dispatcherDir = processorTaskDir.resolve(processorState.dispatcherCode);
-        final Path taskDir = DirUtils.getPoweredPath(dispatcherDir, taskId);
-
-        final ReentrantReadWriteLock.WriteLock lock = ProcessorTaskSyncService.getWriteLockNotHeld(taskYamlKey(core, taskId));
+    private Enums.TaskCleaningAction applyCleaning(CleanTaskDirEvent event) {
+        final ProcessorData.ProcessorCoreAndProcessorIdAndDispatcherUrlRef core = event.core;
+        final long taskId = event.taskId;
+        // one moment for the whole scan which queued the Task dir - the policies with a timeout are judged by it
+        final Function<ProcessorCoreTask, Enums.TaskCleaningAction> decision = task -> ArtifactCleanerAtProcessor.cleaningAction(task, event.now);
         try {
-            lock.lock();
-            final Enums.TaskCleaningAction action = decideByTaskYaml(taskDir, decision);
-            if (action==Enums.TaskCleaningAction.TASK_DIR) {
-                processorEnvironment.getProcessorEnv().metadataParams().removeQuota(core.dispatcherUrl.url, taskId);
-            }
-            final Enums.TaskCleaningAction done = applyToTaskDir(taskDir, action);
-            if (action==Enums.TaskCleaningAction.TASK_DIR) {
-                getTasksForProcessorCore(core).remove(taskId);
-                getAllTasksForProcessorCore(core).remove(taskId);
-            }
-            return done;
+            MetadataParamsYaml.ProcessorSession processorState = processorEnvironment.getProcessorEnv().metadataParams().processorStateByDispatcherUrl(core);
+
+            final Path processorDir = processorPath.resolve(core.coreCode);
+            final Path processorTaskDir = processorDir.resolve(Consts.TASK_DIR);
+            final Path dispatcherDir = processorTaskDir.resolve(processorState.dispatcherCode);
+            final Path taskDir = DirUtils.getPoweredPath(dispatcherDir, taskId);
+
+            return ProcessorTaskSyncService.getWithSync(taskYamlKey(core, taskId), () -> {
+                final Enums.TaskCleaningAction action = decideByTaskYaml(taskDir, decision);
+                if (action==Enums.TaskCleaningAction.TASK_DIR) {
+                    processorEnvironment.getProcessorEnv().metadataParams().removeQuota(core.dispatcherUrl.url, taskId);
+                }
+                final Enums.TaskCleaningAction done = applyToTaskDir(taskDir, action);
+                if (action==Enums.TaskCleaningAction.TASK_DIR) {
+                    getTasksForProcessorCore(core).remove(taskId);
+                    getAllTasksForProcessorCore(core).remove(taskId);
+                }
+                return done;
+            });
         } catch (Throwable th) {
             log.error("01.713.740 Error while cleaning dir of task #" + taskId, th);
             return Enums.TaskCleaningAction.NONE;
-        } finally {
-            lock.unlock();
         }
     }
 

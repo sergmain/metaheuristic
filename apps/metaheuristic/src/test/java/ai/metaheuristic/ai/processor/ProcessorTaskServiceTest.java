@@ -21,6 +21,7 @@ import ai.metaheuristic.api.ConstsApi;
 import ai.metaheuristic.ai.Consts;
 import ai.metaheuristic.ai.Globals;
 import ai.metaheuristic.ai.processor.data.ProcessorData;
+import ai.metaheuristic.ai.processor.event.CleanTaskDirEvent;
 import ai.metaheuristic.ai.processor.processor_environment.MetadataParams;
 import ai.metaheuristic.ai.processor.processor_environment.ProcessorEnvironment;
 import ai.metaheuristic.ai.sec.AdditionalCustomUserDetails;
@@ -671,5 +672,41 @@ class ProcessorTaskServiceTest {
         // Red: it also reports the number of Task dirs the scan found - the 7 seeded above
         assertTrue(lines.stream().anyMatch(m -> m.matches("01\\.713\\.020 ProcessorTaskService\\.postConstruct\\(\\) was finished for \\d+ milliseconds, total Tasks: 7")),
             lines.toString());
+    }
+
+    // ---- the cleaning of Task dirs by policies: queued by ProcessorTaskDirCleaner, done by applyCleaning() - the processFunc of the cleaning queue ----
+
+    @Test
+    public void test_putToCleaningQueue_aDueTaskDirIsDeletedAndForgotten_aTaskWhichIsNotDoneIsKept(@TempDir Path processorPath) throws Exception {
+        final StartedProcessor processor = startStandaloneProcessor(processorPath);
+        final long now = System.currentTimeMillis();
+        // #9981 isn't done - nothing is due for it, whatever its policy
+        final ProcessorCoreTask notDone = newTask(processor, 9981L);
+        notDone.cleaningPolicy = "ALL";
+        notDone.finishedOn = now;
+        seedTaskOnDisk(processor, notDone);
+        processor.service().addTakToCore(processor.core(), notDone);
+        // #9982 is done and its policy is ALL - its whole dir is due
+        final ProcessorCoreTask done = newTask(processor, 9982L);
+        done.cleaningPolicy = "ALL";
+        done.finishedOn = now;
+        done.reported = true;
+        done.delivered = true;
+        done.completed = true;
+        seedTaskOnDisk(processor, done);
+        processor.service().addTakToCore(processor.core(), done);
+
+        processor.service().putToCleaningQueue(new CleanTaskDirEvent(processor.core(), 9981L, now));
+        processor.service().putToCleaningQueue(new CleanTaskDirEvent(processor.core(), 9982L, now));
+
+        // one queue per core, its Task dirs one by one - once #9982 is forgotten, #9981 was cleaned before it
+        final long until = System.currentTimeMillis() + 10_000;
+        while (processor.service().findByIdForCore(processor.core(), 9982L) != null && System.currentTimeMillis() < until) {
+            Thread.sleep(20);
+        }
+        assertNull(processor.service().findByIdForCore(processor.core(), 9982L), "the Task whose dir was deleted is forgotten");
+        assertTrue(Files.notExists(taskDirOf(processorPath, processor, 9982L)));
+        assertNotNull(processor.service().findByIdForCore(processor.core(), 9981L));
+        assertTrue(Files.exists(taskDirOf(processorPath, processor, 9981L).resolve(Consts.TASK_YAML)));
     }
 }

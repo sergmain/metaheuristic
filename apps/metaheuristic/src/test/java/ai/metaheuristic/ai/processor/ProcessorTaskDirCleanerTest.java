@@ -18,10 +18,13 @@ package ai.metaheuristic.ai.processor;
 
 import ai.metaheuristic.ai.Consts;
 import ai.metaheuristic.ai.Enums;
+import ai.metaheuristic.ai.processor.data.ProcessorData;
+import ai.metaheuristic.ai.processor.event.CleanTaskDirEvent;
 import ai.metaheuristic.ai.yaml.processor_task.ProcessorCoreTask;
 import ai.metaheuristic.ai.yaml.processor_task.ProcessorTaskUtils;
 import ai.metaheuristic.api.ConstsApi;
 import ai.metaheuristic.commons.utils.DirUtils;
+import ai.metaheuristic.commons.utils.threads.MultiTenantedQueue;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -30,10 +33,16 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.function.LongFunction;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -42,6 +51,10 @@ import static org.junit.jupiter.api.Assertions.*;
  * The scan of Task dirs by cleaning policies, on real dirs and real task.yaml files. The cleaner is composed of the
  * same static functions which ProcessorTaskService.applyCleaning() runs under the lock of a Task - only the lock and
  * the in-memory maps of the service are absent here.
+ *
+ * <p>The scan itself only hands the id of every Task dir it finds over - ProcessorTaskDirCleaner.cleanByPolicies() puts
+ * it to the cleaning queue of ProcessorTaskService, whose processFunc is applyCleaning(). The queue is tested here as
+ * ProcessorTaskService builds it, see ProcessorTaskService.cleaningQueue().
  */
 @Execution(ExecutionMode.CONCURRENT)
 public class ProcessorTaskDirCleanerTest {
@@ -55,6 +68,24 @@ public class ProcessorTaskDirCleanerTest {
             final Enums.TaskCleaningAction action = ProcessorTaskService.decideByTaskYaml(taskDir, t -> ArtifactCleanerAtProcessor.cleaningAction(t, now));
             return ProcessorTaskService.applyToTaskDir(taskDir, action);
         };
+    }
+
+    /** @return the ids of the Task dirs which a scan handed over, sorted - the groups are scanned in threads of their own */
+    private static List<Long> scan(Path dispatcherDir) {
+        final List<Long> ids = new CopyOnWriteArrayList<>();
+        final long found = ProcessorTaskDirCleaner.scanDispatcherDir(dispatcherDir, ids::add);
+        assertEquals(found, ids.size(), "the scan tells how many Task dirs it handed over");
+        return ids.stream().sorted().toList();
+    }
+
+    /** a scan, then the cleaning of every Task dir it handed over - what the cleaning queue does with them */
+    private static List<Enums.TaskCleaningAction> scanAndClean(Path dispatcherDir, long now) {
+        final LongFunction<Enums.TaskCleaningAction> cleaner = cleaner(dispatcherDir, now);
+        return scan(dispatcherDir).stream().map(cleaner::apply).toList();
+    }
+
+    private static long count(List<Enums.TaskCleaningAction> actions, Enums.TaskCleaningAction action) {
+        return actions.stream().filter(o -> o==action).count();
     }
 
     private static Path writeTask(Path dispatcherDir, String group, String task, boolean done, boolean clean,
@@ -90,9 +121,12 @@ public class ProcessorTaskDirCleanerTest {
         final Path all = writeTask(dispatcherDir, "42", "2", true, false, "ALL", NOW, false);
         final Path clean = writeTask(dispatcherDir, "42", "3", true, true, null, NOW, false);
 
-        final ProcessorTaskDirCleaner.ScanResult r = ProcessorTaskDirCleaner.scanDispatcherDir(dispatcherDir, cleaner(dispatcherDir, NOW));
+        final List<Enums.TaskCleaningAction> r = scanAndClean(dispatcherDir, NOW);
 
-        assertEquals(new ProcessorTaskDirCleaner.ScanResult(6, 3, 1), r);
+        // was ScanResult(6, 3, 1): 6 Task dirs, 3 deleted as a whole, 1 'asset' sub-dir deleted
+        assertEquals(6, r.size());
+        assertEquals(3, count(r, Enums.TaskCleaningAction.TASK_DIR));
+        assertEquals(1, count(r, Enums.TaskCleaningAction.ASSET_DIR));
         assertTrue(Files.notExists(expired), "a week after finishedOn - the whole dir, as ALL");
         assertTrue(Files.exists(recent.resolve(Consts.TASK_YAML)), "a day after finishedOn - the dir is kept");
         assertTrue(Files.notExists(recent.resolve(ConstsApi.ASSET_DIR)), "but ASSETS of the list is due at once");
@@ -108,19 +142,19 @@ public class ProcessorTaskDirCleanerTest {
         writeTask(dispatcherDir, "41", "456", true, false, "ASSETS, FULL_AFTER_ONE_WEEK", NOW - 8 * DAY, true);
         writeTask(dispatcherDir, "41", "457", true, false, "ASSETS, FULL_AFTER_ONE_WEEK", NOW - DAY, true);
 
-        ProcessorTaskDirCleaner.scanDispatcherDir(dispatcherDir, cleaner(dispatcherDir, NOW));
-        final ProcessorTaskDirCleaner.ScanResult second = ProcessorTaskDirCleaner.scanDispatcherDir(dispatcherDir, cleaner(dispatcherDir, NOW));
+        scanAndClean(dispatcherDir, NOW);
+        final List<Enums.TaskCleaningAction> second = scanAndClean(dispatcherDir, NOW);
 
-        assertEquals(new ProcessorTaskDirCleaner.ScanResult(1, 0, 0), second, "the asset dir is already gone, the week hasn't passed");
+        assertEquals(List.of(Enums.TaskCleaningAction.NONE), second, "the asset dir is already gone, the week hasn't passed");
     }
 
     @Test
     public void test_scan_theSameTaskOnceItsWeekHasPassed(@TempDir Path dispatcherDir) throws IOException {
         final Path recent = writeTask(dispatcherDir, "41", "457", true, false, "ASSETS, FULL_AFTER_ONE_WEEK", NOW - DAY, false);
 
-        ProcessorTaskDirCleaner.scanDispatcherDir(dispatcherDir, cleaner(dispatcherDir, NOW + 6 * DAY - 1));
+        scanAndClean(dispatcherDir, NOW + 6 * DAY - 1);
         assertTrue(Files.exists(recent));
-        ProcessorTaskDirCleaner.scanDispatcherDir(dispatcherDir, cleaner(dispatcherDir, NOW + 6 * DAY));
+        scanAndClean(dispatcherDir, NOW + 6 * DAY);
         assertTrue(Files.notExists(recent));
     }
 
@@ -133,9 +167,10 @@ public class ProcessorTaskDirCleanerTest {
         final Path broken = Files.createDirectories(dispatcherDir.resolve("41").resolve("11"));
         Files.writeString(broken.resolve(Consts.TASK_YAML), "taskId: [ not a task");
 
-        final ProcessorTaskDirCleaner.ScanResult r = ProcessorTaskDirCleaner.scanDispatcherDir(dispatcherDir, cleaner(dispatcherDir, NOW));
+        assertEquals(List.of(410_010L, 410_011L), scan(dispatcherDir), "41/10 and 41/11 are Task dirs by name, nothing else is");
+        final List<Enums.TaskCleaningAction> r = scanAndClean(dispatcherDir, NOW);
 
-        assertEquals(new ProcessorTaskDirCleaner.ScanResult(2, 0, 0), r, "41/10 and 41/11 are Task dirs by name, nothing else is");
+        assertEquals(List.of(Enums.TaskCleaningAction.NONE, Enums.TaskCleaningAction.NONE), r);
         assertTrue(Files.exists(dispatcherDir.resolve("tmp").resolve("1")));
         assertTrue(Files.exists(dispatcherDir.resolve("41").resolve("x")));
         assertTrue(Files.exists(withoutYaml), "a dir without task.yaml is the startup scan's business");
@@ -144,8 +179,7 @@ public class ProcessorTaskDirCleanerTest {
 
     @Test
     public void test_scan_absentDispatcherDir(@TempDir Path dir) {
-        assertEquals(ProcessorTaskDirCleaner.ScanResult.EMPTY,
-                ProcessorTaskDirCleaner.scanDispatcherDir(dir.resolve("absent"), cleaner(dir, NOW)));
+        assertEquals(0L, ProcessorTaskDirCleaner.scanDispatcherDir(dir.resolve("absent"), taskId -> fail("nothing to hand over, #" + taskId)));
     }
 
     @Test
@@ -153,15 +187,19 @@ public class ProcessorTaskDirCleanerTest {
         writeTask(dispatcherDir, "41", "456", true, false, "ALL", NOW, false);
         final Path second = writeTask(dispatcherDir, "41", "457", true, false, "ALL", NOW, false);
         final LongFunction<Enums.TaskCleaningAction> real = cleaner(dispatcherDir, NOW);
+        final List<Long> handedOver = new CopyOnWriteArrayList<>();
 
-        final ProcessorTaskDirCleaner.ScanResult r = ProcessorTaskDirCleaner.scanDispatcherDir(dispatcherDir, taskId -> {
+        final long found = ProcessorTaskDirCleaner.scanDispatcherDir(dispatcherDir, taskId -> {
             if (taskId==410456L) {
                 throw new IllegalStateException("a failure of one Task");
             }
-            return real.apply(taskId);
+            handedOver.add(taskId);
         });
 
-        assertEquals(new ProcessorTaskDirCleaner.ScanResult(2, 1, 0), r);
+        // was ScanResult(2, 1, 0) - both Task dirs are found, the second one is handed over and cleaned
+        assertEquals(2, found);
+        assertEquals(List.of(410457L), handedOver);
+        assertEquals(Enums.TaskCleaningAction.TASK_DIR, real.apply(handedOver.getFirst()));
         assertTrue(Files.notExists(second));
     }
 
@@ -192,16 +230,85 @@ public class ProcessorTaskDirCleanerTest {
         final Path taskYaml = taskDir.resolve(Consts.TASK_YAML);
         Files.writeString(taskYaml, Files.readString(taskYaml).replace("cleaningPolicy: ASSETS, FULL_AFTER_ONE_WEEK", "cleaningPolicy: ASSETS"));
 
-        final ProcessorTaskDirCleaner.ScanResult r = ProcessorTaskDirCleaner.scanDispatcherDir(dispatcherDir, cleaner(dispatcherDir, NOW + 30 * DAY));
+        final List<Enums.TaskCleaningAction> r = scanAndClean(dispatcherDir, NOW + 30 * DAY);
 
-        assertEquals(new ProcessorTaskDirCleaner.ScanResult(1, 0, 1), r, "ASSETS only - no week, the dir stays");
+        assertEquals(List.of(Enums.TaskCleaningAction.ASSET_DIR), r, "ASSETS only - no week, the dir stays");
         assertTrue(Files.exists(taskYaml));
     }
 
+    private static final ProcessorData.ProcessorCoreAndProcessorIdAndDispatcherUrlRef CORE =
+            new ProcessorData.ProcessorCoreAndProcessorIdAndDispatcherUrlRef(
+                    new ProcessorAndCoreData.DispatcherUrl("http://localhost:64967"), "localhost-64967", 1L, "proc-1", 11L);
+
     @Test
-    public void test_scanResult_of() {
-        assertEquals(new ProcessorTaskDirCleaner.ScanResult(1, 0, 0), ProcessorTaskDirCleaner.ScanResult.of(Enums.TaskCleaningAction.NONE));
-        assertEquals(new ProcessorTaskDirCleaner.ScanResult(1, 1, 0), ProcessorTaskDirCleaner.ScanResult.of(Enums.TaskCleaningAction.TASK_DIR));
-        assertEquals(new ProcessorTaskDirCleaner.ScanResult(1, 0, 1), ProcessorTaskDirCleaner.ScanResult.of(Enums.TaskCleaningAction.ASSET_DIR));
+    public void test_cleaningQueue_aTaskDirQueuedTwice_isCleanedOnce() throws InterruptedException {
+        final CountDownLatch firstIsBeingCleaned = new CountDownLatch(1);
+        final CountDownLatch release = new CountDownLatch(1);
+        final CountDownLatch threeCleaned = new CountDownLatch(3);
+        final List<Long> cleaned = new CopyOnWriteArrayList<>();
+
+        final MultiTenantedQueue<ProcessorData.ProcessorCoreAndProcessorIdAndDispatcherUrlRef, CleanTaskDirEvent> queue =
+                ProcessorTaskService.cleaningQueue(e -> {
+                    if (e.taskId==1L) {
+                        firstIsBeingCleaned.countDown();
+                        awaitQuietly(release);
+                    }
+                    cleaned.add(e.taskId);
+                    threeCleaned.countDown();
+                });
+        try {
+            queue.putToQueue(new CleanTaskDirEvent(CORE, 1L, NOW));
+            assertTrue(firstIsBeingCleaned.await(10, TimeUnit.SECONDS));
+
+            // #1 is being cleaned; #2 is queued by two scans - another moment, the same Task dir - and #3 once
+            queue.putToQueue(new CleanTaskDirEvent(CORE, 2L, NOW));
+            queue.putToQueue(new CleanTaskDirEvent(CORE, 2L, NOW + DAY));
+            queue.putToQueue(new CleanTaskDirEvent(CORE, 3L, NOW));
+            release.countDown();
+
+            assertTrue(threeCleaned.await(10, TimeUnit.SECONDS));
+            // a double of #2 would be the third one cleaned, before #3
+            assertEquals(List.of(1L, 2L, 3L), List.copyOf(cleaned));
+        }
+        finally {
+            release.countDown();
+            queue.shutdown();
+        }
+    }
+
+    @Test
+    public void test_cleaningQueue_isCheckedForDoubles_oneQueuePerCore() {
+        final MultiTenantedQueue<ProcessorData.ProcessorCoreAndProcessorIdAndDispatcherUrlRef, CleanTaskDirEvent> queue =
+                ProcessorTaskService.cleaningQueue(e -> {});
+        try {
+            assertTrue(queue.checkForDouble);
+            assertEquals(0, queue.postProcessingDelay);
+        }
+        finally {
+            queue.shutdown();
+        }
+    }
+
+    @Test
+    public void test_applyCleaning_isReachableOnlyThroughTheCleaningQueue() {
+        // the lock of a Task is taken by the cleaning only in applyCleaning(), the processFunc of the cleaning queue
+        final List<Method> methods = Arrays.stream(ProcessorTaskService.class.getDeclaredMethods())
+                .filter(m -> m.getName().equals("applyCleaning"))
+                .toList();
+
+        assertEquals(1, methods.size());
+        assertTrue(Modifier.isPrivate(methods.getFirst().getModifiers()));
+        assertArrayEquals(new Class<?>[]{CleanTaskDirEvent.class}, methods.getFirst().getParameterTypes());
+    }
+
+    private static void awaitQuietly(CountDownLatch latch) {
+        try {
+            if (!latch.await(10, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("not released in 10 seconds");
+            }
+        }
+        catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 }

@@ -22,7 +22,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Execution;
 
+import java.lang.reflect.Method;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -140,5 +142,12 @@ class ProcessorTaskSyncServiceTest {
         final String key = ProcessorTaskSyncService.key(dir.resolve(Consts.TASK_YAML));
 
         assertEquals(42, ProcessorTaskSyncService.getWithSync(key, () -> ProcessorTaskSyncService.getWithReadSync(key, () -> 42)));
+    }
+
+    @Test
+    public void test_theWriteLockOfATask_isTakenOnlyByTheStandardMethods() {
+        // getWithSync(), getWithSyncNullable(), getWithSyncVoid() check the nested lock and lock it themselves -
+        // there isn't a method which hands the write lock out to be locked by a caller
+        assertTrue(Arrays.stream(ProcessorTaskSyncService.class.getDeclaredMethods()).map(Method::getName).noneMatch("getWriteLockNotHeld"::equals));
     }
 }

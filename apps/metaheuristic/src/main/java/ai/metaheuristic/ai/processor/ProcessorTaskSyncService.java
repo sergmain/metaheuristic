@@ -63,14 +63,14 @@ public class ProcessorTaskSyncService {
         return commonSync.getReadLock(key);
     }
 
-    /** @return the write lock of a Task for locking it - after checking that the current thread doesn't hold it already */
-    public static ReentrantReadWriteLock.WriteLock getWriteLockNotHeld(String key) {
-        checkWriteLockNotPresent(key);
-        return getWriteLock(key);
-    }
+    // Was: getWriteLockNotHeld(key) - "@return the write lock of a Task for locking it - after checking that the current
+    // thread doesn't hold it already". Removed (the user, 2026-12-06): the write lock of a Task is taken only by
+    // getWithSync(), getWithSyncNullable() and getWithSyncVoid(), which check it themselves, as TaskSyncService does.
 
     public static <T> T getWithSync(String key, Supplier<T> supplier) {
-        final ReentrantReadWriteLock.WriteLock lock = getWriteLockNotHeld(key);
+        checkWriteLockNotPresent(key);
+
+        final ReentrantReadWriteLock.WriteLock lock = getWriteLock(key);
         try {
             lock.lock();
             return supplier.get();
@@ -80,7 +80,9 @@ public class ProcessorTaskSyncService {
     }
 
     public static <T> @Nullable T getWithSyncNullable(String key, Supplier<@Nullable T> supplier) {
-        final ReentrantReadWriteLock.WriteLock lock = getWriteLockNotHeld(key);
+        checkWriteLockNotPresent(key);
+
+        final ReentrantReadWriteLock.WriteLock lock = getWriteLock(key);
         try {
             lock.lock();
             return supplier.get();
@@ -90,7 +92,9 @@ public class ProcessorTaskSyncService {
     }
 
     public static void getWithSyncVoid(String key, Runnable runnable) {
-        final ReentrantReadWriteLock.WriteLock lock = getWriteLockNotHeld(key);
+        checkWriteLockNotPresent(key);
+
+        final ReentrantReadWriteLock.WriteLock lock = getWriteLock(key);
         try {
             lock.lock();
             runnable.run();
