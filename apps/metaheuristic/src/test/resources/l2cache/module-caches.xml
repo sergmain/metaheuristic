@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- MhL2CacheUtilsTest: a valid module file - its own cache, a cache on a template of MH's ehcache.xml, its own template -->
+<config
+        xmlns:xsi='http://www.w3.org/2001/XMLSchema-instance'
+        xmlns='http://www.ehcache.org/v3'
+        xsi:schemaLocation="http://www.ehcache.org/v3 http://www.ehcache.org/schema/ehcache-core-3.10.xsd">
+
+    <cache alias="test.l2.ModuleEntity">
+        <expiry>
+            <ttl unit="hours">1</ttl>
+        </expiry>
+        <heap unit="entries">1000</heap>
+    </cache>
+
+    <cache alias="test.l2.OnBaseTemplate" uses-template="template-200-1-hour">
+    </cache>
+
+    <cache-template name="test-l2-module-template">
+        <expiry>
+            <ttl unit="minutes">3</ttl>
+        </expiry>
+        <heap>33</heap>
+    </cache-template>
+
+    <cache alias="test.l2.OnModuleTemplate" uses-template="test-l2-module-template">
+    </cache>
+
+</config>

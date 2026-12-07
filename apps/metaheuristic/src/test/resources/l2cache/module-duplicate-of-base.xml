@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- MhL2CacheUtilsTest: redeclares an alias MH's ehcache.xml already declares -->
+<config xmlns='http://www.ehcache.org/v3'>
+
+    <cache alias="ai.metaheuristic.ai.dispatcher.beans.Account">
+        <heap unit="entries">5</heap>
+    </cache>
+
+</config>

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- MhL2CacheUtilsTest: a module may not declare services - they belong to MH's ehcache.xml -->
+<config xmlns='http://www.ehcache.org/v3' xmlns:jsr107='http://www.ehcache.org/v3/jsr107'>
+
+    <service>
+        <jsr107:defaults default-template="test-l2-other" enable-statistics="false"/>
+    </service>
+
+    <cache alias="test.l2.WithService">
+        <heap unit="entries">5</heap>
+    </cache>
+
+</config>

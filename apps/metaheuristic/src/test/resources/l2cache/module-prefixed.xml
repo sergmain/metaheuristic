@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- MhL2CacheUtilsTest: the Ehcache namespace bound to a prefix declared on the root only -->
+<eh:config xmlns:eh='http://www.ehcache.org/v3'>
+
+    <eh:cache alias="test.l2.Prefixed">
+        <eh:heap unit="entries">7</eh:heap>
+    </eh:cache>
+
+</eh:config>

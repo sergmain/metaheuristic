@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- MhL2CacheUtilsTest: redeclares an alias module-caches.xml declares -->
+<config xmlns='http://www.ehcache.org/v3'>
+
+    <cache alias="test.l2.ModuleEntity">
+        <heap unit="entries">5</heap>
+    </cache>
+
+</config>

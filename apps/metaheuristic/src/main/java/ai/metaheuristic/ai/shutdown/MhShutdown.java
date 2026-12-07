@@ -16,6 +16,7 @@
 
 package ai.metaheuristic.ai.shutdown;
 
+import ai.metaheuristic.ai.dispatcher.l2cache.MhL2CacheUtils;
 import ai.metaheuristic.ai.dispatcher.task.TaskQueueService;
 
 import javax.cache.CacheManager;
@@ -44,5 +45,7 @@ public class MhShutdown {
             }
         });
 
+        // Hibernate's L2 CacheManager lives under its own URI (MhL2CacheConfig), so the default manager above isn't it
+        MhL2CacheUtils.clearLiveCacheManagers();
     }
 }
