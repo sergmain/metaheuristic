@@ -154,7 +154,7 @@ public class DispatcherCommandProcessor {
             }
         }
         if (!taskIds.isEmpty()) {
-            eventPublisher.publishEvent(new CheckForLostTaskEvent(core.coreId, taskIds, core.requestTask.taskIds == null ? "" : core.requestTask.taskIds));
+//            eventPublisher.publishEvent(new CheckForLostTaskEvent(core.coreId, taskIds, core.requestTask.taskIds == null ? "" : core.requestTask.taskIds));
         }
 
         if (assignedTask!=null) {
