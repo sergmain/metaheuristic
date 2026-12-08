@@ -67,7 +67,8 @@ public class TaskService {
     private final ApplicationEventPublisher applicationEventPublisher;
 
     private final Map<Long, AtomicLong> lastCheckOn = new HashMap<>();
-    private static final int MILLS_TO_HOLD_CHECK = 30_000;
+    // 5 minutes - was 30_000 (2026-12-07: each check reads the core's whole Task history)
+    private static final int MILLS_TO_HOLD_CHECK = 300_000;
 
     private final LinkedList<CheckForLostTaskEvent> queue = new LinkedList<>();
     public final ThreadPoolExecutor executor = (ThreadPoolExecutor) Executors.newFixedThreadPool(1);
