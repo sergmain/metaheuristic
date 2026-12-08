@@ -21,7 +21,8 @@ import ai.metaheuristic.ai.dispatcher.data.ExecContextData;
 import ai.metaheuristic.ai.dispatcher.data.InternalFunctionData;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextCache;
 import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentTxService;
-import ai.metaheuristic.ai.dispatcher.exec_context_variable_state.ExecContextVariableStateSyncService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentData;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentLineView;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
 import ai.metaheuristic.ai.dispatcher.task.TaskProducingService;
 import ai.metaheuristic.ai.dispatcher.task.TaskProviderTopLevelService;
@@ -31,7 +32,6 @@ import ai.metaheuristic.ai.exceptions.BatchResourceProcessingException;
 import ai.metaheuristic.ai.exceptions.InternalFunctionException;
 import ai.metaheuristic.ai.exceptions.StoreNewFileWithRedirectException;
 import ai.metaheuristic.commons.utils.ContextUtils;
-import ai.metaheuristic.ai.dispatcher.beans.ExecContextImpl;
 import ai.metaheuristic.ai.dispatcher.beans.TaskImpl;
 import ai.metaheuristic.api.EnumsApi;
 import ai.metaheuristic.api.data.exec_context.ExecContextApiData;
@@ -192,17 +192,17 @@ public class SubProcessesTxService {
      * {@code deriveParentTaskContextId} reaches {@code wrapperCtx}). Downstream Tasks (the join, mh.finish) are outside.
      */
     private Set<Long> oldSubtree(Long execContextId, Set<ExecContextData.TaskVertex> oldChildren, String wrapperCtx) {
-        final ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentLineView view = segmentReadService.lineView(execContextId);
+        final SegmentLineView view = segmentReadService.lineView(execContextId);
         final Set<Long> out = new java.util.LinkedHashSet<>();
         final Set<String> seenLines = new java.util.HashSet<>();
-        final java.util.Deque<ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentData.Line> queue = new java.util.ArrayDeque<>();
+        final java.util.Deque<SegmentData.Line> queue = new java.util.ArrayDeque<>();
         oldChildren.forEach(v -> queue.add(view.lineOf(v.taskId)));
         while (!queue.isEmpty()) {
-            final ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentData.Line line = queue.poll();
+            final SegmentData.Line line = queue.poll();
             if (!seenLines.add(line.ctx()) || !isUnderCtx(line.ctx(), wrapperCtx)) {
                 continue;
             }
-            for (ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentData.Vertex v : line.tasks()) {
+            for (SegmentData.Vertex v : line.tasks()) {
                 out.add(v.taskId());
                 queue.addAll(view.linesForkedFrom(v.taskId()));
             }

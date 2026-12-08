@@ -21,6 +21,7 @@ import ai.metaheuristic.ai.dispatcher.beans.TaskImpl;
 import ai.metaheuristic.ai.dispatcher.data.TaskData;
 import ai.metaheuristic.ai.dispatcher.event.EventPublisherService;
 import ai.metaheuristic.ai.dispatcher.event.events.SetTaskExecStateInQueueTxEvent;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentStateTxService;
 import ai.metaheuristic.ai.dispatcher.southbridge.AssetFileService;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
 import ai.metaheuristic.ai.dispatcher.task.TaskFinishingTxService;
@@ -61,7 +62,7 @@ public class ExecContextTaskResettingService {
     private final TaskTxService taskTxService;
     private final EventPublisherService eventPublisherService;
     private final TaskFinishingTxService taskFinishingTxService;
-    private final ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentStateTxService segmentStateTxService;
+    private final ExecContextSegmentStateTxService segmentStateTxService;
 
     @Transactional(rollbackFor =  CommonRollbackException.class)
     public void resetTasksWithErrorForRecovery(Long execContextId, List<TaskData.TaskWithRecoveryStatus> statuses) {

@@ -22,6 +22,8 @@ import ai.metaheuristic.ai.dispatcher.data.ExecContextData;
 import ai.metaheuristic.ai.dispatcher.event.events.ChangeTaskStateToInitForChildrenTasksEvent;
 import ai.metaheuristic.ai.dispatcher.event.events.TaskFinishWithErrorEvent;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextCache;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentData;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentLineView;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
 import ai.metaheuristic.ai.utils.TxUtils;
 import ai.metaheuristic.api.EnumsApi;
@@ -114,9 +116,9 @@ public class TaskStateService {
         // 041 Phase 10: direct children and parents come from the segments (a SegmentLineView loads only the lines they
         // touch); the parents' states are read from MH_TASK, as before - join-record counts follow segment states,
         // which lag MH_TASK, and a join decided on them could stay PRE_INIT forever.
-        final ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentLineView view = segmentReadService.lineView(ec.id);
-        final java.util.function.Function<Long, ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentData.Line> lineOf = view::lineOf;
-        final java.util.function.Function<Long, java.util.List<ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentData.Line>> forkedFrom = view::linesForkedFrom;
+        final SegmentLineView view = segmentReadService.lineView(ec.id);
+        final java.util.function.Function<Long, SegmentData.Line> lineOf = view::lineOf;
+        final java.util.function.Function<Long, java.util.List<SegmentData.Line>> forkedFrom = view::linesForkedFrom;
         Set<ExecContextData.TaskVertex> subTasks = new java.util.LinkedHashSet<>();
         for (Long childId : ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentStates.childrenOf(lineOf, forkedFrom, event.taskId)) {
             subTasks.add(new ExecContextData.TaskVertex(childId, view.lineOf(childId).ctx(), view.vertexOf(childId).tag()));

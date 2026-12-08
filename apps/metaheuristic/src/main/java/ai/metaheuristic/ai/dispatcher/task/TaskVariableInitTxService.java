@@ -17,11 +17,12 @@
 package ai.metaheuristic.ai.dispatcher.task;
 
 import ai.metaheuristic.ai.dispatcher.beans.TaskImpl;
-import ai.metaheuristic.ai.dispatcher.data.ExecContextData;
 import ai.metaheuristic.ai.dispatcher.event.EventPublisherService;
 import ai.metaheuristic.ai.dispatcher.event.events.InitVariablesEvent;
 import ai.metaheuristic.ai.dispatcher.event.events.UpdateTaskExecStatesInExecContextTxEvent;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextCache;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentReadService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentData;
 import ai.metaheuristic.ai.dispatcher.repositories.GlobalVariableRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
 import ai.metaheuristic.ai.dispatcher.variable.VariableTxService;
@@ -166,7 +167,7 @@ public class TaskVariableInitTxService {
     private List<String> getAllParentTaskContextIds(TaskImpl task, List<Long> parentTaskIds, String taskContextId) {
         // 041 Phase 10: the ancestors come from the segments - every line of the ExecContext (a paged read), as the whole
         // graph did: a join's ancestors span every line resolving into it. O(N) per initialization, as the graph walk was.
-        final ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentReadService.Snapshot snapshot = segmentReadService.snapshot(task.execContextId);
+        final ExecContextSegmentReadService.Snapshot snapshot = segmentReadService.snapshot(task.execContextId);
         if (snapshot.lines().isEmpty()) {
             log.error("01.179.200 no segment for ExecContext #{}", task.execContextId);
             return null;
@@ -175,7 +176,7 @@ public class TaskVariableInitTxService {
                 ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentStates.Adjacency.of(snapshot.lines());
         Set<String> set = new HashSet<>();
         for (Long parentTaskId : parentTaskIds) {
-            final ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentData.Line parentLine = adj.index().lineOfTask().get(parentTaskId);
+            final SegmentData.Line parentLine = adj.index().lineOfTask().get(parentTaskId);
             if (parentLine==null) {
                 throw new RuntimeException("179.240 vertex wasn't found for task #" + task.id);
             }

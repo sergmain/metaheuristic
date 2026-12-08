@@ -22,6 +22,8 @@ import ai.metaheuristic.ai.dispatcher.data.TaskData;
 import ai.metaheuristic.ai.dispatcher.dispatcher_params.DispatcherParamsTopLevelService;
 import ai.metaheuristic.ai.dispatcher.event.events.ChangeTaskStateToInitForChildrenTasksEvent;
 import ai.metaheuristic.ai.dispatcher.event.events.UpdateTaskExecStatesInExecContextEvent;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentReadService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentData;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
 import ai.metaheuristic.ai.dispatcher.task.TaskProviderTopLevelService;
 import ai.metaheuristic.ai.dispatcher.task.TaskQueue;
@@ -79,17 +81,17 @@ public class ExecContextReconciliationTopLevelService {
         // Reconcile states in db and in graph
         // 041 Phase 10: every Task but the root line's head, with its segment state - what the descendants of the one
         // root vertex were in the whole graph. A segmented ExecContext has exactly one root line (SegmentStates.Adjacency).
-        final ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentReadService.Snapshot snapshot = segmentReadService.snapshot(execContextId);
-        final ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentData.Line rootLine =
-                snapshot.lines().stream().filter(ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentData.Line::isRoot).findFirst().orElse(null);
+        final ExecContextSegmentReadService.Snapshot snapshot = segmentReadService.snapshot(execContextId);
+        final SegmentData.Line rootLine =
+                snapshot.lines().stream().filter(SegmentData.Line::isRoot).findFirst().orElse(null);
 
         if (rootLine==null) {
             return status;
         }
         final long rootHead = rootLine.head().taskId();
         final Set<TaskData.TaskWithState> vertices = new java.util.HashSet<>();
-        for (ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentData.Line line : snapshot.lines()) {
-            for (ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentData.Vertex v : line.tasks()) {
+        for (SegmentData.Line line : snapshot.lines()) {
+            for (SegmentData.Vertex v : line.tasks()) {
                 if (v.taskId() != rootHead) {
                     vertices.add(new TaskData.TaskWithState(v.taskId(), snapshot.states().getOrDefault(v.taskId(), TaskExecState.NONE)));
                 }

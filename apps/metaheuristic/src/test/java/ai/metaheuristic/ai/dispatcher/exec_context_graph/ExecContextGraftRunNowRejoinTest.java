@@ -22,6 +22,7 @@ import ai.metaheuristic.ai.dispatcher.data.ExecContextData;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextCache;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextStatusService;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextSyncService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentLineView;
 import ai.metaheuristic.ai.dispatcher.exec_context_task_state.ExecContextTaskStateSyncService;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
 import ai.metaheuristic.ai.dispatcher.test.tx.TxSupportForTestingService;
@@ -29,6 +30,7 @@ import ai.metaheuristic.ai.preparing.MhInternalTaskPipelineRunner;
 import ai.metaheuristic.ai.preparing.PreparingSourceCode;
 import ai.metaheuristic.ai.preparing.PreparingSourceCodeService;
 import ai.metaheuristic.api.EnumsApi;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
@@ -126,7 +128,7 @@ public class ExecContextGraftRunNowRejoinTest extends PreparingSourceCode {
         assertNotNull(grpHead, "grpHead task must exist (graft expanded when wrapper ran)");
 
         // 041 Phase 21: the direct children from the segments (the whole-ExecContext graph is gone)
-        final ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentLineView view = segmentReadServiceForRejoin.lineView(getExecContextForTest().id);
+        final SegmentLineView view = segmentReadServiceForRejoin.lineView(getExecContextForTest().id);
         final Set<ExecContextData.TaskVertex> grpHeadDescendants = new java.util.LinkedHashSet<>();
         for (Long childId : ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentStates.childrenOf(view::lineOf, view::linesForkedFrom, grpHead.id)) {
             grpHeadDescendants.add(new ExecContextData.TaskVertex(childId, view.lineOf(childId).ctx(), view.vertexOf(childId).tag()));
@@ -137,7 +139,7 @@ public class ExecContextGraftRunNowRejoinTest extends PreparingSourceCode {
                 "run-now graft under the chain tail must rejoin the block downstream: grpHead has a terminal");
     }
 
-    private static TaskImpl task(List<TaskImpl> tasks, String processCode) {
+    private static @Nullable TaskImpl task(List<TaskImpl> tasks, String processCode) {
         return tasks.stream().filter(t -> processCode.equals(t.getTaskParamsYaml().task.processCode)).findFirst().orElse(null);
     }
 }

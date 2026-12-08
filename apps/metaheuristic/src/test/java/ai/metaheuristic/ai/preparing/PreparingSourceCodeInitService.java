@@ -68,7 +68,6 @@ import static org.junit.jupiter.api.Assertions.*;
 public class PreparingSourceCodeInitService {
 
     private final Globals globals;
-    private final PreparingSourceCodeService preparingSourceCodeService;
     private final CompanyTopLevelService companyTopLevelService;
     private final AccountService accountTopLevelService;
     private final GlobalVariableTxService globalVariableService;
@@ -85,7 +84,6 @@ public class PreparingSourceCodeInitService {
     private final ExecContextRepository execContextRepository;
     private final TaskRepositoryForTest taskRepositoryForTest;
     private final AccountRepository accountRepository;
-    private final DispatcherBlobStorage dispatcherBlobStorage;
     private final GlobalVariableRepository globalVariableRepository;
 
     static Random r = new Random();

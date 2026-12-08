@@ -22,6 +22,7 @@ import ai.metaheuristic.ai.dispatcher.data.TaskData;
 import ai.metaheuristic.ai.dispatcher.event.events.ResetTaskEvent;
 import ai.metaheuristic.ai.dispatcher.event.events.ResetTaskShortEvent;
 import ai.metaheuristic.ai.dispatcher.event.events.ResetTasksWithErrorEvent;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentStateTxService;
 import ai.metaheuristic.ai.dispatcher.execution_gate.ExecutionGateService;
 import ai.metaheuristic.ai.dispatcher.execution_gate.ExecutionGateUtils;
 import ai.metaheuristic.ai.dispatcher.repositories.ProcessorCoreRepository;
@@ -65,7 +66,7 @@ public class ExecContextTaskResettingTopLevelService {
     private final ExecContextCache execContextCache;
     private final ExecutionGateService executionGateService;
     private final ProcessorCoreRepository processorCoreRepository;
-    private final ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentStateTxService segmentStateTxService;
+    private final ExecContextSegmentStateTxService segmentStateTxService;
 
     private final MultiTenantedQueue<Long, ResetTasksWithErrorEvent> resetTasksWithErrorEventThreadedPool =
             new MultiTenantedQueue<>(100, ConstsApi.SECONDS_10, true, "ExecContextTaskResetting-", this::resetTasksWithErrorForRecovery);

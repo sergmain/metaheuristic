@@ -22,7 +22,10 @@ import ai.metaheuristic.ai.dispatcher.beans.*;
 import ai.metaheuristic.ai.dispatcher.data.ExecContextData;
 import ai.metaheuristic.ai.dispatcher.data.TaskData;
 import ai.metaheuristic.ai.dispatcher.exec_context.*;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentStateTxService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentTxService;
 import ai.metaheuristic.ai.dispatcher.function.FunctionCache;
+import ai.metaheuristic.ai.dispatcher.source_code.SourceCodeCache;
 import ai.metaheuristic.commons.spi.DispatcherBlobStorage;
 import ai.metaheuristic.ai.dispatcher.processor.ProcessorCache;
 import ai.metaheuristic.ai.dispatcher.repositories.LogDataRepository;
@@ -62,8 +65,8 @@ public class TxSupportForTestingService {
 
     private final Globals globals;
     private final VariableRepository variableRepository;
-    private final ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentStateTxService segmentStateTxServiceForTest;
-    private final ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentTxService segmentTxServiceForTest;
+    private final ExecContextSegmentStateTxService segmentStateTxServiceForTest;
+    private final ExecContextSegmentTxService segmentTxServiceForTest;
     private final VariableTxService variableTxService;
     private final ExecContextTaskProducingService execContextTaskProducingService;
     private final FunctionCache functionCache;
@@ -73,7 +76,7 @@ public class TxSupportForTestingService {
     private final BatchCache batchCache;
     private final ExecContextCache execContextCache;
     private final TaskResetTxService taskResetTxService;
-    private final ai.metaheuristic.ai.dispatcher.source_code.SourceCodeCache sourceCodeCache;
+    private final SourceCodeCache sourceCodeCache;
     private final LogDataRepository logDataRepository;
 
     @Transactional
@@ -360,7 +363,7 @@ public class TxSupportForTestingService {
         // Task at a ctx that has a line follows that line's tail (other parents: tails of lines joining it), a Task at a
         // new ctx starts a line forked from its single parent, in the segment of that parent's line
         segmentTxServiceForTest.addTasks(execContext.id, parentTaskIds, taskIds, initialState, null, null,
-                ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentTxService.SegmentStart.ENCLOSING);
+                ExecContextSegmentTxService.SegmentStart.ENCLOSING);
         return OperationStatusRest.OPERATION_STATUS_OK;
     }
 
