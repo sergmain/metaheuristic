@@ -355,6 +355,10 @@ CREATE TABLE mh_task
 CREATE INDEX mh_task_core_id_idx
     ON mh_task (CORE_ID);
 
+-- TaskRepository.findExecStateByCoreId (core_id + exec_state) - without it the core's whole Task history is read
+CREATE INDEX mh_task_core_id_exec_state_idx
+    ON mh_task (CORE_ID, EXEC_STATE);
+
 CREATE INDEX mh_task_exec_context_id_idx
     ON mh_task (EXEC_CONTEXT_ID);
 
