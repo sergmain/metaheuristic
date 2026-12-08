@@ -184,5 +184,11 @@ public class SealedSecretVaultLockedTest {
         public Optional<PublicKey> publicKeyFor(long processorId) {
             return Optional.of(pub);
         }
+
+        // sealFor reads the keys through keysFor (SealedSecret v2); this Processor carries no ML-KEM key
+        @Override
+        public Optional<ProcessorPublicKeys> keysFor(long processorId) {
+            return Optional.of(new ProcessorPublicKeys(pub, null));
+        }
     }
 }

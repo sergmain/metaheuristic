@@ -263,6 +263,12 @@ public class ExecContextReconciliationTopLevelService {
                 .forEach(e->{
                     Long taskId = e.getKey();
                     TaskImpl task = taskTxService.findByIdReadOnly(taskId);
+                    // the Task left IN_PROGRESS after `states` was read (an internal function finishes within milliseconds;
+                    // a condition SKIPs it) - completed and resultReceived are set, and taking it as OK would overwrite SKIPPED
+                    if (task != null && task.execState != TaskExecState.IN_PROGRESS.value) {
+                        log.info("01.307.420 Task #{} isn't IN_PROGRESS anymore, state: {}", task.id, TaskExecState.from(task.execState));
+                        return;
+                    }
                     if (task != null) {
                         TaskParamsYaml tpy = task.getTaskParamsYaml();
 

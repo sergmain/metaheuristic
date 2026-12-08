@@ -291,7 +291,9 @@ public class ExecContextBaselineSupport {
                         if (polls.getAndIncrement() % 2 == 0) {
                             execContextTaskAssigningTopLevelService.putToQueue(new FindUnassignedTasksAndRegisterInQueueEvent());
                         }
-                        final List<Long> now = queuedTaskIds(execContextId);
+                        // an event queued before a reset whose Task is back in PRE_INIT is refused when processed (707.280) - it
+                        // isn't a hand-out; it stays queued (keyed by taskId) and runs once its Task is NONE again
+                        final List<Long> now = queuedTaskIds(execContextId).stream().filter(this::isNone).toList();
                         final boolean stable = !now.isEmpty() && now.equals(last.get())
                                 && taskRepository.findTaskWithInitState(execContextId).isEmpty();
                         last.set(now);
@@ -333,6 +335,12 @@ public class ExecContextBaselineSupport {
                 || t.execState == EnumsApi.TaskExecState.SKIPPED.value
                 || t.execState == EnumsApi.TaskExecState.ERROR.value
                 || t.execState == EnumsApi.TaskExecState.ERROR_WITH_RECOVERY.value);
+    }
+
+    /** NONE in MH_TASK - the only state a queued event runs its Task from (TaskWithInternalContextService.preProcessInternalFunction). */
+    private boolean isNone(Long taskId) {
+        final TaskImpl t = taskRepository.findByIdReadOnly(taskId);
+        return t != null && t.execState == EnumsApi.TaskExecState.NONE.value;
     }
 
     /** The task ids of this ExecContext's events waiting in the suspended internal-task queue, sorted. */

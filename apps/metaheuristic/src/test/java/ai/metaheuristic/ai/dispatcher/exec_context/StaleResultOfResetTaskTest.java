@@ -29,6 +29,7 @@ import ai.metaheuristic.ai.yaml.communication.processor.ProcessorCommParamsYaml;
 import ai.metaheuristic.ai.yaml.function_exec.FunctionExecUtils;
 import ai.metaheuristic.api.EnumsApi;
 import ai.metaheuristic.api.data.FunctionApiData;
+import jakarta.persistence.EntityManagerFactory;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
@@ -72,6 +73,7 @@ public class StaleResultOfResetTaskTest extends FeatureMethods {
     @Autowired private TaskRepository taskRepository;
     @Autowired private ExecContextCache execContextCache;
     @Autowired private JdbcTemplate jdbcTemplate;
+    @Autowired private EntityManagerFactory entityManagerFactory;
 
     @Override
     public SourceCodeUriAndLang getSourceCodeAndLang() {
@@ -88,6 +90,9 @@ public class StaleResultOfResetTaskTest extends FeatureMethods {
                 "update MH_TASK set EXEC_STATE = ?, CORE_ID = null, IS_RESULT_RECEIVED = 0, VERSION = VERSION + 1 where ID = ?",
                 EnumsApi.TaskExecState.NONE.value, taskId);
         assertEquals(1, updated, code + ": Task #" + taskId + " must be reset in MH_TASK");
+        // the reset is written behind Hibernate, so the Task's L2 entry still holds the handed-out state - evicted, as a
+        // reset done through Hibernate leaves it (storeExecResult reads the Task through the L2 cache)
+        entityManagerFactory.getCache().evict(TaskImpl.class, taskId);
 
         final List<Long> acknowledged = execContextTopLevelService.storeAllConsoleResults(List.of(
                 new ProcessorCommParamsYaml.ReportTaskProcessingResult.SimpleTaskExecResult(taskId, okExecResult())));

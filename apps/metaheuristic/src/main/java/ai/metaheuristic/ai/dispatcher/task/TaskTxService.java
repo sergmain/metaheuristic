@@ -83,7 +83,9 @@ public class TaskTxService {
     @Transactional(readOnly = true)
     public TaskImpl findByIdReadOnly(Long taskId) {
         TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
-        return taskRepository.findById(taskId).orElse(null);
+        // 2026-12-07 experiment - the JPQL read of MH_TASK instead of the L2 cache. Was:
+        // return taskRepository.findById(taskId).orElse(null);
+        return taskRepository.findByIdReadOnly(taskId);
     }
 
     @Transactional(readOnly = true)

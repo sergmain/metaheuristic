@@ -17,6 +17,7 @@
 package ai.metaheuristic.ai.functions;
 
 import ai.metaheuristic.ai.dispatcher.event.events.NewWebsocketEvent;
+import ai.metaheuristic.ai.dispatcher.repositories.FunctionRepository;
 import ai.metaheuristic.ai.dispatcher.event.events.FindUnassignedTasksAndRegisterInQueueEvent;
 import ai.metaheuristic.ai.dispatcher.execution_gate.ExecutionGateService;
 import ai.metaheuristic.ai.functions.communication.FunctionRepositoryRequestParams;
@@ -24,6 +25,7 @@ import ai.metaheuristic.ai.functions.communication.FunctionRepositoryRequestPara
 import org.junit.jupiter.api.Test;
 import org.springframework.context.ApplicationEventPublisher;
 
+import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -47,7 +49,7 @@ public class FunctionRepositoryNewlyReadyEventTest {
         ExecutionGateService executionGateService = new ExecutionGateService(null, null, null, null, null);
 
         FunctionRepositoryDispatcherService svc =
-            new FunctionRepositoryDispatcherService(null, null, null, null, publisher, executionGateService);
+            new FunctionRepositoryDispatcherService(null, null, null, noFunctions(), publisher, executionGateService);
 
         // Mark a function as active so registerReadyFunctionCodesOnProcessor accepts it
         java.lang.reflect.Field af = FunctionRepositoryDispatcherService.class.getDeclaredField("activeFunctions");
@@ -75,6 +77,20 @@ public class FunctionRepositoryNewlyReadyEventTest {
         captured.clear();
         svc.processRequest(data, "127.0.0.1");
         assertTrue(captured.isEmpty(), "no events on repeat call with already-ready function/processor");
+    }
+
+    /**
+     * A FunctionRepository that holds no Function - emptiness only. processRequest walks every code in the static
+     * activeFunctions, which earlier tests of the same JVM fill with their own codes; each of those is looked up here and
+     * skipped as not found (479.040). With a null repository that lookup was an NPE in a full run.
+     */
+    private static FunctionRepository noFunctions() {
+        return (FunctionRepository) Proxy.newProxyInstance(
+                FunctionRepository.class.getClassLoader(), new Class<?>[]{FunctionRepository.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "findByCode" -> null;
+                    default -> throw new IllegalStateException("unexpected call on FunctionRepository: " + method.getName());
+                });
     }
 
     @Test
