@@ -35,7 +35,9 @@ public class ProcessorSyncService {
     private static final CommonSync<Long> commonSync = new CommonSync<>();
 
     public static void checkWriteLockPresent(Long processorId) {
-        if (!getWriteLock(processorId).isHeldByCurrentThread()) {
+        // 2026-12-08: getWriteLock() counts a user of id in CommonSync, and nothing here unlocks it. Was:
+        // if (!getWriteLock(processorId).isHeldByCurrentThread()) {
+        if (!commonSync.isWriteLockedByCurrentThread(processorId)) {
             throw new IllegalStateException("302.005 Must be locked by WriteLock");
         }
     }

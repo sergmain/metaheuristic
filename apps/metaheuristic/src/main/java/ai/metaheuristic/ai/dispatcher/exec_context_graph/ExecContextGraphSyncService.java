@@ -33,13 +33,17 @@ public class ExecContextGraphSyncService {
     private static final CommonSync<Long> commonSync = new CommonSync<>();
 
     public static void checkWriteLockPresent(Long execContextGraphId) {
-        if (!getWriteLock(execContextGraphId).isHeldByCurrentThread()) {
+        // 2026-12-08: getWriteLock() counts a user of id in CommonSync, and nothing here unlocks it. Was:
+        // if (!getWriteLock(execContextGraphId).isHeldByCurrentThread()) {
+        if (!commonSync.isWriteLockedByCurrentThread(execContextGraphId)) {
             throw new IllegalStateException("974.020 Must be locked by WriteLock");
         }
     }
 
     public static void checkWriteLockNotPresent(Long execContextGraphId) {
-        if (getWriteLock(execContextGraphId).isHeldByCurrentThread()) {
+        // 2026-12-08: getWriteLock() counts a user of id in CommonSync, and nothing here unlocks it. Was:
+        // if (getWriteLock(execContextGraphId).isHeldByCurrentThread()) {
+        if (commonSync.isWriteLockedByCurrentThread(execContextGraphId)) {
             throw new IllegalStateException("974.025 The thread was already locked by WriteLock");
         }
     }

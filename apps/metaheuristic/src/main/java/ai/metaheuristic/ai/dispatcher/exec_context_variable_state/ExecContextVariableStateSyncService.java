@@ -35,13 +35,17 @@ public class ExecContextVariableStateSyncService {
     private static final CommonSync<Long> commonSync = new CommonSync<>();
 
     public static void checkWriteLockPresent(Long execContextVariableStateId) {
-        if (!getWriteLock(execContextVariableStateId).isHeldByCurrentThread()) {
+        // 2026-12-08: getWriteLock() counts a user of id in CommonSync, and nothing here unlocks it. Was:
+        // if (!getWriteLock(execContextVariableStateId).isHeldByCurrentThread()) {
+        if (!commonSync.isWriteLockedByCurrentThread(execContextVariableStateId)) {
             throw new IllegalStateException("976.020 Must be locked by WriteLock");
         }
     }
 
     public static void checkWriteLockNotPresent(Long execContextVariableStateId) {
-        if (getWriteLock(execContextVariableStateId).isHeldByCurrentThread()) {
+        // 2026-12-08: getWriteLock() counts a user of id in CommonSync, and nothing here unlocks it. Was:
+        // if (getWriteLock(execContextVariableStateId).isHeldByCurrentThread()) {
+        if (commonSync.isWriteLockedByCurrentThread(execContextVariableStateId)) {
             throw new IllegalStateException("976.025 The thread was already locked by WriteLock");
         }
     }

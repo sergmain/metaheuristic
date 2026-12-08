@@ -55,7 +55,9 @@ public class TestCommonSync {
         }
 
         public static ReentrantReadWriteLock getLock(Long execContextId) {
-            return commonSync.getLock(execContextId);
+            // 2026-12-08: CommonSync.getLock() returns the entry of id. Was:
+            // return commonSync.getLock(execContextId);
+            return commonSync.getLock(execContextId).lock;
         }
 
         public static ReentrantReadWriteLock.WriteLock getWriteLock(Long execContextId) {

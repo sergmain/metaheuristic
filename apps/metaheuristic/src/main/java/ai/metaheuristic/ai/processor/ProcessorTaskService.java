@@ -993,6 +993,9 @@ public class ProcessorTaskService {
             final Path processorTaskDir = processorDir.resolve(Consts.TASK_DIR);
             final Path dispatcherDir = processorTaskDir.resolve(processorState.dispatcherCode);
             final Path taskDir = DirUtils.getPoweredPath(dispatcherDir, taskId);
+            if (Files.notExists(taskDir)) {
+                return Enums.TaskCleaningAction.NONE;
+            }
 
             return ProcessorTaskSyncService.getWithSync(taskYamlKey(core, taskId), () -> {
                 final Enums.TaskCleaningAction action = decideByTaskYaml(taskDir, decision);

@@ -20,8 +20,13 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 
+import java.time.Duration;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -69,5 +74,145 @@ class CommonSyncTest {
         // assertNotNull(sync.getLock(0L));
         // assertNotNull(sync.getLock(99_999L));
         assertThrows(CommonSync.CommonSyncMapIsFullException.class, () -> sync.getLock(0L));
+    }
+
+    /**
+     * 2026-12-08 (the user): an id leaves the map once the last one who got its lock unlocked it - the write lock.
+     * Observed through the size limit: 100,000 ids locked and unlocked one by one, then one more id.
+     */
+    @Test
+    void test_lockedAndUnlockedWriteLocks_leaveTheMap() {
+        final CommonSync<Long> sync = new CommonSync<>();
+        for (long id = 0; id < CommonSync.MAX_SYNC_MAP_SIZE; id++) {
+            final ReentrantReadWriteLock.WriteLock lock = sync.getWriteLock(id);
+            lock.lock();
+            lock.unlock();
+        }
+        // the characterization of the code as it was: an id stays in the map after its lock was unlocked. Was:
+        // assertThrows(CommonSync.CommonSyncMapIsFullException.class, () -> sync.getWriteLock(100_000L), "the 100,001st id");
+        assertDoesNotThrow(() -> sync.getWriteLock(100_000L), "the 100,001st id");
+    }
+
+    /**
+     * 2026-12-08 (the user): the same for the read lock - its unlock() releases the id as well.
+     */
+    @Test
+    void test_lockedAndUnlockedReadLocks_leaveTheMap() {
+        final CommonSync<Long> sync = new CommonSync<>();
+        for (long id = 0; id < CommonSync.MAX_SYNC_MAP_SIZE; id++) {
+            final ReentrantReadWriteLock.ReadLock lock = sync.getReadLock(id);
+            lock.lock();
+            lock.unlock();
+        }
+        // the characterization of the code as it was: an id stays in the map after its lock was unlocked. Was:
+        // assertThrows(CommonSync.CommonSyncMapIsFullException.class, () -> sync.getReadLock(100_000L), "the 100,001st id");
+        assertDoesNotThrow(() -> sync.getReadLock(100_000L), "the 100,001st id");
+    }
+
+    /**
+     * Removing an id on unlock must not split its lock in two: t2 got the lock of id from the map and waits on it while
+     * t1 holds it; t1 unlocks, t2 enters - inside t2 the lock of id is still the one t2 holds (what
+     * XxxSyncService.checkWriteLockPresent asks), and a newcomer t3 can't get the write lock of id while t2 holds it.
+     * A scratch run on 2026-12-08 showed both broken when unlock() removes the id unconditionally.
+     */
+    @Test
+    void test_aThreadWaitingOnTheLock_andANewcomer_shareOneLock() throws InterruptedException {
+        final CommonSync<Long> sync = new CommonSync<>();
+        final Long id = 42L;
+        final ReentrantReadWriteLock.WriteLock t1 = sync.getWriteLock(id);
+        t1.lock();
+
+        final AtomicBoolean t2SeesItsLock = new AtomicBoolean();
+        final CountDownLatch t2Inside = new CountDownLatch(1);
+        final CountDownLatch t2MayLeave = new CountDownLatch(1);
+        final Thread t2 = new Thread(() -> {
+            final ReentrantReadWriteLock.WriteLock lock = sync.getWriteLock(id);
+            lock.lock();
+            try {
+                t2SeesItsLock.set(sync.getWriteLock(id).isHeldByCurrentThread());
+                t2Inside.countDown();
+                t2MayLeave.await();
+            }
+            catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            finally {
+                lock.unlock();
+            }
+        }, "t2");
+        t2.start();
+        try {
+            await().atMost(Duration.ofSeconds(10)).until(() -> t2.getState()==Thread.State.WAITING);
+            t1.unlock();
+            assertTrue(t2Inside.await(10, TimeUnit.SECONDS), "t2 got the lock released by t1");
+            assertTrue(t2SeesItsLock.get(), "inside t2, the lock of id is the one t2 holds");
+
+            final ReentrantReadWriteLock.WriteLock t3 = sync.getWriteLock(id);
+            final boolean t3Got = t3.tryLock();
+            if (t3Got) {
+                t3.unlock();
+            }
+            assertFalse(t3Got, "a newcomer can't get the write lock of id while t2 holds it");
+        }
+        finally {
+            t2MayLeave.countDown();
+            t2.join(10_000);
+        }
+    }
+
+    /**
+     * A read lock is shared: r1 and r2 hold the read lock of id at once; r1 unlocks - while r2 still reads, a writer
+     * can't get the write lock of id. A scratch run on 2026-12-08 showed it broken when the read lock's unlock() removes
+     * the id unconditionally.
+     */
+    @Test
+    void test_aSecondReader_keepsTheLockOfTheId() throws InterruptedException {
+        final CommonSync<Long> sync = new CommonSync<>();
+        final Long id = 42L;
+        final CountDownLatch bothReading = new CountDownLatch(2);
+        final CountDownLatch r1MayLeave = new CountDownLatch(1);
+        final CountDownLatch r1Left = new CountDownLatch(1);
+        final CountDownLatch r2MayLeave = new CountDownLatch(1);
+        final Thread r1 = reader(sync, id, bothReading, r1MayLeave, r1Left, "r1");
+        final Thread r2 = reader(sync, id, bothReading, r2MayLeave, new CountDownLatch(1), "r2");
+        r1.start();
+        r2.start();
+        try {
+            assertTrue(bothReading.await(10, TimeUnit.SECONDS), "r1 and r2 hold the read lock of id at once");
+            r1MayLeave.countDown();
+            assertTrue(r1Left.await(10, TimeUnit.SECONDS), "r1 unlocked");
+
+            final ReentrantReadWriteLock.WriteLock w = sync.getWriteLock(id);
+            final boolean wGot = w.tryLock();
+            if (wGot) {
+                w.unlock();
+            }
+            assertFalse(wGot, "a writer can't get the write lock of id while r2 still holds the read lock");
+        }
+        finally {
+            r1MayLeave.countDown();
+            r2MayLeave.countDown();
+            r1.join(10_000);
+            r2.join(10_000);
+        }
+    }
+
+    private static Thread reader(CommonSync<Long> sync, Long id, CountDownLatch reading, CountDownLatch mayLeave,
+                                 CountDownLatch left, String name) {
+        return new Thread(() -> {
+            final ReentrantReadWriteLock.ReadLock lock = sync.getReadLock(id);
+            lock.lock();
+            try {
+                reading.countDown();
+                mayLeave.await();
+            }
+            catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            finally {
+                lock.unlock();
+                left.countDown();
+            }
+        }, name);
     }
 }

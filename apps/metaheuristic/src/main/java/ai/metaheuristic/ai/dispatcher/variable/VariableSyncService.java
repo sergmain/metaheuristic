@@ -35,13 +35,17 @@ public class VariableSyncService {
     private static final CommonSync<Long> commonSync = new CommonSync<>();
 
     public static void checkWriteLockPresent(Long variableId) {
-        if (!getWriteLock(variableId).isHeldByCurrentThread()) {
+        // 2026-12-08: getWriteLock() counts a user of id in CommonSync, and nothing here unlocks it. Was:
+        // if (!getWriteLock(variableId).isHeldByCurrentThread()) {
+        if (!commonSync.isWriteLockedByCurrentThread(variableId)) {
             throw new IllegalStateException("973.020 Must be locked by WriteLock");
         }
     }
 
     public static void checkWriteLockNotPresent(Long variableId) {
-        if (getWriteLock(variableId).isHeldByCurrentThread()) {
+        // 2026-12-08: getWriteLock() counts a user of id in CommonSync, and nothing here unlocks it. Was:
+        // if (getWriteLock(variableId).isHeldByCurrentThread()) {
+        if (commonSync.isWriteLockedByCurrentThread(variableId)) {
             throw new IllegalStateException("973.025 The thread was already locked by WriteLock");
         }
     }
