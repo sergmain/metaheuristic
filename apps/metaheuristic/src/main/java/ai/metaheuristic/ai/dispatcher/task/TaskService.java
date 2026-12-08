@@ -24,6 +24,7 @@ import ai.metaheuristic.ai.dispatcher.event.events.*;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextCache;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
 import ai.metaheuristic.ai.dispatcher.variable.VariableTxService;
+import ai.metaheuristic.ai.utils.TxUtils;
 import ai.metaheuristic.ai.yaml.communication.dispatcher.DispatcherCommParamsYaml;
 import ai.metaheuristic.api.EnumsApi;
 import ai.metaheuristic.commons.yaml.task.TaskParamsYaml;
@@ -190,6 +191,8 @@ public class TaskService {
     }
 
     public DispatcherCommParamsYaml.ResendTaskOutputs variableReceivingChecker(Long processorId) {
+        TxUtils.checkTxNotExists();
+
         DispatcherCommParamsYaml.ResendTaskOutputs result = new DispatcherCommParamsYaml.ResendTaskOutputs();
         // a Task is assigned to a core of the Processor, never to the Processor itself
         final List<Long> coreIds = processorCoreRepository.findIdsAndCodesByProcessorId(processorId).stream()
@@ -206,7 +209,7 @@ public class TaskService {
         final List<Long> taskIds = taskIdsWithOutputsDue(
                 taskRepository.findForMissingResultVariables(coreIds, EnumsApi.TaskExecState.IN_PROGRESS.value), mills);
         for (Long taskId : taskIds) {
-            final TaskImpl task = taskRepository.findByIdReadOnly(taskId);
+            final TaskImpl task = taskTxService.findByIdReadOnly(taskId);
             if (task==null) {
                 continue;
             }

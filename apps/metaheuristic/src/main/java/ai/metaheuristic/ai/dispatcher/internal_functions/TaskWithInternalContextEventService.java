@@ -187,7 +187,7 @@ public class TaskWithInternalContextEventService {
 
     private void processInternalFunction(ExecContextApiData.SimpleExecContext simpleExecContext, Long taskId) {
         TxUtils.checkTxNotExists();
-        TaskImpl task = taskRepository.findByIdReadOnly(taskId);
+        TaskImpl task = taskService.findByIdReadOnly(taskId);
         if (task==null) {
             log.warn("706.180 Task #{} with internal context doesn't exist", taskId);
             return;

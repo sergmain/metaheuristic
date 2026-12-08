@@ -46,7 +46,7 @@ public class MhMcpWaitExecContextToolTest {
     private static final String TOOL = "mh_wait_exec_context";
 
     private static CallToolResult call(Map<String, Object> arguments) {
-        final McpServerFeatures.SyncToolSpecification spec = new MhMcpToolDefinitions(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null)
+        final McpServerFeatures.SyncToolSpecification spec = new MhMcpToolDefinitions(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null)
                 .getAllToolSpecifications().stream()
                 .filter(s -> TOOL.equals(s.tool().name()))
                 .findFirst()

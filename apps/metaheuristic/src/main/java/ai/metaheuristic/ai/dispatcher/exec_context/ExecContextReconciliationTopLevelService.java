@@ -262,7 +262,7 @@ public class ExecContextReconciliationTopLevelService {
                 .filter(e-> TaskExecState.IN_PROGRESS.value== e.getValue().execState())
                 .forEach(e->{
                     Long taskId = e.getKey();
-                    TaskImpl task = taskRepository.findByIdReadOnly(taskId);
+                    TaskImpl task = taskTxService.findByIdReadOnly(taskId);
                     if (task != null) {
                         TaskParamsYaml tpy = task.getTaskParamsYaml();
 

@@ -31,6 +31,8 @@ import ai.metaheuristic.ai.dispatcher.exec_context_task_state.ExecContextTaskSta
 import ai.metaheuristic.ai.dispatcher.exec_context_variable_state.ExecContextVariableStateSyncService;
 import ai.metaheuristic.ai.dispatcher.internal_functions.InternalFunctionService;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
+import ai.metaheuristic.ai.dispatcher.repositories.ExecContextRepository;
+import ai.metaheuristic.ai.dispatcher.task.TaskTxService;
 import ai.metaheuristic.ai.dispatcher.task.TaskResetService;
 import ai.metaheuristic.ai.dispatcher.variable.VariableTxService;
 import ai.metaheuristic.ai.utils.TxUtils;
@@ -137,6 +139,8 @@ public class ExecContextGraftService {
 
     private final ExecContextCache execContextCache;
     private final TaskRepository taskRepository;
+    private final TaskTxService taskTxService;
+    private final ExecContextRepository execContextRepository;
     private final InternalFunctionService internalFunctionService;
     private final ExecContextGraftTxService graftTxService;
     private final TaskResetService taskResetService;
@@ -211,7 +215,8 @@ public class ExecContextGraftService {
         // ---- Stage 2: WRITE-ONCE materialize the declared outputs at the line ctx + register
         //      ExecContextVariableState so a later clone carries them (no 179.120 / 171.520). ----
         // 041 Phase 8: the Variables are fresh keys at the fresh line ctx and the entry goes into the new segment - no lock
-        graftTxService.materializeOutputsTx(sec, headTaskId, lineCtxId, outputs);
+        final TaskParamsYaml headTpy = headTaskParams(sec, headTaskId);
+        graftTxService.materializeOutputsTx(sec, headTaskId, headTpy, lineCtxId, outputs);
 
         // ---- Stage 3 (driver). PLACE_NOW marks the grafted line SKIPPED terminal, event-free (no
         //      dispatcher kick during the graft) - a later reset reopens+runs it. RUN_NOW instead
@@ -236,6 +241,20 @@ public class ExecContextGraftService {
     }
 
     /**
+     * The TaskParamsYaml of the grafted HEAD task, read outside a transaction and handed to
+     * {@link ExecContextGraftTxService#materializeOutputsTx}.
+     */
+    private TaskParamsYaml headTaskParams(ExecContextApiData.SimpleExecContext sec, Long headTaskId) {
+        TxUtils.checkTxNotExists();
+        final TaskImpl headTask = taskTxService.findByIdReadOnly(headTaskId);
+        if (headTask == null) {
+            throw new IllegalStateException("831.310 grafted head task #" + headTaskId
+                    + " not found in execContext #" + sec.execContextId);
+        }
+        return headTask.getTaskParamsYaml();
+    }
+
+    /**
      * {@link #resolveResetPointTaskId(Long, String, String)} searching only the tasks this graft created: the line
      * ctx is fresh, so every task at it is one of them. Falls back to the whole-ExecContext scan when none of them
      * matches - RUN_NOW resets and re-expands the line after it was created, and this search must not decide on
@@ -244,11 +263,13 @@ public class ExecContextGraftService {
     @Nullable
     private Long resolveResetPointTaskId(Long execContextId, List<Long> createdTaskIds, String lineCtxId,
                                          @Nullable String resetPointFunctionCode) {
+        TxUtils.checkTxNotExists();
+
         if (resetPointFunctionCode == null) {
             return null;
         }
         for (Long id : createdTaskIds) {
-            TaskImpl t = taskRepository.findByIdReadOnly(id);
+            TaskImpl t = taskTxService.findByIdReadOnly(id);
             if (t == null) {
                 continue;
             }
@@ -295,7 +316,7 @@ public class ExecContextGraftService {
      * findByIdReadOnly), so it is valid both tx-free (public attachGroup) and inside a tx (in-band).
      */
     public GraftSetup graftSetup(Long execContextId, Long targetTaskId, GroupRef groupRef) {
-        ExecContextImpl ec = execContextCache.findById(execContextId, true);
+        ExecContextImpl ec = execContextRepository.findByIdNullable(execContextId);
         if (ec == null) {
             throw new IllegalStateException("830.040 ExecContext #" + execContextId + " not found");
         }
@@ -397,7 +418,8 @@ public class ExecContextGraftService {
         for (int i = 0; i < graft.inputBindings.size(); i++) {
             final String enclosingName = graft.inputBindings.get(i);
             final String formalName = group.inputs.get(i).name;
-            Variable v = variableTxService.findVariableInAllInternalContexts(enclosingName, resolutionTaskContextId, execContextId);
+            // in the caller's transaction (task production): a Variable written by it is not committed yet and must be seen
+            Variable v = variableTxService.findVariableInAllInternalContextsAsVariableSearch(enclosingName, resolutionTaskContextId, execContextId).variable();
             if (v == null) {
                 throw new IllegalStateException("01.830.340 graft '" + graft.groupName + "' bind input '" + enclosingName
                         + "' not resolvable at ctx " + resolutionTaskContextId + " of execContext #" + execContextId);
@@ -421,7 +443,8 @@ public class ExecContextGraftService {
      */
     @Nullable
     public InputBinding resolveEnclosingDynamicSplitterBinding(Long execContextId, Long targetTaskId, String currTaskContextId) {
-        TaskImpl targetTask = taskRepository.findByIdReadOnly(targetTaskId);
+        TxUtils.checkTxExists();
+        TaskImpl targetTask = taskRepository.findById(targetTaskId).orElse(null);
         if (targetTask == null) {
             return null;
         }

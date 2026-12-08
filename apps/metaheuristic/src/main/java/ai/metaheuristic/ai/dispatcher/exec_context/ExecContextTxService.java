@@ -61,6 +61,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.interceptor.TransactionAspectSupport;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -106,6 +107,7 @@ public class ExecContextTxService {
 
     @Transactional(readOnly = true)
     public SourceCodeApiData.ExecContextResult getExecContextExtended(Long execContextId) {
+        TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
         ExecContextImpl execContext = execContextCache.findById(execContextId, true);
         if (execContext == null) {
             return new SourceCodeApiData.ExecContextResult("705.180 execContext wasn't found, execContextId: " + execContextId);
@@ -227,7 +229,7 @@ public class ExecContextTxService {
 
     @Transactional
     public void deleteExecContext(Long execContextId) {
-        ExecContextImpl ec = execContextCache.findById(execContextId, true);
+        ExecContextImpl ec = execContextCache.findById(execContextId);
         if (ec==null) {
             return;
         }
@@ -244,6 +246,7 @@ public class ExecContextTxService {
 
     @Transactional(readOnly = true)
     public SourceCodeApiData.ExecContextForDeletion getExecContextExtendedForDeletion(Long execContextId, UserContext context) {
+        TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
         ExecContextImpl execContext = execContextCache.findById(execContextId, true);
         if (execContext == null) {
             return new SourceCodeApiData.ExecContextForDeletion("705.260 execContext wasn't found, execContextId: " + execContextId);
@@ -255,7 +258,7 @@ public class ExecContextTxService {
 
     @Transactional
     public OperationStatusRest deleteExecContextById(Long execContextId, UserContext context) {
-        ExecContextImpl ec = execContextCache.findById(execContextId, true);
+        ExecContextImpl ec = execContextCache.findById(execContextId);
         if (ec==null) {
             throw new CommonRollbackException("705.280 ExecContext wasn't found, execContextId: " + execContextId, ERROR);
         }

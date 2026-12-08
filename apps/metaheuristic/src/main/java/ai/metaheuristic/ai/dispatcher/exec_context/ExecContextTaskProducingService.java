@@ -94,7 +94,8 @@ public class ExecContextTaskProducingService {
                 ecpyForInputs.variables.inputs,
                 CommonConsts.TOP_LEVEL_CONTEXT_ID,
                 (name, contextId) -> {
-                    var v = variableTxService.findVariableInAllInternalContexts(name, contextId, execContext.id);
+                    // in the caller's transaction: an input seeded by it is not committed yet and must be seen
+                    var v = variableTxService.findVariableInAllInternalContextsAsVariableSearch(name, contextId, execContext.id).variable();
                     return v==null ? null : v.id;
                 },
                 (name, contextId) -> variableTxService.createInitializedWithNull(name, execContext.id, contextId).id);

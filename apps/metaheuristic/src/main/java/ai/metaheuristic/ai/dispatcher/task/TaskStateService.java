@@ -53,6 +53,7 @@ public class TaskStateService {
     private final ExecContextCache execContextCache;
     private final TaskExecStateService taskExecStateService;
     private final TaskRepository taskRepository;
+    private final TaskTxService taskTxService;
 
     @Async
     @EventListener
@@ -77,11 +78,13 @@ public class TaskStateService {
 
     // 041 Phase 10: the parents are passed in - they come from the segments (SegmentStates.parentsOf)
     private boolean allDirectParentsDead(Set<ExecContextData.TaskVertex> parents) {
+        TxUtils.checkTxNotExists();
+
         if (parents.isEmpty()) {
             return false;
         }
         for (ExecContextData.TaskVertex parent : parents) {
-            TaskImpl p = taskRepository.findByIdReadOnly(parent.taskId);
+            TaskImpl p = taskTxService.findByIdReadOnly(parent.taskId);
             if (p == null) {
                 return false;
             }
@@ -96,7 +99,7 @@ public class TaskStateService {
     private void changeTaskStateToInitForChildrenTasksTxEventInternal(ChangeTaskStateToInitForChildrenTasksEvent event) {
         TxUtils.checkTxNotExists();
 
-        TaskImpl task = taskRepository.findByIdReadOnly(event.taskId);
+        TaskImpl task = taskTxService.findByIdReadOnly(event.taskId);
         if (task==null) {
             return;
         }
@@ -129,7 +132,7 @@ public class TaskStateService {
             boolean nextState = true;
             boolean anyParentError = false;
             for (ExecContextData.TaskVertex vertex : parents) {
-                TaskImpl t = taskRepository.findByIdReadOnly(vertex.taskId);
+                TaskImpl t = taskTxService.findByIdReadOnly(vertex.taskId);
                 if (t==null) {
                     log.error("189.160 task #{} wasn't found", vertex.taskId);
                     continue;
@@ -162,7 +165,7 @@ public class TaskStateService {
             }
             // F2: a SKIPPED child (e.g. a place-now grafted line = a dormant, objection-reopenable line) is a
             // terminal flow-control decision for THIS run; a completing parent must NOT un-skip it back to INIT.
-            TaskImpl subTaskEntity = taskRepository.findByIdReadOnly(subTask.taskId);
+            TaskImpl subTaskEntity = taskTxService.findByIdReadOnly(subTask.taskId);
             if (subTaskEntity != null && EnumsApi.TaskExecState.from(subTaskEntity.execState) == EnumsApi.TaskExecState.SKIPPED) {
                 continue;
             }

@@ -94,6 +94,7 @@ public class ExecContextSegmentTxService {
     private final ExecContextJoinRepository joinRepository;
     private final ExecContextSegmentIdService idService;
     private final TaskRepository taskRepository;
+    private final ExecContextSegmentReadOnlyTxService segmentReadOnlyTxService;
 
     /**
      * Adds newly created Tasks, each with the same parents - the segment counterpart of adding vertices and edges to the
@@ -455,6 +456,7 @@ public class ExecContextSegmentTxService {
     }
 
     private String ctxOf(Long taskId) {
+//        return segmentReadOnlyTxService.ctxOf(taskId);
         final TaskImpl t = taskRepository.findByIdReadOnly(taskId);
         if (t == null) {
             throw new IllegalStateException("01.913.090 Task #" + taskId + " not found");

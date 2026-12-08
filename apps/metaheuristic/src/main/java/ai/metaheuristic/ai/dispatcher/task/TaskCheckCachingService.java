@@ -85,6 +85,7 @@ public class TaskCheckCachingService {
     private final CacheProcessRepository cacheProcessRepository;
     private final ExecContextCache execContextCache;
     private final TaskRepository taskRepository;
+    private final TaskTxService taskTxService;
     private final ApplicationEventPublisher eventPublisher;
 
     private final LinkedList<RegisterTaskForCheckCachingEvent> queue = new LinkedList<>();
@@ -176,7 +177,7 @@ public class TaskCheckCachingService {
     public PrepareData getCacheProcess(ExecContextApiData.SimpleExecContext simpleExecContext, Long taskId) {
         TxUtils.checkTxNotExists();
 
-        TaskImpl task = taskRepository.findByIdReadOnly(taskId);
+        TaskImpl task = taskTxService.findByIdReadOnly(taskId);
         if (task==null) {
             log.debug("Task wasn't found, execContextId: {}, task: {}", simpleExecContext.execContextId, taskId);
             return PREPARE_DATA_NONE;

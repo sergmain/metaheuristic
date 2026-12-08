@@ -32,6 +32,7 @@ import ai.metaheuristic.commons.yaml.function.FunctionConfigYaml;
 import org.jspecify.annotations.Nullable;
 import ai.metaheuristic.ai.dispatcher.exec_context_task_state.ExecContextTaskStateSyncService;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
+import ai.metaheuristic.ai.dispatcher.task.TaskTxService;
 import ai.metaheuristic.ai.utils.TxUtils;
 import ai.metaheuristic.api.ConstsApi;
 import ai.metaheuristic.api.EnumsApi;
@@ -61,6 +62,7 @@ import java.util.List;
 public class ExecContextTaskResettingTopLevelService {
 
     private final TaskRepository taskRepository;
+    private final TaskTxService taskTxService;
     private final ExecContextTaskResettingService execContextTaskResettingService;
     private final ExecContextCache execContextCache;
     private final ExecutionGateService executionGateService;
@@ -99,7 +101,7 @@ public class ExecContextTaskResettingTopLevelService {
     @Async
     @EventListener
     public void resetTaskShort(ResetTaskShortEvent event) {
-        TaskImpl task = taskRepository.findByIdReadOnly(event.taskId);
+        TaskImpl task = taskTxService.findByIdReadOnly(event.taskId);
         if (task==null || EnumsApi.TaskExecState.isFinishedState(task.execState)) {
             return;
         }
@@ -160,7 +162,7 @@ public class ExecContextTaskResettingTopLevelService {
 
         final List<TaskData.TaskWithRecoveryStatus> statuses = new ArrayList<>(taskIds.size()+1);
         for (Long taskId : taskIds) {
-            TaskImpl task = taskRepository.findByIdReadOnly(taskId);
+            TaskImpl task = taskTxService.findByIdReadOnly(taskId);
             if (task==null) {
                 continue;
             }

@@ -65,6 +65,7 @@ public class ExecContextTaskAssigningTopLevelService implements ShutdownInterfac
     private final ExecContextCache execContextCache;
     private final ExecContextFSM execContextFSM;
     private final TaskRepository taskRepository;
+    private final TaskTxService taskTxService;
     private final TaskCheckCachingService taskCheckCachingService;
     private final TaskFinishingTxService taskFinishingTxService;
     private final ExecContextRepository execContextRepository;
@@ -226,7 +227,7 @@ public class ExecContextTaskAssigningTopLevelService implements ShutdownInterfac
         while ((taskIds = execContextFSM.getAllByProcessorIdIsNullAndExecContextIdAndIdIn(execContextId, filteredVertices, page++)).size()>0) {
 
             for (Long taskId : taskIds) {
-                TaskImpl task = taskRepository.findByIdReadOnly(taskId);
+                TaskImpl task = taskTxService.findByIdReadOnly(taskId);
                 if (task==null) {
                     if (log.isInfoEnabled()) stat.notAllocatedReasons.add("task #"+ taskId +" wasn't found");
                     continue;

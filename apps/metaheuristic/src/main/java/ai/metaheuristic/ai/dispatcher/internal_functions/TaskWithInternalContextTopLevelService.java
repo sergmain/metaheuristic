@@ -22,6 +22,7 @@ import ai.metaheuristic.ai.dispatcher.event.events.VariableUploadedEvent;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextCache;
 import ai.metaheuristic.ai.dispatcher.exec_context_variable_state.ExecContextVariableStateTopLevelService;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
+import ai.metaheuristic.ai.dispatcher.task.TaskTxService;
 import ai.metaheuristic.ai.dispatcher.variable.VariableSyncService;
 import ai.metaheuristic.ai.dispatcher.variable.VariableTxService;
 import ai.metaheuristic.ai.dispatcher.variable.VariableUtils;
@@ -61,11 +62,12 @@ public class TaskWithInternalContextTopLevelService {
     private final VariableTxService variableTxService;
     private final ExecContextCache execContextCache;
     private final TaskRepository taskRepository;
+    private final TaskTxService taskTxService;
     private final ExecContextVariableStateTopLevelService execContextVariableStateTopLevelService;
 
     public void storeResult(Long taskId, Long subExecContextId) {
         TxUtils.checkTxNotExists();
-        TaskImpl task = taskRepository.findByIdReadOnly(taskId);
+        TaskImpl task = taskTxService.findByIdReadOnly(taskId);
 
         if (task==null) {
             throw new InternalFunctionException(task_not_found, "992.020 Task not found #" + taskId);

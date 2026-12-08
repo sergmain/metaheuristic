@@ -263,14 +263,15 @@ public class VariableTxService {
         throw new IllegalStateException();
     }
 
+    /**
+     * Creates the uninitialized top-level output variable - the caller has checked, outside the transaction
+     * ({@link VariableReadOnlyTxService#findVariableInAllInternalContexts}), that none is visible there.
+     */
     @Transactional
     public void initOutputVariable(Long execContextId, ExecContextParams.Variable output) {
         TxUtils.checkTxExists();
 
-        Variable sv = findVariableInAllInternalContexts(output.name, CommonConsts.TOP_LEVEL_CONTEXT_ID, execContextId);
-        if (sv == null) {
-            Variable v = createUninitialized(output.name, execContextId, CommonConsts.TOP_LEVEL_CONTEXT_ID);
-        }
+        Variable v = createUninitialized(output.name, execContextId, CommonConsts.TOP_LEVEL_CONTEXT_ID);
     }
 
     @Transactional
@@ -476,7 +477,7 @@ public class VariableTxService {
         if (p==null) {
             return null;
         }
-        Variable v = findVariableInAllInternalContexts(variable, p.internalContextId, execContext.id);
+        Variable v = findVariableInAllInternalContextsAsVariableSearch(variable, p.internalContextId, execContext.id).variable;
         return v;
     }
 
@@ -484,12 +485,6 @@ public class VariableTxService {
     public enum SearchResultType {found_db, found_ec, not_found}
     public record VariableSearch(@Nullable Variable variable, SearchResultType resultType) {}
     public static VariableSearch VARIABLE_OT_FOUND = new VariableSearch(null,SearchResultType.not_found);
-
-    @Nullable
-    public Variable findVariableInAllInternalContexts(String variable, String taskContextId, Long execContextId) {
-        VariableSearch variableSearch = findVariableInAllInternalContextsAsVariableSearch(variable,  taskContextId, execContextId);
-        return variableSearch.variable;
-    }
 
     /**
      * EXACT-context lookup: the variable named {@code variable} at PRECISELY {@code taskContextId} (no
@@ -527,10 +522,6 @@ public class VariableTxService {
     }
 
     public VariableSearch findVariableInAllInternalContextsAsVariableSearch(String variable, String taskContextId, Long execContextId) {
-        ExecContextImpl execContext = execContextCache.findById(execContextId, true);
-        if (execContext == null) {
-            return VARIABLE_OT_FOUND;
-        }
         // 041 Phase 21: the whole-ExecContext variable-state record is gone (it had no entries since Phase 9, which
         // put them into segments), so the walk below is what ran: an exact-ctx DB probe per level, then the full DB walk
 

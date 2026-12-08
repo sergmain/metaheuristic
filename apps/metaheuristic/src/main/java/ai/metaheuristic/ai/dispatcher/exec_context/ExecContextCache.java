@@ -40,6 +40,7 @@ import org.springframework.stereotype.Service;
 public class ExecContextCache {
 
     private final ExecContextRepository execContextRepository;
+    private final ExecContextReadOnlyTxService execContextReadOnlyTxService;
 
     public ExecContextImpl save(ExecContextImpl execContext) {
         TxUtils.checkTxExists();
@@ -85,11 +86,18 @@ public class ExecContextCache {
         return findById(id, false);
     }
 
+    /**
+     * {@code detached=true} - for code which runs without a transaction: the read runs in its own read-only
+     * transaction which always ends in rollback ({@link ExecContextReadOnlyTxService#findByIdReadOnly}); and for a
+     * {@code @Transactional(readOnly = true)} method which marks its own transaction rollback-only as its first statement -
+     * the read joins that transaction, which ends in rollback anyway. Inside any other caller's transaction use
+     * {@link #findById(Long)}.
+     */
     @Nullable
     public ExecContextImpl findById(Long id, boolean detached) {
         if (detached) {
-            final ExecContextImpl execContext = execContextRepository.findByIdNullable(id);
-            return execContext;
+            // was: final ExecContextImpl execContext = execContextRepository.findByIdNullable(id); return execContext;
+            return execContextReadOnlyTxService.findByIdReadOnly(id);
         }
         TxUtils.checkTxExists();
         return execContextRepository.findById(id).orElse(null);

@@ -98,7 +98,7 @@ public class MhMcpListSourceCodesToolTest extends PreparingSourceCode {
         final Authentication authentication = new UsernamePasswordAuthenticationToken(getAccount(), null, List.of());
         final McpSyncServerExchange exchange = new McpSyncServerExchange(new McpAsyncServerExchange(
                 null, null, null, null, McpTransportContext.create(Map.of("authentication", authentication))));
-        return new MhMcpToolDefinitions(null, null, null, null, null, null, null, null, null, null, userContextService, null, null, null, null, null, null, sourceCodeTxService, null, null, null, null, null, null)
+        return new MhMcpToolDefinitions(null, null, null, null, null, null, null, null, null, null, userContextService, null, null, null, null, null, null, sourceCodeTxService, null, null, null, null, null, null, null)
                 .getAllToolSpecifications().stream()
                 .filter(s -> TOOL.equals(s.tool().name()))
                 .findFirst()

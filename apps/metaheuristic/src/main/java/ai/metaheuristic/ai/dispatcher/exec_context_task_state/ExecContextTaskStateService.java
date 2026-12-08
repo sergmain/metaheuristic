@@ -25,6 +25,8 @@ import ai.metaheuristic.ai.dispatcher.event.events.UpdateTaskExecStatesInExecCon
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextCache;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextOperationStatusWithTaskList;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
+import ai.metaheuristic.ai.dispatcher.task.TaskTxService;
+import ai.metaheuristic.ai.utils.TxUtils;
 import ai.metaheuristic.ai.dispatcher.task.TaskExecStateService;
 import ai.metaheuristic.ai.dispatcher.task.TaskQueue;
 import ai.metaheuristic.ai.dispatcher.task.TaskSyncService;
@@ -58,6 +60,7 @@ public class ExecContextTaskStateService {
 
     private final ExecContextTaskStateTxService execContextTaskStateService;
     private final TaskRepository taskRepository;
+    private final TaskTxService taskTxService;
     private final ExecContextCache execContextCache;
     private final TaskExecStateService taskExecStateService;
 
@@ -102,7 +105,7 @@ public class ExecContextTaskStateService {
             // 041 Phase 9: neither the whole graph nor the whole task-state record is loaded; a Task whose segment state
             // already equals its MH_TASK state is skipped inside the segment state change (SegmentStateChange.apply)
             for (Long taskId : event.taskIds) {
-                TaskImpl task = taskRepository.findByIdReadOnly(taskId);
+                TaskImpl task = taskTxService.findByIdReadOnly(taskId);
                 if (task==null) {
                     continue;
                 }
@@ -165,12 +168,14 @@ public class ExecContextTaskStateService {
      * (in the TxService); the transient graph/DB split is absorbed by reconciliation.
      */
     private void persistSkippedTasksInDb(Set<TaskData.TaskWithState> skippedTasks) {
+        TxUtils.checkTxNotExists();
+
         for (TaskData.TaskWithState t : skippedTasks) {
             if (t.state != EnumsApi.TaskExecState.SKIPPED) {
                 // rn only SKIPPED state must go here
                 throw new IllegalStateException("(t.state!=SKIPPED)");
             }
-            if (taskRepository.findByIdReadOnly(t.taskId) == null) {
+            if (taskTxService.findByIdReadOnly(t.taskId) == null) {
                 log.error("305.200 Graph state is compromised, found task in graph but it doesn't exist in db");
                 continue;
             }

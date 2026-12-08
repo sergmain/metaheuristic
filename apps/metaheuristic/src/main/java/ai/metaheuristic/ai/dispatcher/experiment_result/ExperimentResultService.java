@@ -27,6 +27,7 @@ import ai.metaheuristic.ai.dispatcher.repositories.ExperimentRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.ExperimentResultRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.ExperimentTaskRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
+import ai.metaheuristic.ai.utils.TxUtils;
 import ai.metaheuristic.ai.dispatcher.variable.InlineVariableUtils;
 import ai.metaheuristic.ai.dispatcher.variable.VariableTxService;
 import ai.metaheuristic.ai.exceptions.InternalFunctionException;
@@ -131,6 +132,7 @@ public class ExperimentResultService {
     }
 
     private OperationStatusRest internalStoreExperimentToExperimentResult(ExecContextApiData.SimpleExecContext simpleExecContext, TaskParamsYaml taskParamsYaml) {
+        TxUtils.checkTxExists();
         Long experimentId = experimentRepository.findIdByExecContextId(simpleExecContext.execContextId);
 
         if (experimentId==null ) {
@@ -228,7 +230,7 @@ public class ExperimentResultService {
 
         for (Long taskId : ids) {
 
-            TaskImpl t = taskRepository.findByIdReadOnly(taskId);
+            TaskImpl t = taskRepository.findById(taskId).orElse(null);
             if (t == null) {
                 return new OperationStatusRest(EnumsApi.OperationStatus.ERROR,"Task #"+taskId+" wasn't found");
             }

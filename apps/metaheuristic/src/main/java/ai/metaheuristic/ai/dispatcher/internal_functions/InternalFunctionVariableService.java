@@ -21,6 +21,7 @@ import ai.metaheuristic.ai.dispatcher.beans.Variable;
 import ai.metaheuristic.ai.dispatcher.data.InternalFunctionData;
 import ai.metaheuristic.ai.dispatcher.repositories.*;
 import ai.metaheuristic.ai.dispatcher.variable.VariableTxService;
+import ai.metaheuristic.ai.dispatcher.variable.VariableReadOnlyTxService;
 import ai.metaheuristic.ai.dispatcher.variable.VariableUtils;
 import ai.metaheuristic.ai.dispatcher.variable_global.GlobalVariableTxService;
 import ai.metaheuristic.ai.dispatcher.variable_global.SimpleGlobalVariable;
@@ -48,6 +49,7 @@ import java.util.Objects;
 public class InternalFunctionVariableService {
 
     private final VariableTxService variableService;
+    private final VariableReadOnlyTxService variableReadOnlyTxService;
     private final GlobalVariableRepository globalVariableRepository;
     private final GlobalVariableTxService globalVariableService;
     private final ExecContextRepository execContextRepository;
@@ -73,8 +75,9 @@ public class InternalFunctionVariableService {
     public List<VariableUtils.VariableHolder> discoverVariables(Long execContextId, String taskContextId, String[] names, boolean throwsException) {
         List<VariableUtils.VariableHolder> holders = new ArrayList<>();
         for (String name : names) {
-            Variable v = variableService.findVariableInAllInternalContexts(name, taskContextId, execContextId);
-            v = variableService.findVariableInAllInternalContexts(name, taskContextId, execContextId);
+            Variable v = variableReadOnlyTxService.findVariableInAllInternalContexts(name, taskContextId, execContextId);
+            // TODO p9 2026-12-07 IDK why it's calling two times
+//            v = variableReadOnlyTxService.findVariableInAllInternalContexts(name, taskContextId, execContextId);
             if (v!=null) {
                 holders.add(new VariableUtils.VariableHolder(v));
             }
