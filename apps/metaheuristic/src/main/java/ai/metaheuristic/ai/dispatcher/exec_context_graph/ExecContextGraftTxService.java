@@ -26,7 +26,6 @@ import ai.metaheuristic.ai.dispatcher.data.VariableData;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextOperationStatusWithTaskList;
 import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentTxService;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
-import ai.metaheuristic.ai.utils.TxUtils;
 import ai.metaheuristic.ai.dispatcher.task.TaskProducingService;
 import ai.metaheuristic.ai.dispatcher.task.TaskSyncService;
 import ai.metaheuristic.ai.dispatcher.variable.VariableTxService;
@@ -175,17 +174,22 @@ public class ExecContextGraftTxService {
      * Stage 2 - WRITE-ONCE materialize the declared outputs at {@code lineCtxId} (fresh keys, never a
      * read-modify-write - S3 Object-Lock safe) and register the HEAD task's variable state so a clone's
      * collectVariableIds carries them. Caller MUST hold the ExecContext write lock.
-     * {@code tpy} is the TaskParamsYaml of the HEAD task, read by the caller outside the transaction.
      */
     @Transactional
     public void materializeOutputsTx(
-            ExecContextApiData.SimpleExecContext sec, Long headTaskId, TaskParamsYaml tpy, String lineCtxId,
+            ExecContextApiData.SimpleExecContext sec, Long headTaskId, String lineCtxId,
             List<ExecContextGraftService.OutputMaterialization> outputs) {
 
         if (outputs.isEmpty()) {
             log.info("831.300 no outputs to materialize at ctx {}", lineCtxId);
             return;
         }
+        TaskImpl headTask = taskRepository.findByIdReadOnly(headTaskId);
+        if (headTask == null) {
+            throw new IllegalStateException("831.310 grafted head task #" + headTaskId
+                    + " not found in execContext #" + sec.execContextId);
+        }
+        TaskParamsYaml tpy = headTask.getTaskParamsYaml();
 
         List<ExecContextApiData.VariableInfo> infos = new ArrayList<>();
         for (ExecContextGraftService.OutputMaterialization out : outputs) {
@@ -287,13 +291,12 @@ public class ExecContextGraftTxService {
     }
 
     private Long findHeadTaskId(Long execContextId, List<Long> createdTaskIds, String rootProcessCode) {
-        TxUtils.checkTxExists();
         // The grafted head is the newly-created (not pre-existing) task carrying the body-root process
         // code. Identity-by-newness + processCode is robust to how createTasksForSubProcesses derives
         // the ctx (sequential places it at the line ctx; other logics derive it).
         // Only the created tasks are read - the rest of the ExecContext is never loaded or parsed.
         for (Long id : createdTaskIds) {
-            TaskImpl t = taskRepository.findById(id).orElse(null);
+            TaskImpl t = taskRepository.findByIdReadOnly(id);
             if (t != null && rootProcessCode.equals(t.getTaskParamsYaml().task.processCode)) {
                 return t.id;
             }

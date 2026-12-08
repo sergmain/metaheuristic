@@ -21,7 +21,6 @@ import ai.metaheuristic.ai.dispatcher.beans.TaskImpl;
 import ai.metaheuristic.ai.dispatcher.beans.Variable;
 import ai.metaheuristic.ai.dispatcher.event.events.TaskCommunicationEvent;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
-import ai.metaheuristic.ai.dispatcher.task.TaskTxService;
 import ai.metaheuristic.ai.dispatcher.repositories.VariableRepository;
 import ai.metaheuristic.ai.dispatcher.southbridge.UploadResult;
 import ai.metaheuristic.ai.dispatcher.task.TaskSyncService;
@@ -63,7 +62,6 @@ import static ai.metaheuristic.ai.dispatcher.task.TaskVariableTopLevelService.OK
 public class ExecContextVariableTopLevelService {
 
     private final TaskRepository taskRepository;
-    private final TaskTxService taskTxService;
     private final TaskVariableTopLevelService taskVariableTopLevelService;
     private final VariableTxService variableService;
     private final VariableRepository variableRepository;
@@ -93,7 +91,7 @@ public class ExecContextVariableTopLevelService {
         }
         catch (ObjectOptimisticLockingFailureException th) {
             if (log.isDebugEnabled()) {
-                TaskImpl t = taskTxService.findByIdReadOnly(taskId);
+                TaskImpl t = taskRepository.findByIdReadOnly(taskId);
                 if (t==null) {
                     log.debug("440.080 uploadVariable(), task #{} wasn't found", taskId);
                 }
@@ -181,7 +179,7 @@ public class ExecContextVariableTopLevelService {
                 uploadResult = TaskSyncService.getWithSync(taskId, () -> taskVariableTopLevelService.updateStatusOfVariable(taskId, variableId));
             }
             if (log.isDebugEnabled()) {
-                TaskImpl t = taskTxService.findByIdReadOnly(taskId);
+                TaskImpl t = taskRepository.findByIdReadOnly(taskId);
                 if (t==null) {
                     log.debug("440.300 uploadVariable(), task #{} wasn't found", taskId);
                 }
@@ -193,7 +191,7 @@ public class ExecContextVariableTopLevelService {
         }
         catch (ObjectOptimisticLockingFailureException th) {
             if (log.isDebugEnabled()) {
-                TaskImpl t = taskTxService.findByIdReadOnly(taskId);
+                TaskImpl t = taskRepository.findByIdReadOnly(taskId);
                 if (t==null) {
                     log.debug("440.340 uploadVariable(), task #{} wasn't found", taskId);
                 }

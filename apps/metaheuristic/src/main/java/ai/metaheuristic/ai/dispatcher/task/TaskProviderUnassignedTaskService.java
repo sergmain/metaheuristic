@@ -71,7 +71,6 @@ public class TaskProviderUnassignedTaskService {
 
     private final TaskProviderTransactionalService taskProviderTransactionalService;
     private final TaskRepository taskRepository;
-    private final TaskTxService taskTxService;
     private final ExecContextStatusService execContextStatusService;
     private final TaskCheckCachingService taskCheckCachingTopLevelService;
     private final FunctionService functionService;
@@ -265,7 +264,7 @@ public class TaskProviderUnassignedTaskService {
             return searching;
         }
 
-        TaskImpl t = taskTxService.findByIdReadOnly(resultTask.queuedTask.task.id);
+        TaskImpl t = taskRepository.findByIdReadOnly(resultTask.queuedTask.task.id);
         if (t==null) {
             log.warn("317.180 Can't assign task #{}, task doesn't exist", resultTask.queuedTask.task.id);
             searching.status = task_doesnt_exist;

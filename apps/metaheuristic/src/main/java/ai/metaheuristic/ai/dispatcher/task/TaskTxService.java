@@ -23,12 +23,10 @@ import ai.metaheuristic.api.data.task.TaskApiData;
 import ai.metaheuristic.commons.yaml.task.TaskParamsYaml;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.interceptor.TransactionAspectSupport;
 
 import java.util.HashMap;
 import java.util.List;
@@ -68,27 +66,8 @@ public class TaskTxService {
         return task;
     }
 
-    /**
-     * A Task for code which runs without a transaction (the caller asserts it with {@code TxUtils.checkTxNotExists()}, or it
-     * is an entry point with no transaction: a REST or MCP handler, a scheduler, a queue thread). The read runs in its own
-     * read-only transaction which always ends in rollback. {@code findById} goes through {@code EntityManager.find}, so the
-     * TaskImpl second-level cache region is used - the JPQL {@link TaskRepository#findByIdReadOnly} runs its SQL every time.
-     * The returned Task is detached.
-     *
-     * <p>Inside a caller's transaction use {@code taskRepository.findById(id)}: joined to the caller's transaction, this
-     * method would mark it rollback-only - the caller's writes are rolled back and its commit throws
-     * {@code UnexpectedRollbackException}.
-     */
-    @Nullable
-    @Transactional(readOnly = true)
-    public TaskImpl findByIdReadOnly(Long taskId) {
-        TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
-        return taskRepository.findById(taskId).orElse(null);
-    }
-
     @Transactional(readOnly = true)
     public Map<Long, TaskApiData.TaskState> getExecStateOfTasks(Long execContextId) {
-        TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
         long mills = System.currentTimeMillis();
         List<Long> ids = taskRepository.findAllTaskIdsByExecContextId(execContextId);
         Map<Long, TaskApiData.TaskState> states = new HashMap<>(ids.size() + 1);
@@ -117,7 +96,6 @@ public class TaskTxService {
      */
     @Transactional(readOnly = true)
     public Map<Long, TaskApiData.TaskState> getExecStateOfTasksThroughEntries(Long execContextId) {
-        TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
         // 072 Phase 13 CT Green-1: was
         // return getExecStateOfTasks(execContextId);
         final Map<Long, TaskApiData.TaskState> states = getExecStateOfTasks(execContextId);

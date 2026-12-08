@@ -32,7 +32,6 @@ import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextSyncService;
 import ai.metaheuristic.ai.dispatcher.processor.ProcessorCache;
 import ai.metaheuristic.ai.dispatcher.repositories.ProcessorCoreRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
-import ai.metaheuristic.ai.utils.TxUtils;
 import ai.metaheuristic.ai.dispatcher.repositories.VariableRepository;
 import ai.metaheuristic.ai.dispatcher.source_code.SourceCodeCache;
 import ai.metaheuristic.ai.dispatcher.variable.VariableSyncService;
@@ -246,7 +245,6 @@ public class BatchResultProcessorTxService {
     private void storeGlobalBatchStatus(
             ExecContextApiData.SimpleExecContext simpleExecContext, String taskContextId, TaskParamsYaml taskParamsYaml, Path zipDir, Long taskId) {
         // TODO 2021-03-23 refactor as event
-        // TODO 2026-12-07 P9 move outside of TX
         BatchStatusProcessor status = prepareStatus(simpleExecContext);
 
         Path statusFile = zipDir.resolve("status.txt");
@@ -495,8 +493,7 @@ public class BatchResultProcessorTxService {
 
     @SuppressWarnings("DuplicateBranchesInSwitch")
     private void storeStatusOfTask(BatchStatusProcessor bs, Long execContextId, Long taskId) {
-        // TODO 2026-12-07 P9 replace with readOnly method which return detached entity
-        final TaskImpl task = taskRepository.findById(taskId).orElse(null);
+        final TaskImpl task = taskRepository.findByIdReadOnly(taskId);
         if (task==null) {
             String msg = "993.220 Can't find task #" + taskId;
             log.info(msg);

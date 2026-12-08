@@ -132,7 +132,7 @@ public class ExecContextMaterializeTxService {
         // the owners' records
         final Map<Long, TaskImpl> owners = new LinkedHashMap<>();
         for (Long id : refs) {
-            final TaskImpl t = taskRepository.findById(id).orElse(null);
+            final TaskImpl t = taskRepository.findByIdReadOnly(id);
             if (t == null) {
                 throw new IllegalStateException("01.965.020 reference Task #" + id + " of ExecContext #" + execContextId + " has no record");
             }

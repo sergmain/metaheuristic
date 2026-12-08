@@ -104,7 +104,6 @@ public class ExecContextMaterializeTest extends PreparingSourceCode {
     @Autowired private TaskResetService taskResetService;
     @Autowired private ExecContextTaskResettingService execContextTaskResettingService;
     @Autowired private VariableTxService variableTxService;
-    @Autowired private ai.metaheuristic.ai.dispatcher.variable.VariableReadOnlyTxService variableReadOnlyTxService;
     @Autowired private ai.metaheuristic.ai.dispatcher.task.TaskTxService taskTxService;
 
     @Override
@@ -310,7 +309,7 @@ public class ExecContextMaterializeTest extends PreparingSourceCode {
         final Variable owners = variables(sourceId).stream().filter(v -> "v1".equals(v.name) && line.equals(v.taskContextId))
                 .findFirst().orElseThrow(() -> new AssertionError("FIXTURE: the source has 'v1' at " + line));
 
-        final Variable found = variableReadOnlyTxService.findVariableInAllInternalContexts("v1", line, copyId);
+        final Variable found = variableTxService.findVariableInAllInternalContexts("v1", line, copyId);
         final Variable exact = variableTxService.findVariableByExactTaskContextId("v1", line, copyId);
 
         // CT Green-1: the copy has no row of 'v1' - a lookup by the copy's ExecContext id finds nothing

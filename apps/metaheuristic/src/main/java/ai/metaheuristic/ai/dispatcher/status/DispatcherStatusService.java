@@ -19,8 +19,6 @@ package ai.metaheuristic.ai.dispatcher.status;
 import ai.metaheuristic.ai.dispatcher.beans.*;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextTopLevelService;
 import ai.metaheuristic.ai.dispatcher.repositories.*;
-import ai.metaheuristic.ai.dispatcher.task.TaskTxService;
-import ai.metaheuristic.ai.utils.TxUtils;
 import ai.metaheuristic.commons.utils.CollectionUtils;
 import ai.metaheuristic.ai.utils.StatusUtils;
 import ai.metaheuristic.api.EnumsApi;
@@ -50,7 +48,6 @@ public class DispatcherStatusService {
     private final SourceCodeRepository sourceCodeRepository;
     private final ExecContextRepository execContextRepository;
     private final TaskRepository taskRepository;
-    private final TaskTxService taskTxService;
     private final ExecContextTopLevelService execContextTopLevelService;
     private final ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentReadService segmentReadService;
 
@@ -70,8 +67,6 @@ public class DispatcherStatusService {
     }
 
     public String statusExecContext(Long id, UserContext context, Authentication authentication) {
-        TxUtils.checkTxNotExists();
-
         ExecContextImpl ec = execContextRepository.findById(id).orElse(null);
         if (ec == null) {
             return "ExecContext with id #" + id + " wasn't found\n";
@@ -105,7 +100,7 @@ public class DispatcherStatusService {
         List<ExecContextApiData.VariableState> varStates = segmentReadService.variableStates(ec.id);
         Map<Long, EnumsApi.TaskExecState> taskStates = new java.util.TreeMap<>(segmentReadService.snapshot(ec.id).states());
         for (Map.Entry<Long, EnumsApi.TaskExecState> en : taskStates.entrySet()) {
-            TaskImpl task = taskTxService.findByIdReadOnly(en.getKey());
+            TaskImpl task = taskRepository.findByIdReadOnly(en.getKey());
             if (task!=null) {
                 var funcCode = task.getTaskParamsYaml().task.function.code;
                 s.append(S.f("  Task: #%d, %s. Func: %s\n", en.getKey(), en.getValue(), funcCode));

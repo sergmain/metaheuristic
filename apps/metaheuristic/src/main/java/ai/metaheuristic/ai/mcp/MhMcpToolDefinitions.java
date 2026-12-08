@@ -52,7 +52,6 @@ import ai.metaheuristic.ai.dispatcher.beans.MetaStorageRegistry;
 import ai.metaheuristic.api.data.meta_storage.MetaStorageRegistryParams;
 import ai.metaheuristic.ai.dispatcher.source_code.SourceCodeTxService;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
-import ai.metaheuristic.ai.dispatcher.task.TaskTxService;
 import ai.metaheuristic.ai.dispatcher.processor.ProcessorTopLevelService;
 import ai.metaheuristic.ai.dispatcher.task.TaskResetService;
 import ai.metaheuristic.ai.dispatcher.variable.VariableTxService;
@@ -172,7 +171,6 @@ public class MhMcpToolDefinitions {
     private final ai.metaheuristic.ai.dispatcher.vault.VaultService vaultService;
     private final DispatcherEventQueryService dispatcherEventQueryService;
     private final MetaStorageCloneService metaStorageCloneService;
-    private final TaskTxService taskTxService;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -1313,7 +1311,7 @@ public class MhMcpToolDefinitions {
     private CallToolResult handleGetTaskInfo(McpSyncServerExchange exchange, CallToolRequest request) {
         Long taskId = getRequiredLong(request.arguments(), "taskId");
         log.info("260.120 MCP getTaskInfo({})", taskId);
-        TaskImpl task = taskTxService.findByIdReadOnly(taskId);
+        TaskImpl task = taskRepository.findByIdReadOnly(taskId);
         if (task == null) {
             return errorResult("Task #" + taskId + " not found");
         }
@@ -1346,7 +1344,7 @@ public class MhMcpToolDefinitions {
     private CallToolResult handleResetTask(McpSyncServerExchange exchange, CallToolRequest request) {
         Long taskId = getRequiredLong(request.arguments(), "taskId");
         log.info("260.140 MCP resetTask({})", taskId);
-        TaskImpl task = taskTxService.findByIdReadOnly(taskId);
+        TaskImpl task = taskRepository.findByIdReadOnly(taskId);
         if (task == null) {
             return toCallToolResult(new OperationResultDto(false, "Task #" + taskId + " not found"));
         }

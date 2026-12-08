@@ -35,7 +35,6 @@ import ai.metaheuristic.ai.dispatcher.processor.ProcessorCache;
 import ai.metaheuristic.ai.dispatcher.quotas.QuotasUtils;
 import ai.metaheuristic.ai.dispatcher.repositories.ProcessorCoreRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
-import ai.metaheuristic.ai.dispatcher.repositories.ExecContextRepository;
 import ai.metaheuristic.ai.dispatcher.variable.VariableTxService;
 import ai.metaheuristic.ai.utils.TxUtils;
 import ai.metaheuristic.ai.yaml.communication.dispatcher.DispatcherCommParamsYaml;
@@ -78,8 +77,6 @@ public class TaskProviderTopLevelService {
 
     private final Globals globals;
     private final TaskRepository taskRepository;
-    private final TaskTxService taskTxService;
-    private final ExecContextRepository execContextRepository;
     private final ProcessorCache processorCache;
     private final ProcessorCoreRepository processorCoreRepository;
     private final ExecContextStatusService execContextStatusService;
@@ -100,7 +97,7 @@ public class TaskProviderTopLevelService {
             if (TaskQueueService.alreadyRegistered(taskId)) {
                 return;
             }
-            final TaskImpl task = taskTxService.findByIdReadOnly(taskId);
+            final TaskImpl task = taskRepository.findByIdReadOnly(taskId);
             if (task == null) {
                 log.warn("393.040 Can't register task #{}, task doesn't exist", taskId);
                 return;
@@ -259,7 +256,7 @@ public class TaskProviderTopLevelService {
 
     public void setTaskExecStateInQueue(Long execContextId, Long taskId, EnumsApi.TaskExecState state) {
         log.debug("393.360 set task #{} as {}", taskId, state);
-        ExecContextImpl execContext = execContextRepository.findByIdNullable(execContextId);
+        ExecContextImpl execContext = execContextCache.findById(execContextId, true);
         if (execContext==null) {
             return;
         }
@@ -332,7 +329,7 @@ public class TaskProviderTopLevelService {
                         ()-> getTaskAndAssignToProcessor(processorAndCoreParams, isAcceptOnlySigned, quotas, taskIds));
 
         if (assignedTask!=null && log.isDebugEnabled()) {
-            TaskImpl task = taskTxService.findByIdReadOnly(assignedTask.taskId);
+            TaskImpl task = taskRepository.findByIdReadOnly(assignedTask.taskId);
             if (task==null) {
                 log.debug("393.480 findTask(), task #{} wasn't found", assignedTask.taskId);
             }
@@ -418,7 +415,7 @@ public class TaskProviderTopLevelService {
                 if (execState==EnumsApi.TaskExecState.IN_PROGRESS.value) {
                     log.warn("393.680 already assigned task, core: #{}, task #{}, task execStatus: {}",
                         processorAndCoreParams.coreId(), taskId, EnumsApi.TaskExecState.from(execState));
-                    TaskImpl task = taskTxService.findByIdReadOnly(taskId);
+                    TaskImpl task = taskRepository.findByIdReadOnly(taskId);
                     if (task!=null) {
                         if (processorAndCoreParams.psy().env==null) {
                             log.error("393.720 Core #{} has empty env.yaml", processorAndCoreParams.coreId());

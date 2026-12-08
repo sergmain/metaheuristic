@@ -178,8 +178,7 @@ public class ExecContextSegmentStateTxService {
         }
 
         private String ctxOf(Long taskId) {
-            TxUtils.checkTxExists();
-            final TaskImpl t = taskRepository.findById(taskId).orElse(null);
+            final TaskImpl t = taskRepository.findByIdReadOnly(taskId);
             if (t == null) {
                 throw new IllegalStateException("01.916.050 Task #" + taskId + " not found, ExecContext #" + execContextId);
             }

@@ -336,7 +336,7 @@ public class TxSupportForTestingService {
         if (!globals.testing) {
             throw new IllegalStateException("Only for testing");
         }
-        return addTasksToGraph(execContextCache.findById(execContextId), parentTaskIds, taskIds, EnumsApi.TaskExecState.NONE);
+        return addTasksToGraph(execContextCache.findById(execContextId, true), parentTaskIds, taskIds, EnumsApi.TaskExecState.NONE);
     }
 
     @Transactional
@@ -344,7 +344,7 @@ public class TxSupportForTestingService {
         if (!globals.testing) {
             throw new IllegalStateException("Only for testing");
         }
-        return addTasksToGraph(execContextCache.findById(execContextId), parentTaskIds, taskIds, initialState);
+        return addTasksToGraph(execContextCache.findById(execContextId, true), parentTaskIds, taskIds, initialState);
     }
 
     private OperationStatusRest addTasksToGraph(@Nullable ExecContextImpl execContext, List<Long> parentTaskIds, List<TaskApiData.TaskWithContext> taskIds, EnumsApi.TaskExecState initialState) {
@@ -427,7 +427,7 @@ public class TxSupportForTestingService {
         if (!globals.testing) {
             throw new IllegalStateException("Only for testing");
         }
-        return variableTxService.findVariableInAllInternalContextsAsVariableSearch(name, taskContextId, execContextId).variable();
+        return variableTxService.findVariableInAllInternalContexts(name, taskContextId, execContextId);
     }
 
     @Transactional

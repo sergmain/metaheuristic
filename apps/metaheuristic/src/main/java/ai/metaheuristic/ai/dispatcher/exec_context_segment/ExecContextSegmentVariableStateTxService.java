@@ -156,10 +156,9 @@ public class ExecContextSegmentVariableStateTxService {
         /** The segment of a Task's line (ctx given, or read from the Task); null - logged - when there is none. */
         @Nullable
         ExecContextSegment segmentOf(Long taskId, @Nullable String ctxOrNull) {
-            TxUtils.checkTxExists();
             String ctx = ctxOrNull;
             if (ctx == null) {
-                final TaskImpl t = taskRepository.findById(taskId).orElse(null);
+                final TaskImpl t = taskRepository.findByIdReadOnly(taskId);
                 if (t == null) {
                     log.warn("01.917.040 Task #{} not found, ExecContext #{}", taskId, execContextId);
                     return null;

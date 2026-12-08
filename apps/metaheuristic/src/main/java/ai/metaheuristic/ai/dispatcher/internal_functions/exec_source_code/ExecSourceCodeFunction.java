@@ -30,7 +30,6 @@ import ai.metaheuristic.ai.dispatcher.repositories.SourceCodeRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.VariableRepository;
 import ai.metaheuristic.ai.dispatcher.source_code.SourceCodeCache;
 import ai.metaheuristic.ai.dispatcher.variable.VariableTxService;
-import ai.metaheuristic.ai.dispatcher.variable.VariableReadOnlyTxService;
 import ai.metaheuristic.ai.dispatcher.variable_global.GlobalVariableTxService;
 import ai.metaheuristic.ai.exceptions.ExecContextCommonException;
 import ai.metaheuristic.ai.exceptions.InternalFunctionException;
@@ -73,7 +72,6 @@ public class ExecSourceCodeFunction implements InternalFunction {
     private final SourceCodeCache sourceCodeCache;
     private final SourceCodeRepository sourceCodeRepository;
     private final VariableTxService variableTxService;
-    private final VariableReadOnlyTxService variableReadOnlyTxService;
     private final GlobalVariableTxService globalVariableService;
     private final ExecContextTopLevelService execContextTopLevelService;
     private final ExecContextCreatorTopLevelService execContextCreatorTopLevelService;
@@ -167,11 +165,7 @@ public class ExecSourceCodeFunction implements InternalFunction {
                 initInputVariable(tempDir, input, execContextResultRest, execContextParamsYaml, inputVariable);
             }
             for (ExecContextParams.Variable output : execContextParamsYaml.variables.outputs) {
-                final Variable sv = variableReadOnlyTxService.findVariableInAllInternalContexts(
-                        output.name, CommonConsts.TOP_LEVEL_CONTEXT_ID, execContextResultRest.execContext.id);
-                if (sv == null) {
-                    variableTxService.initOutputVariable(execContextResultRest.execContext.id, output);
-                }
+                variableTxService.initOutputVariable(execContextResultRest.execContext.id, output);
             }
         }
         catch (InternalFunctionException e) {
