@@ -80,15 +80,16 @@ public class ExecContextSegmentCloneTxService {
         target.lineCtxId = source.lineCtxId;
         target.forkTaskId = source.forkTaskId;
         target.createdOn = System.currentTimeMillis();
-        final ExecContextSegmentParams p = SegmentClone.reference(source.getExecContextSegmentParams(), inputVariableIdMap);
+        // 076 Phases 4 - 6: the source's content is read from its part records; the copy's tries go to its segment record,
+        // the rest to its own part records (created by this transaction, so they need no lock - decision 2.1.12)
+        final SegmentContent c = SegmentClone.reference(partTxService.content(source), inputVariableIdMap);
+        final ExecContextSegmentParams p = new ExecContextSegmentParams();
+        p.triesWasMade.putAll(c.triesWasMade());
         target.updateParams(p);
-        target.structureHash = SegmentStructureHash.structureHash(SegmentParamsConverter.segment(target.lineCtxId, target.forkTaskId, p));
+        target.structureHash = SegmentStructureHash.structureHash(SegmentParamsConverter.segment(target.lineCtxId, target.forkTaskId, c.graph()));
         segmentRepository.save(target);
         // 076 Phase 3: the copy's part records, from the source's; the data still lives in the segment's params
-        final ExecContextSegmentPartTxService.Parts sourceParts = partTxService.parts(sourceSegmentId);
-        partTxService.createParts(target, sourceParts.graph().getExecContextSegmentGraphParams(), target.structureHash,
-                sourceParts.taskState().getExecContextSegmentTaskStateParams(),
-                sourceParts.variableState().getExecContextSegmentVariableStateParams());
+        partTxService.createParts(target, c.graph(), target.structureHash, c.taskState(), c.variableState());
         return target.id;
     }
 

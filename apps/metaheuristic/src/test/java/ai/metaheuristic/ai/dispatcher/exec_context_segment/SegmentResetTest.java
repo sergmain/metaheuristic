@@ -27,6 +27,7 @@ import ai.metaheuristic.ai.dispatcher.task.TaskResetService;
 import ai.metaheuristic.ai.preparing.PreparingData;
 import ai.metaheuristic.ai.preparing.PreparingSourceCode;
 import ai.metaheuristic.ai.preparing.PreparingSourceCodeInitService;
+import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentGraphParams;
 import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentParams;
 import ai.metaheuristic.api.EnumsApi;
 import org.junit.jupiter.api.Test;
@@ -57,6 +58,8 @@ public class SegmentResetTest extends PreparingSourceCode {
     @Autowired private PreparingSourceCodeInitService preparingSourceCodeInitService;
     @Autowired private ExecContextBaselineSupport support;
     @Autowired private SegmentInvariantAsserts invariants;
+    // 076 Phases 4 - 6: a segment's lines, states and registrations are read from its part records
+    @Autowired private ExecContextSegmentPartTxService partTxService;
     @Autowired private TaskResetService taskResetService;
     @Autowired private ExecContextGraftService execContextGraftService;
     @Autowired private ExecContextSegmentRepository segmentRepository;
@@ -73,9 +76,14 @@ public class SegmentResetTest extends PreparingSourceCode {
                 .collect(Collectors.toMap(s -> s.lineCtxId, s -> s, (a, b) -> a, TreeMap::new));
     }
 
-    private static Map<String, Integer> versions(Map<String, ExecContextSegment> segments) {
+    // 076 Phases 4 - 6: a segment is written when its row or one of its part records is; VERSIONs only grow, so their sum
+    // moves exactly when one of them does. The part VERSIONs are read now, so call this right after loading {@code segments}.
+    private Map<String, Integer> versions(Map<String, ExecContextSegment> segments) {
         final Map<String, Integer> m = new TreeMap<>();
-        segments.forEach((ctx, s) -> m.put(ctx, s.version));
+        segments.forEach((ctx, s) -> {
+            final ExecContextSegmentPartTxService.Parts p = partTxService.parts(s.id);
+            m.put(ctx, s.version + p.graph().version + p.taskState().version + p.variableState().version);
+        });
         return m;
     }
 
@@ -131,25 +139,31 @@ public class SegmentResetTest extends PreparingSourceCode {
         final ExecContextGraftService.GraftResult gr = execContextGraftService.attachGroup(ec.id, splitterId,
                 new ExecContextGraftService.GroupRef("line"), List.of(), List.of(), ExecContextGraftService.Driver.PLACE_NOW, "mh.nop");
         assertNull(joinRepository.findByExecContextIdAndJoinTaskId(ec.id, postId), "a PLACE_NOW line is not registered");
-        assertFalse(lineOf(ec.id, gr.lineCtxId()).registered);
+        assertFalse(registered(ec.id, gr.lineCtxId()));
 
         taskResetService.resetTaskAndExecContext(ec.id, gr.headTaskId());
 
-        assertTrue(lineOf(ec.id, gr.lineCtxId()).registered, "the revived line registers itself");
+        assertTrue(registered(ec.id, gr.lineCtxId()), "the revived line registers itself");
         final ExecContextJoin post = joinOf(ec.id, postId);
         assertEquals(1, post.linesRegistered, "post gets a record with the one revived line");
         assertEquals(0, post.linesFinished);
         assertEquals(0, post.linesDead);
-        final ExecContextSegmentParams p = segmentsByCtx(ec.id).get(gr.lineCtxId()).getExecContextSegmentParams();
-        assertEquals(EnumsApi.TaskExecState.INIT, p.states.get(gr.headTaskId()), "the reset Task is INIT");
+        final SegmentContent p = partTxService.content(segmentsByCtx(ec.id).get(gr.lineCtxId()));
+        assertEquals(EnumsApi.TaskExecState.INIT, p.taskState().states.get(gr.headTaskId()), "the reset Task is INIT");
         final Long tailId = taskId(ec.id, "lineTail", gr.lineCtxId());
-        assertEquals(EnumsApi.TaskExecState.NONE, p.states.get(tailId), "its descendant in the line is NONE");
+        assertEquals(EnumsApi.TaskExecState.NONE, p.taskState().states.get(tailId), "its descendant in the line is NONE");
 
         invariants.assertAll(ec.id);
     }
 
-    private ExecContextSegmentParams.Line lineOf(Long ecId, String lineCtx) {
-        return segmentsByCtx(ecId).get(lineCtx).getExecContextSegmentParams().lines.stream()
+    /** 076 Phase 5: a line's registration is its ctx in its segment's task-state record (decision 2.3.3). */
+    private boolean registered(Long ecId, String lineCtx) {
+        lineOf(ecId, lineCtx);
+        return partTxService.content(segmentsByCtx(ecId).get(lineCtx)).taskState().registeredLines.contains(lineCtx);
+    }
+
+    private ExecContextSegmentGraphParams.Line lineOf(Long ecId, String lineCtx) {
+        return partTxService.content(segmentsByCtx(ecId).get(lineCtx)).graph().lines.stream()
                 .filter(l -> lineCtx.equals(l.ctx)).findFirst().orElseThrow();
     }
 }

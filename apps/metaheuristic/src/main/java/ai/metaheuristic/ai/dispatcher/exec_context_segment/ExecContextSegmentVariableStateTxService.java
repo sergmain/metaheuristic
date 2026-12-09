@@ -17,6 +17,7 @@
 package ai.metaheuristic.ai.dispatcher.exec_context_segment;
 
 import ai.metaheuristic.ai.dispatcher.beans.ExecContextSegment;
+import ai.metaheuristic.ai.dispatcher.beans.ExecContextSegmentVariableState;
 import ai.metaheuristic.ai.dispatcher.beans.TaskImpl;
 import ai.metaheuristic.ai.dispatcher.event.EventPublisherService;
 import ai.metaheuristic.ai.dispatcher.event.events.CheckTaskCanBeFinishedTxEvent;
@@ -50,6 +51,9 @@ import java.util.*;
  * <p>Callers hold the ExecContext's task-state lock: every writer of a segment runs under it, so two writes of one
  * segment never race on its {@code VERSION}.
  *
+ * <p>076-EXEC-CONTEXT-SEGMENT-SPLIT-PLAN, Phase 6: the entries live in the variable-state record of the segment; a write
+ * reads and writes only that record - never the segment, its graph or its task-state record.
+ *
  * <p>Error code prefix: {@code 01.917.} (unique to this class).
  */
 @Service
@@ -62,6 +66,7 @@ public class ExecContextSegmentVariableStateTxService {
     private final ExecContextSegmentTxService segmentTxService;
     private final TaskRepository taskRepository;
     private final EventPublisherService eventPublisherService;
+    private final ExecContextSegmentPartTxService partTxService;
 
     /** Entries of created Tasks: an existing entry of the Task has its inputs and outputs replaced, else it is added. */
     @Transactional
@@ -69,11 +74,11 @@ public class ExecContextSegmentVariableStateTxService {
         TxUtils.checkTxExists();
         final Touched touched = new Touched(execContextId);
         for (ExecContextApiData.VariableState e : entries) {
-            final ExecContextSegment s = touched.segmentOf(e.taskId, e.taskContextId);
+            final ExecContextSegmentVariableState s = touched.segmentOf(e.taskId, e.taskContextId);
             if (s == null) {
                 continue;
             }
-            final List<ExecContextApiData.VariableState> states = s.getExecContextSegmentParams().variableStates;
+            final List<ExecContextApiData.VariableState> states = s.getExecContextSegmentVariableStateParams().variableStates;
             final ExecContextApiData.VariableState existing = find(states, e.taskId);
             if (existing == null) {
                 states.add(e);
@@ -94,8 +99,8 @@ public class ExecContextSegmentVariableStateTxService {
         final Set<Long> tasksToCheck = new LinkedHashSet<>();
         for (VariableUploadedEvent event : events) {
             tasksToCheck.add(event.taskId);
-            final ExecContextSegment s = touched.segmentOf(event.taskId, null);
-            final ExecContextApiData.VariableState state = s == null ? null : find(s.getExecContextSegmentParams().variableStates, event.taskId);
+            final ExecContextSegmentVariableState s = touched.segmentOf(event.taskId, null);
+            final ExecContextApiData.VariableState state = s == null ? null : find(s.getExecContextSegmentVariableStateParams().variableStates, event.taskId);
             if (state == null || state.outputs == null || state.outputs.isEmpty()) {
                 log.warn("01.917.020 no output entry of Task #{} to mark, event {}", event.taskId, event);
                 continue;
@@ -117,8 +122,8 @@ public class ExecContextSegmentVariableStateTxService {
         TxUtils.checkTxExists();
         final Touched touched = new Touched(execContextId);
         for (InputVariablesInitedEvent event : events) {
-            final ExecContextSegment s = touched.segmentOf(event.taskId, null);
-            final ExecContextApiData.VariableState state = s == null ? null : find(s.getExecContextSegmentParams().variableStates, event.taskId);
+            final ExecContextSegmentVariableState s = touched.segmentOf(event.taskId, null);
+            final ExecContextApiData.VariableState state = s == null ? null : find(s.getExecContextSegmentVariableStateParams().variableStates, event.taskId);
             if (state == null || state.inputs == null) {
                 continue;
             }
@@ -144,18 +149,20 @@ public class ExecContextSegmentVariableStateTxService {
     }
 
     /** The segments one call reads, by ctx, and which of them it changed. */
+    // 076 Phase 6: what a call reads and writes is the variable-state record of each such segment
     private final class Touched {
         private final Long execContextId;
         private final Map<String, ExecContextSegment> byCtx = new HashMap<>();
-        private final Map<Long, ExecContextSegment> changed = new LinkedHashMap<>();
+        private final Map<Long, ExecContextSegmentVariableState> changed = new LinkedHashMap<>();
 
         private Touched(Long execContextId) {
             this.execContextId = execContextId;
         }
 
         /** The segment of a Task's line (ctx given, or read from the Task); null - logged - when there is none. */
+        // 076 Phase 6: returns that segment's variable-state record
         @Nullable
-        ExecContextSegment segmentOf(Long taskId, @Nullable String ctxOrNull) {
+        ExecContextSegmentVariableState segmentOf(Long taskId, @Nullable String ctxOrNull) {
             String ctx = ctxOrNull;
             if (ctx == null) {
                 final TaskImpl t = taskRepository.findByIdReadOnly(taskId);
@@ -171,15 +178,13 @@ public class ExecContextSegmentVariableStateTxService {
                 log.warn("01.917.060 no segment owns ctx {} of Task #{}, ExecContext #{}", c, taskId, execContextId);
                 return null;
             }
-            changed.put(s.id, s);
-            return s;
+            return changed.computeIfAbsent(s.id, partTxService::variableState);
         }
 
         /** Writes every segment a call reached; entries are not structure, so STRUCTURE_HASH stays as it is. */
         void save() {
-            for (ExecContextSegment s : changed.values()) {
-                s.updateParams(s.getExecContextSegmentParams());
-                segmentRepository.save(s);
+            for (ExecContextSegmentVariableState v : changed.values()) {
+                partTxService.saveVariableState(v, v.getExecContextSegmentVariableStateParams());
             }
         }
     }

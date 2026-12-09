@@ -84,6 +84,8 @@ public class SegmentStateReadsTest extends PreparingSourceCode {
     @Autowired private PreparingSourceCodeInitService preparingSourceCodeInitService;
     @Autowired private ExecContextBaselineSupport support;
     @Autowired private SegmentInvariantAsserts invariants;
+    // 076 Phases 4 - 6: a segment's lines, states and entries are read from its part records
+    @Autowired private ExecContextSegmentPartTxService partTxService;
     @Autowired private ExecContextSegmentVariableStateTxService segmentVariableStateTxService;
     @Autowired private ExecContextSegmentReadService segmentReadService;
     @Autowired private ExecContextSegmentRepository segmentRepository;
@@ -106,11 +108,18 @@ public class SegmentStateReadsTest extends PreparingSourceCode {
                 log.info("READS [{} ms]   segment #{} vanished between the id read and the load", ms(), segmentId);
                 continue;
             }
-            final ExecContextSegmentParams p = s.getExecContextSegmentParams();
+            final SegmentContent p;
+            try {
+                p = partTxService.content(s);
+            }
+            catch (IllegalStateException e) {
+                log.info("READS [{} ms]   segment #{} lost a part record between the loads: {}", ms(), segmentId, e.getMessage());
+                continue;
+            }
             log.info("READS [{} ms]   segment #{} ctx {} fork {} VERSION {} lines {} states {}", ms(), s.id, s.lineCtxId, s.forkTaskId,
-                    s.version, p.lines.stream().map(l -> l.ctx + ":" + l.tasks.stream().map(v -> String.valueOf(v.taskId)).toList()).toList(),
-                    p.states);
-            for (ExecContextApiData.VariableState vs : p.variableStates) {
+                    s.version, p.graph().lines.stream().map(l -> l.ctx + ":" + l.tasks.stream().map(v -> String.valueOf(v.taskId)).toList()).toList(),
+                    p.taskState().states);
+            for (ExecContextApiData.VariableState vs : p.variableState().variableStates) {
                 log.info("READS [{} ms]     variable-state entry task #{} process {} ctx {} inputs {} outputs {}", ms(), vs.taskId, vs.process,
                         vs.taskContextId, describe(vs.inputs), describe(vs.outputs));
             }
@@ -252,7 +261,7 @@ public class SegmentStateReadsTest extends PreparingSourceCode {
         assertFalse(derived.nullified, "not nullified, as uploaded");
         final ExecContextSegment root = Objects.requireNonNull(segmentRepository.findByExecContextIdAndLineCtxId(ec.id, "1"));
         dump("after the upload", ec.id);
-        assertFalse(inputOf(root.getExecContextSegmentParams().variableStates, fanout, varId).inited,
+        assertFalse(inputOf(partTxService.content(root).variableState().variableStates, fanout, varId).inited,
                 "the stored entry keeps its own flag - the derivation happens at read time only");
 
         log.info("READS [{} ms] outputExt: variable #{} -> {}, variable #999999 -> {}", ms(), varId,

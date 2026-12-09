@@ -16,6 +16,7 @@
 
 package ai.metaheuristic.ai.dispatcher.exec_context_segment;
 
+import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentGraphParams;
 import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentParams;
 import ai.metaheuristic.api.EnumsApi;
 import ai.metaheuristic.api.data.exec_context.ExecContextApiData;
@@ -88,11 +89,12 @@ public class SegmentStructureHashTest {
     @Test
     public void test_refAndAnchor_leaveTheHashUnchanged() {
         final SegmentData.Segment seg = segment(segments(SegmentFixtureShapes.DOT_S1), "1,6#1");
-        final ExecContextSegmentParams params = SegmentParamsConverter.params(seg.lines());
+        // 076 Phase 4: the entries of the segment's graph record
+        final ExecContextSegmentGraphParams params = SegmentParamsConverter.graphParams(seg.lines());
         final String before = SegmentStructureHash.structureHash(SegmentParamsConverter.segment(seg.lineCtxId(), seg.forkTaskId(), params));
 
-        for (ExecContextSegmentParams.Line line : params.lines) {
-            for (ExecContextSegmentParams.Vertex v : line.tasks) {
+        for (ExecContextSegmentGraphParams.Line line : params.lines) {
+            for (ExecContextSegmentGraphParams.Vertex v : line.tasks) {
                 v.ref = true;
             }
             line.tasks.getFirst().anchor = "reset";

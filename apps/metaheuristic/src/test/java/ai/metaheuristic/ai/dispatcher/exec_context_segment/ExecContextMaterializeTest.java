@@ -35,6 +35,7 @@ import ai.metaheuristic.ai.dispatcher.variable.VariableTxService;
 import ai.metaheuristic.ai.preparing.PreparingData;
 import ai.metaheuristic.ai.preparing.PreparingSourceCode;
 import ai.metaheuristic.ai.preparing.PreparingSourceCodeInitService;
+import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentGraphParams;
 import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentParams;
 import ai.metaheuristic.api.EnumsApi;
 import ai.metaheuristic.api.data.exec_context.ExecContextApiData;
@@ -98,6 +99,8 @@ public class ExecContextMaterializeTest extends PreparingSourceCode {
     @Autowired private ExecContextAnchorService anchorService;
     @Autowired private ExecContextSegmentReadService segmentReadService;
     @Autowired private ExecContextSegmentRepository segmentRepository;
+    // 076 Phases 4 - 6: a segment's lines, entries and STRUCTURE_HASH are read from its part records
+    @Autowired private ExecContextSegmentPartTxService partTxService;
     @Autowired private ExecContextJoinRepository joinRepository;
     @Autowired private TaskRepository taskRepository;
     @Autowired private VariableRepository variableRepository;
@@ -130,7 +133,12 @@ public class ExecContextMaterializeTest extends PreparingSourceCode {
         final List<ExecContextSegment> segs = new ArrayList<>();
         segmentRepository.findAllById(segmentRepository.findIdsByExecContextId(ecId)).forEach(segs::add);
         segs.sort(Comparator.comparing(s -> s.id));
-        segs.forEach(s -> out.add("segment " + s.id + " " + s.lineCtxId + " fork=" + s.forkTaskId + " hash=" + s.structureHash + " " + s.getParams()));
+        // 076 Phases 4 - 6: and the segment's part records
+        segs.forEach(s -> {
+            final ExecContextSegmentPartTxService.Parts p = partTxService.parts(s.id);
+            out.add("segment " + s.id + " " + s.lineCtxId + " fork=" + s.forkTaskId + " hash=" + p.graph().structureHash + " " + s.getParams()
+                    + " graph=" + p.graph().getParams() + " taskState=" + p.taskState().getParams() + " variableState=" + p.variableState().getParams());
+        });
         for (Long id : joinRepository.findIdsByExecContextId(ecId)) {
             final ExecContextJoin j = joinRepository.findById(id).orElseThrow();
             out.add("join " + j.id + " " + j.joinTaskId + " " + j.linesRegistered + "/" + j.linesFinished + "/" + j.linesDead + " " + j.closed);
@@ -161,10 +169,10 @@ public class ExecContextMaterializeTest extends PreparingSourceCode {
         return m;
     }
 
-    private Map<Long, ExecContextSegmentParams.Vertex> vertices(Long ecId) {
-        final Map<Long, ExecContextSegmentParams.Vertex> m = new HashMap<>();
+    private Map<Long, ExecContextSegmentGraphParams.Vertex> vertices(Long ecId) {
+        final Map<Long, ExecContextSegmentGraphParams.Vertex> m = new HashMap<>();
         for (Long id : segmentRepository.findIdsByExecContextId(ecId)) {
-            segmentRepository.findById(id).orElseThrow().getExecContextSegmentParams().lines
+            partTxService.graph(id).getExecContextSegmentGraphParams().lines
                     .forEach(line -> line.tasks.forEach(v -> m.put(v.taskId, v)));
         }
         return m;
@@ -172,7 +180,7 @@ public class ExecContextMaterializeTest extends PreparingSourceCode {
 
     private ExecContextApiData.@Nullable VariableState entryOf(Long ecId, Long taskId) {
         for (Long id : segmentRepository.findIdsByExecContextId(ecId)) {
-            for (ExecContextApiData.VariableState e : segmentRepository.findById(id).orElseThrow().getExecContextSegmentParams().variableStates) {
+            for (ExecContextApiData.VariableState e : partTxService.variableState(id).getExecContextSegmentVariableStateParams().variableStates) {
                 if (taskId.equals(e.taskId)) {
                     return e;
                 }
@@ -185,7 +193,7 @@ public class ExecContextMaterializeTest extends PreparingSourceCode {
     private List<ExecContextAnchor> resetAnchors(Long ecId) {
         final List<ExecContextAnchor> out = new ArrayList<>();
         for (Long id : segmentRepository.findIdsByExecContextId(ecId)) {
-            for (ExecContextSegmentParams.Line line : segmentRepository.findById(id).orElseThrow().getExecContextSegmentParams().lines) {
+            for (ExecContextSegmentGraphParams.Line line : partTxService.graph(id).getExecContextSegmentGraphParams().lines) {
                 line.tasks.stream().filter(v -> "reset".equals(v.anchor)).forEach(v -> out.add(new ExecContextAnchor(line.ctx, "reset")));
             }
         }
@@ -217,7 +225,7 @@ public class ExecContextMaterializeTest extends PreparingSourceCode {
         final List<String> expectedKeys = resetSet.stream().map(sourceKeys::get).sorted().toList();
 
         final AtomicReference<List<String>> keysAfterReset = new AtomicReference<>();
-        final AtomicReference<Map<Long, ExecContextSegmentParams.Vertex>> verticesAfterReset = new AtomicReference<>();
+        final AtomicReference<Map<Long, ExecContextSegmentGraphParams.Vertex>> verticesAfterReset = new AtomicReference<>();
         final ExecContextBaselineSupport.StepRun run = support.runStepByStep(() -> {
             taskResetService.resetFromAnchor(copyId, entry);
             keysAfterReset.set(support.rows(copyId).stream().map(ExecContextBaselineSupport.TaskRow::key).sorted().toList());
@@ -351,7 +359,7 @@ public class ExecContextMaterializeTest extends PreparingSourceCode {
     private Set<Long> namedByEntries(Long ecId, String name) {
         final Set<Long> out = new TreeSet<>();
         for (Long id : segmentRepository.findIdsByExecContextId(ecId)) {
-            for (ExecContextApiData.VariableState e : segmentRepository.findById(id).orElseThrow().getExecContextSegmentParams().variableStates) {
+            for (ExecContextApiData.VariableState e : partTxService.variableState(id).getExecContextSegmentVariableStateParams().variableStates) {
                 for (List<ExecContextApiData.VariableInfo> infos : Arrays.asList(e.outputs, e.inputs)) {
                     if (infos != null) {
                         infos.stream().filter(vi -> vi.id != null && name.equals(vi.name)).forEach(vi -> out.add(vi.id));
@@ -456,7 +464,7 @@ public class ExecContextMaterializeTest extends PreparingSourceCode {
         final TaskImpl produceReal = own.getFirst();
         assertEquals("produce", produceReal.getTaskParamsYaml().task.processCode);
         assertEquals(produceOwner.execState, produceReal.execState, "its state is unchanged");
-        final Map<Long, ExecContextSegmentParams.Vertex> v = vertices(copyId);
+        final Map<Long, ExecContextSegmentGraphParams.Vertex> v = vertices(copyId);
         assertFalse(v.get(produceReal.id).ref);
         assertFalse(v.containsKey(produceRef), "the entry was renamed");
         assertTrue(v.get(consumeRef).ref, "consume stays a reference");

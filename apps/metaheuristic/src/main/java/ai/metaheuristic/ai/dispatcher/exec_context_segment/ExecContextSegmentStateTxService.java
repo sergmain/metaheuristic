@@ -18,6 +18,7 @@ package ai.metaheuristic.ai.dispatcher.exec_context_segment;
 
 import ai.metaheuristic.ai.dispatcher.beans.ExecContextJoin;
 import ai.metaheuristic.ai.dispatcher.beans.ExecContextSegment;
+import ai.metaheuristic.ai.dispatcher.beans.ExecContextSegmentTaskState;
 import ai.metaheuristic.ai.dispatcher.beans.TaskImpl;
 import ai.metaheuristic.ai.dispatcher.data.TaskData;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextOperationStatusWithTaskList;
@@ -26,6 +27,7 @@ import ai.metaheuristic.ai.dispatcher.repositories.ExecContextSegmentRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
 import ai.metaheuristic.ai.utils.TxUtils;
 import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentParams;
+import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentTaskStateParams;
 import ai.metaheuristic.api.EnumsApi;
 import ai.metaheuristic.api.data.OperationStatusRest;
 import lombok.RequiredArgsConstructor;
@@ -46,6 +48,10 @@ import java.util.*;
  * <p>Segments are loaded on demand: by the segment owning a Task's ctx, and - for the lines a Task forks - by
  * {@code FORK_TASK_ID}. A join record is read once per call. Only the rows that changed are written.
  *
+ * <p>076-EXEC-CONTEXT-SEGMENT-SPLIT-PLAN, Phase 5: a Task's state and a line's registration ({@code registeredLines},
+ * decision 2.3.3) are read from and written to the task-state record of the segment; the tries stay in the segment
+ * record (decision 2.1.1); the graph record is read, never written.
+ *
  * <p>Error code prefix: {@code 01.916.} (unique to this class).
  */
 @Service
@@ -58,6 +64,7 @@ public class ExecContextSegmentStateTxService {
     private final ExecContextJoinRepository joinRepository;
     private final ExecContextSegmentTxService segmentTxService;
     private final TaskRepository taskRepository;
+    private final ExecContextSegmentPartTxService partTxService;
 
     /**
      * Sets the exec state of Tasks; ERROR or SKIPPED also marks the SKIPPED closure. Returns, as {@code childrenTasks},
@@ -106,18 +113,26 @@ public class ExecContextSegmentStateTxService {
         private final Long execContextId;
         private final SegmentLineView view;
         private final Map<Long, Optional<ExecContextJoin>> joins = new HashMap<>();
+        // 076 Phase 5: the task-state records one call has read, by segment id
+        private final Map<Long, ExecContextSegmentTaskState> taskStates = new HashMap<>();
 
         private Loaded(Long execContextId) {
             this.execContextId = execContextId;
             // 041 Phase 10: the on-demand line loading moved into SegmentLineView, shared with the readers
             this.view = new SegmentLineView(execContextId, ctx -> segmentTxService.findSegmentOfCtx(execContextId, ctx),
-                    this::ctxOf, fork -> segmentRepository.findByExecContextIdAndForkTaskId(execContextId, fork));
+                    partTxService::graph, this::ctxOf, fork -> segmentRepository.findByExecContextIdAndForkTaskId(execContextId, fork));
+        }
+
+        /** 076 Phase 5: the task-state record of segment {@code s}, read once per call. */
+        private ExecContextSegmentTaskState taskStateOf(ExecContextSegment s) {
+            return taskStates.computeIfAbsent(s.id, partTxService::taskState);
         }
 
         SegmentStateChange.Lookup lookup() {
             // 041 Phase 11: a line's registered flag comes from its stored params
+            // 076 Phase 5: from the task-state record of the line's segment (decision 2.3.3)
             return new SegmentStateChange.Lookup(view::lineOf, view::linesForkedFrom, this::joinOf, this::stateOf,
-                    ctx -> view.paramsLine(ctx).registered);
+                    ctx -> taskStateOf(view.segmentOfLine(ctx)).getExecContextSegmentTaskStateParams().registeredLines.contains(ctx));
         }
 
         SegmentStateChange.@Nullable JoinCount joinOf(Long joinTaskId) {
@@ -128,17 +143,19 @@ public class ExecContextSegmentStateTxService {
         }
 
         EnumsApi.TaskExecState stateOf(Long taskId) {
-            return view.segmentOf(taskId).getExecContextSegmentParams().states.getOrDefault(taskId, EnumsApi.TaskExecState.NONE);
+            return taskStateOf(view.segmentOf(taskId)).getExecContextSegmentTaskStateParams().states.getOrDefault(taskId, EnumsApi.TaskExecState.NONE);
         }
 
         /** Writes the changed states and tries into their segments, and the moved counts into their join records. */
         void write(Map<Long, EnumsApi.TaskExecState> states, Map<Long, Integer> tries, Map<Long, SegmentStateChange.JoinCount> joinCounts,
                    Set<String> registeredLines) {
+            // 076 Phase 5: states and registrations into the task-state records, tries into the segment records
+            final Map<Long, ExecContextSegmentTaskState> dirtyTaskStates = new LinkedHashMap<>();
             final Map<Long, ExecContextSegment> dirty = new LinkedHashMap<>();
             states.forEach((taskId, state) -> {
-                final ExecContextSegment s = segmentOf(taskId);
-                s.getExecContextSegmentParams().states.put(taskId, state);
-                dirty.put(s.id, s);
+                final ExecContextSegmentTaskState ts = taskStateOf(segmentOf(taskId));
+                ts.getExecContextSegmentTaskStateParams().states.put(taskId, state);
+                dirtyTaskStates.put(ts.id, ts);
             });
             tries.forEach((taskId, n) -> {
                 final ExecContextSegment s = segmentOf(taskId);
@@ -147,11 +164,15 @@ public class ExecContextSegmentStateTxService {
             });
             // 041 Phase 11: lines a revival registered
             registeredLines.forEach(ctx -> {
-                view.paramsLine(ctx).registered = true;
-                final ExecContextSegment s = view.segmentOfLine(ctx);
-                dirty.put(s.id, s);
+                final ExecContextSegmentTaskState ts = taskStateOf(view.segmentOfLine(ctx));
+                ts.getExecContextSegmentTaskStateParams().registeredLines.add(ctx);
+                dirtyTaskStates.put(ts.id, ts);
             });
             // a state or tries change leaves the structure - and so STRUCTURE_HASH - as it is (decision 12)
+            for (ExecContextSegmentTaskState ts : dirtyTaskStates.values()) {
+                final ExecContextSegmentTaskStateParams tp = ts.getExecContextSegmentTaskStateParams();
+                partTxService.saveTaskState(ts, tp);
+            }
             for (ExecContextSegment s : dirty.values()) {
                 final ExecContextSegmentParams p = s.getExecContextSegmentParams();
                 s.updateParams(p);

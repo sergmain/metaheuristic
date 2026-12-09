@@ -18,6 +18,8 @@ package ai.metaheuristic.ai.dispatcher.exec_context_segment;
 
 import ai.metaheuristic.ai.dispatcher.beans.ExecContextJoin;
 import ai.metaheuristic.ai.dispatcher.beans.ExecContextSegment;
+import ai.metaheuristic.ai.dispatcher.beans.ExecContextSegmentGraph;
+import ai.metaheuristic.ai.dispatcher.beans.ExecContextSegmentTaskState;
 import ai.metaheuristic.ai.dispatcher.beans.TaskImpl;
 import ai.metaheuristic.ai.dispatcher.repositories.ExecContextJoinRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.ExecContextSegmentGraphRepository;
@@ -59,6 +61,9 @@ import static org.junit.jupiter.api.Assertions.*;
  *   <li>(076-EXEC-CONTEXT-SEGMENT-SPLIT-PLAN, Phase 3, decision 2.2.2) every segment has exactly one record in each part
  *       table - graph, task state, variable state - and no part record of the ExecContext lacks its segment.</li>
  * </ol>
+ *
+ * <p>076 Phases 4 - 6: the lines and {@code STRUCTURE_HASH} are read from each segment's graph record, the registered
+ * lines from its task-state record (decision 2.3.3).
  */
 @Service
 @Profile("dispatcher")
@@ -79,20 +84,31 @@ public class SegmentInvariantAsserts {
                 .sorted(Comparator.comparing((ExecContextSegment s) -> s.lineCtxId))
                 .toList();
         assertFalse(segments.isEmpty(), ec + ": no segment at all");
+        // 076 Phases 4 - 6: each segment's graph and task-state record
+        final Map<Long, ExecContextSegmentGraph> graphOf = new HashMap<>();
+        final Map<Long, ExecContextSegmentTaskState> taskStateOf = new HashMap<>();
+        for (ExecContextSegment s : segments) {
+            final ExecContextSegmentGraph g = graphRepository.findByExecContextSegmentId(s.id);
+            assertNotNull(g, ec + ", segment " + s.lineCtxId + ": no graph record");
+            graphOf.put(s.id, g);
+            final ExecContextSegmentTaskState t = taskStateRepository.findByExecContextSegmentId(s.id);
+            assertNotNull(t, ec + ", segment " + s.lineCtxId + ": no task-state record");
+            taskStateOf.put(s.id, t);
+        }
 
         // 1. every Task in exactly one segment, no segment references a missing Task
         final Set<Long> taskIds = new HashSet<>(taskRepository.findAllTaskIdsByExecContextId(execContextId));
         // 072 Phase 15 (plan section 3, the MH invariant changed): the graph vertices are the ExecContext's own Tasks plus
         // its references - a reference entry names a record of another ExecContext (its owner)
         final Set<Long> refIds = new HashSet<>();
-        segments.forEach(s -> s.getExecContextSegmentParams().lines.forEach(l -> l.tasks.stream()
+        segments.forEach(s -> graphOf.get(s.id).getExecContextSegmentGraphParams().lines.forEach(l -> l.tasks.stream()
                 .filter(v -> v.ref).forEach(v -> refIds.add(v.taskId))));
         final Map<Long, String> segmentOfTask = new HashMap<>();
         final List<SegmentData.Line> lines = new ArrayList<>();
         final Set<String> registeredCtx = new HashSet<>();
         for (ExecContextSegment s : segments) {
-            s.getExecContextSegmentParams().lines.stream().filter(l -> l.registered).forEach(l -> registeredCtx.add(l.ctx));
-            final List<SegmentData.Line> own = SegmentParamsConverter.lines(s.getExecContextSegmentParams());
+            registeredCtx.addAll(taskStateOf.get(s.id).getExecContextSegmentTaskStateParams().registeredLines);
+            final List<SegmentData.Line> own = SegmentParamsConverter.lines(graphOf.get(s.id).getExecContextSegmentGraphParams());
             lines.addAll(own);
             for (SegmentData.Line line : own) {
                 for (SegmentData.Vertex v : line.tasks()) {
@@ -161,8 +177,9 @@ public class SegmentInvariantAsserts {
 
         // 5. stored hash = recomputed hash
         for (ExecContextSegment s : segments) {
-            assertEquals(SegmentStructureHash.structureHash(SegmentParamsConverter.segment(s.lineCtxId, s.forkTaskId, s.getExecContextSegmentParams())),
-                    s.structureHash, ec + ", segment " + s.lineCtxId + ": STRUCTURE_HASH differs from the hash of its structure");
+            final ExecContextSegmentGraph g = graphOf.get(s.id);
+            assertEquals(SegmentStructureHash.structureHash(SegmentParamsConverter.segment(s.lineCtxId, s.forkTaskId, g.getExecContextSegmentGraphParams())),
+                    g.structureHash, ec + ", segment " + s.lineCtxId + ": STRUCTURE_HASH differs from the hash of its structure");
         }
 
         // 7. 076 Phase 3: one record of each part per segment, no part record without its segment

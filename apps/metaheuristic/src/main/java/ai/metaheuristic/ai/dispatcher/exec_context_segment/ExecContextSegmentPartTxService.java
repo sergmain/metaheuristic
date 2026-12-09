@@ -96,6 +96,69 @@ public class ExecContextSegmentPartTxService {
         return new Parts(g, t, v);
     }
 
+    /** 076 Phases 4 - 6: the graph record of segment {@code segmentId}; it must exist (decision 2.2.2). */
+    public ExecContextSegmentGraph graph(Long segmentId) {
+        final ExecContextSegmentGraph g = graphRepository.findByExecContextSegmentId(segmentId);
+        if (g == null) {
+            throw new IllegalStateException("01.929.020 segment #" + segmentId + " has no graph record");
+        }
+        return g;
+    }
+
+    /** 076 Phases 4 - 6: the task-state record of segment {@code segmentId}; it must exist (decision 2.2.2). */
+    public ExecContextSegmentTaskState taskState(Long segmentId) {
+        final ExecContextSegmentTaskState t = taskStateRepository.findByExecContextSegmentId(segmentId);
+        if (t == null) {
+            throw new IllegalStateException("01.929.030 segment #" + segmentId + " has no task-state record");
+        }
+        return t;
+    }
+
+    /** 076 Phases 4 - 6: the variable-state record of segment {@code segmentId}; it must exist (decision 2.2.2). */
+    public ExecContextSegmentVariableState variableState(Long segmentId) {
+        final ExecContextSegmentVariableState v = variableStateRepository.findByExecContextSegmentId(segmentId);
+        if (v == null) {
+            throw new IllegalStateException("01.929.040 segment #" + segmentId + " has no variable-state record");
+        }
+        return v;
+    }
+
+    /**
+     * 076 Phase 4: writes graph record {@code g} of segment {@code s} with params {@code p} and the {@code STRUCTURE_HASH}
+     * recomputed from them, as the segment's {@code save} did (decision 2.3.2). The hash ignores {@code ref} and
+     * {@code anchor}, so an anchor write keeps it.
+     */
+    @Transactional
+    public ExecContextSegmentGraph saveGraph(ExecContextSegment s, ExecContextSegmentGraph g, ExecContextSegmentGraphParams p) {
+        TxUtils.checkTxExists();
+        g.updateParams(p);
+        g.structureHash = SegmentStructureHash.structureHash(SegmentParamsConverter.segment(s.lineCtxId, s.forkTaskId, p));
+        return graphRepository.save(g);
+    }
+
+    /** 076 Phase 5: writes task-state record {@code t} with params {@code p}. */
+    @Transactional
+    public ExecContextSegmentTaskState saveTaskState(ExecContextSegmentTaskState t, ExecContextSegmentTaskStateParams p) {
+        TxUtils.checkTxExists();
+        t.updateParams(p);
+        return taskStateRepository.save(t);
+    }
+
+    /** 076 Phase 6: writes variable-state record {@code v} with params {@code p}. */
+    @Transactional
+    public ExecContextSegmentVariableState saveVariableState(ExecContextSegmentVariableState v, ExecContextSegmentVariableStateParams p) {
+        TxUtils.checkTxExists();
+        v.updateParams(p);
+        return variableStateRepository.save(v);
+    }
+
+    /** 076 Phases 4 - 6: the content of segment {@code s} across its records - what a clone or a materialization works on. */
+    public SegmentContent content(ExecContextSegment s) {
+        final Parts p = parts(s.id);
+        return new SegmentContent(p.graph().getExecContextSegmentGraphParams(), p.taskState().getExecContextSegmentTaskStateParams(),
+                p.variableState().getExecContextSegmentVariableStateParams(), new java.util.HashMap<>(s.getExecContextSegmentParams().triesWasMade));
+    }
+
     /**
      * Deletes the part records of the segments {@code segmentIds}, in the transaction that deletes the segments - so a
      * part record never outlives its segment.

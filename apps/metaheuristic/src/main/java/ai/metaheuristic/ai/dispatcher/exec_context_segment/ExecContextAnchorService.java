@@ -19,7 +19,7 @@ package ai.metaheuristic.ai.dispatcher.exec_context_segment;
 import ai.metaheuristic.ai.dispatcher.beans.ExecContextSegment;
 import ai.metaheuristic.ai.dispatcher.beans.TaskImpl;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
-import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentParams;
+import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentGraphParams;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
@@ -34,6 +34,8 @@ import org.springframework.stereotype.Service;
  *
  * <p>Reads only; no transaction is needed.
  *
+ * <p>076-EXEC-CONTEXT-SEGMENT-SPLIT-PLAN, Phase 4: the entries are read from the graph record of the owning segment.
+ *
  * <p>Error code prefix: {@code 01.963.} (unique to this class).
  */
 @Service
@@ -44,6 +46,7 @@ public class ExecContextAnchorService {
 
     private final ExecContextSegmentTxService segmentTxService;
     private final TaskRepository taskRepository;
+    private final ExecContextSegmentPartTxService partTxService;
 
     /** The Task id {@code anchor} resolves to in {@code execContextId}; null when no entry of its line carries it. */
     @Nullable
@@ -52,7 +55,7 @@ public class ExecContextAnchorService {
         if (seg == null) {
             return null;
         }
-        return resolveTaskId(seg.getExecContextSegmentParams(), anchor);
+        return resolveTaskId(partTxService.graph(seg.id).getExecContextSegmentGraphParams(), anchor);
     }
 
     /** {@link #resolveTaskId(Long, ExecContextAnchor)}, failing when the anchor resolves to nothing. */
@@ -74,7 +77,7 @@ public class ExecContextAnchorService {
         if (seg == null) {
             return null;
         }
-        return anchorOf(seg.getExecContextSegmentParams(), taskId, ctx);
+        return anchorOf(partTxService.graph(seg.id).getExecContextSegmentGraphParams(), taskId, ctx);
     }
 
     /** {@link #anchorOf(Long, Long, String)} with the ctx read from the Task record. */
@@ -89,12 +92,12 @@ public class ExecContextAnchorService {
 
     /** The entry of the line {@code anchor.lineCtxId()} in {@code params} carrying {@code anchor.name()}; null when none. */
     @Nullable
-    public static Long resolveTaskId(ExecContextSegmentParams params, ExecContextAnchor anchor) {
-        for (ExecContextSegmentParams.Line line : params.lines) {
+    public static Long resolveTaskId(ExecContextSegmentGraphParams params, ExecContextAnchor anchor) {
+        for (ExecContextSegmentGraphParams.Line line : params.lines) {
             if (!anchor.lineCtxId().equals(line.ctx)) {
                 continue;
             }
-            for (ExecContextSegmentParams.Vertex v : line.tasks) {
+            for (ExecContextSegmentGraphParams.Vertex v : line.tasks) {
                 if (anchor.name().equals(v.anchor)) {
                     return v.taskId;
                 }
@@ -106,12 +109,12 @@ public class ExecContextAnchorService {
 
     /** The anchor of the entry of {@code taskId} in the line {@code ctx} of {@code params}; null when it carries none. */
     @Nullable
-    public static ExecContextAnchor anchorOf(ExecContextSegmentParams params, Long taskId, String ctx) {
-        for (ExecContextSegmentParams.Line line : params.lines) {
+    public static ExecContextAnchor anchorOf(ExecContextSegmentGraphParams params, Long taskId, String ctx) {
+        for (ExecContextSegmentGraphParams.Line line : params.lines) {
             if (!ctx.equals(line.ctx)) {
                 continue;
             }
-            for (ExecContextSegmentParams.Vertex v : line.tasks) {
+            for (ExecContextSegmentGraphParams.Vertex v : line.tasks) {
                 if (taskId.equals(v.taskId)) {
                     return v.anchor == null ? null : new ExecContextAnchor(ctx, v.anchor);
                 }

@@ -65,6 +65,8 @@ public class SegmentStateChangeTest extends PreparingSourceCode {
     @Autowired private PreparingSourceCodeInitService preparingSourceCodeInitService;
     @Autowired private ExecContextBaselineSupport support;
     @Autowired private SegmentInvariantAsserts invariants;
+    // 076 Phases 5 - 6: a segment's states and entries are read from its part records
+    @Autowired private ExecContextSegmentPartTxService partTxService;
     @Autowired private ExecContextGraftService execContextGraftService;
     @Autowired private ExecContextGraftTxService graftTxService;
     @Autowired private ExecContextSegmentLineCtxService lineCtxService;
@@ -100,9 +102,14 @@ public class SegmentStateChangeTest extends PreparingSourceCode {
                 .collect(Collectors.toMap(s -> s.lineCtxId, s -> s, (a, b) -> a, TreeMap::new));
     }
 
-    private static Map<String, Integer> versions(Map<String, ExecContextSegment> segments) {
+    // 076 Phases 4 - 6: a segment is written when its row or one of its part records is; VERSIONs only grow, so their sum
+    // moves exactly when one of them does. The part VERSIONs are read now, so call this right after loading {@code segments}.
+    private Map<String, Integer> versions(Map<String, ExecContextSegment> segments) {
         final Map<String, Integer> m = new TreeMap<>();
-        segments.forEach((ctx, s) -> m.put(ctx, s.version));
+        segments.forEach((ctx, s) -> {
+            final ExecContextSegmentPartTxService.Parts p = partTxService.parts(s.id);
+            m.put(ctx, s.version + p.graph().version + p.taskState().version + p.variableState().version);
+        });
         return m;
     }
 
@@ -132,8 +139,8 @@ public class SegmentStateChangeTest extends PreparingSourceCode {
         return Objects.requireNonNull(joinRepository.findByExecContextIdAndJoinTaskId(ecId, joinTaskId), "join record of #" + joinTaskId);
     }
 
-    private static EnumsApi.TaskExecState stateIn(ExecContextSegment s, Long taskId) {
-        return s.getExecContextSegmentParams().states.getOrDefault(taskId, EnumsApi.TaskExecState.NONE);
+    private EnumsApi.TaskExecState stateIn(ExecContextSegment s, Long taskId) {
+        return partTxService.content(s).taskState().states.getOrDefault(taskId, EnumsApi.TaskExecState.NONE);
     }
 
     @Test
@@ -271,7 +278,7 @@ public class SegmentStateChangeTest extends PreparingSourceCode {
         again.inputs = new ArrayList<>();
         again.outputs = new ArrayList<>(List.of(info(outputId + 1, "out2")));
         segmentVariableStateTxService.registerCreatedTasks(ec.id, List.of(again));
-        final List<ExecContextApiData.VariableState> all = segmentsByCtx(ec.id).get(line.ctx()).getExecContextSegmentParams().variableStates;
+        final List<ExecContextApiData.VariableState> all = partTxService.content(segmentsByCtx(ec.id).get(line.ctx())).variableState().variableStates;
         assertEquals(1, all.size(), "one entry per Task");
         assertEquals(List.of(outputId + 1), all.getFirst().outputs.stream().map(v -> v.id).toList());
 
@@ -279,7 +286,7 @@ public class SegmentStateChangeTest extends PreparingSourceCode {
     }
 
     private ExecContextApiData.VariableState entryOf(Long ecId, LiveLine line) {
-        return segmentsByCtx(ecId).get(line.ctx()).getExecContextSegmentParams().variableStates.stream()
+        return partTxService.content(segmentsByCtx(ecId).get(line.ctx())).variableState().variableStates.stream()
                 .filter(v -> line.head().equals(v.taskId)).findFirst().orElseThrow();
     }
 }

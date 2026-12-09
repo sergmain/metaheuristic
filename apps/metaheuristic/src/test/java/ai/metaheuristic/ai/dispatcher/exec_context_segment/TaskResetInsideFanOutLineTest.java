@@ -24,6 +24,7 @@ import ai.metaheuristic.ai.dispatcher.task.TaskResetService;
 import ai.metaheuristic.ai.preparing.PreparingData;
 import ai.metaheuristic.ai.preparing.PreparingSourceCode;
 import ai.metaheuristic.ai.preparing.PreparingSourceCodeInitService;
+import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentGraphParams;
 import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentParams;
 import ai.metaheuristic.api.EnumsApi;
 import org.junit.jupiter.api.Test;
@@ -61,6 +62,8 @@ public class TaskResetInsideFanOutLineTest extends PreparingSourceCode {
     @Autowired private ExecContextBaselineSupport support;
     @Autowired private TaskResetService taskResetService;
     @Autowired private ExecContextSegmentRepository segmentRepository;
+    // 076 Phase 4: a segment's lines are read from its graph record
+    @Autowired private ExecContextSegmentPartTxService partTxService;
 
     @Override
     public SourceCodeUriAndLang getSourceCodeAndLang() {
@@ -71,7 +74,7 @@ public class TaskResetInsideFanOutLineTest extends PreparingSourceCode {
     private List<Long> lineTaskIds(Long ecId, String ctx) {
         for (Long id : segmentRepository.findIdsByExecContextId(ecId)) {
             final ExecContextSegment s = segmentRepository.findById(id).orElseThrow();
-            for (ExecContextSegmentParams.Line line : s.getExecContextSegmentParams().lines) {
+            for (ExecContextSegmentGraphParams.Line line : partTxService.graph(s.id).getExecContextSegmentGraphParams().lines) {
                 if (ctx.equals(line.ctx)) {
                     return line.tasks.stream().map(v -> v.taskId).toList();
                 }

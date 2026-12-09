@@ -26,6 +26,7 @@ import ai.metaheuristic.ai.dispatcher.repositories.ExecContextSegmentRepository;
 import ai.metaheuristic.ai.preparing.PreparingData;
 import ai.metaheuristic.ai.preparing.PreparingSourceCode;
 import ai.metaheuristic.ai.preparing.PreparingSourceCodeInitService;
+import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentGraphParams;
 import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentParams;
 import ai.metaheuristic.api.EnumsApi;
 import ai.metaheuristic.api.data.exec_context.ExecContextApiData;
@@ -61,6 +62,8 @@ public class SegmentCloneTest extends PreparingSourceCode {
     @Autowired private PreparingSourceCodeInitService preparingSourceCodeInitService;
     @Autowired private ExecContextBaselineSupport support;
     @Autowired private SegmentInvariantAsserts invariants;
+    // 076 Phases 4 - 6: a segment's content and STRUCTURE_HASH are read from its part records
+    @Autowired private ExecContextSegmentPartTxService partTxService;
     @Autowired private ExecContextCloneService execContextCloneService;
     @Autowired private ExecContextSegmentRepository segmentRepository;
     @Autowired private ExecContextJoinRepository joinRepository;
@@ -138,9 +141,10 @@ public class SegmentCloneTest extends PreparingSourceCode {
         return String.join("\n", lines);
     }
 
-    private static void assertHashMatchesContent(ExecContextSegment s, String label) {
-        assertEquals(SegmentStructureHash.structureHash(SegmentParamsConverter.segment(s.lineCtxId, s.forkTaskId, s.getExecContextSegmentParams())),
-                s.structureHash, label + ": segment " + s.lineCtxId + " - the stored hash is the hash of its stored structure");
+    private void assertHashMatchesContent(ExecContextSegment s, String label) {
+        final ai.metaheuristic.ai.dispatcher.beans.ExecContextSegmentGraph g = partTxService.graph(s.id);
+        assertEquals(SegmentStructureHash.structureHash(SegmentParamsConverter.segment(s.lineCtxId, s.forkTaskId, g.getExecContextSegmentGraphParams())),
+                g.structureHash, label + ": segment " + s.lineCtxId + " - the stored hash is the hash of its stored structure");
     }
 
     @Test
@@ -166,25 +170,25 @@ public class SegmentCloneTest extends PreparingSourceCode {
             assertEquals(s.forkTaskId == null ? null : map.get(s.forkTaskId), c.forkTaskId, ctx + ": fork through the Task-id map");
             assertHashMatchesContent(c, "clone");
 
-            final ExecContextSegmentParams sp = s.getExecContextSegmentParams();
-            final ExecContextSegmentParams cp = c.getExecContextSegmentParams();
-            assertEquals(sp.lines.size(), cp.lines.size(), ctx + ": same number of lines");
-            for (int i = 0; i < sp.lines.size(); i++) {
-                final ExecContextSegmentParams.Line sl = sp.lines.get(i);
-                final ExecContextSegmentParams.Line cl = cp.lines.get(i);
+            final SegmentContent sp = partTxService.content(s);
+            final SegmentContent cp = partTxService.content(c);
+            assertEquals(sp.graph().lines.size(), cp.graph().lines.size(), ctx + ": same number of lines");
+            for (int i = 0; i < sp.graph().lines.size(); i++) {
+                final ExecContextSegmentGraphParams.Line sl = sp.graph().lines.get(i);
+                final ExecContextSegmentGraphParams.Line cl = cp.graph().lines.get(i);
                 assertEquals(sl.ctx, cl.ctx, ctx + ": line ctx kept");
                 assertEquals(sl.forkTaskId == null ? null : map.get(sl.forkTaskId), cl.forkTaskId, sl.ctx + ": line fork mapped");
-                assertEquals(sl.registered, cl.registered, sl.ctx + ": registered kept");
+                assertEquals(sp.taskState().registeredLines.contains(sl.ctx), cp.taskState().registeredLines.contains(cl.ctx), sl.ctx + ": registered kept");
                 assertEquals(sl.tasks.stream().map(v -> map.get(v.taskId)).toList(), cl.tasks.stream().map(v -> v.taskId).toList(), sl.ctx + ": Tasks mapped, order kept");
                 assertEquals(sl.tasks.stream().map(v -> String.valueOf(v.tag)).toList(), cl.tasks.stream().map(v -> String.valueOf(v.tag)).toList(), sl.ctx + ": tags kept");
             }
             final Map<Long, EnumsApi.TaskExecState> expectedStates = new HashMap<>();
-            sp.states.forEach((k, v) -> expectedStates.put(map.get(k), v));
-            assertEquals(expectedStates, cp.states, ctx + ": states keyed by the clone's Task ids");
-            assertEquals(sp.variableStates.size(), cp.variableStates.size(), ctx + ": one entry per source entry");
-            for (int i = 0; i < sp.variableStates.size(); i++) {
-                final ExecContextApiData.VariableState se = sp.variableStates.get(i);
-                final ExecContextApiData.VariableState ce = cp.variableStates.get(i);
+            sp.taskState().states.forEach((k, v) -> expectedStates.put(map.get(k), v));
+            assertEquals(expectedStates, cp.taskState().states, ctx + ": states keyed by the clone's Task ids");
+            assertEquals(sp.variableState().variableStates.size(), cp.variableState().variableStates.size(), ctx + ": one entry per source entry");
+            for (int i = 0; i < sp.variableState().variableStates.size(); i++) {
+                final ExecContextApiData.VariableState se = sp.variableState().variableStates.get(i);
+                final ExecContextApiData.VariableState ce = cp.variableState().variableStates.get(i);
                 // 072 Phase 15: was assertEquals(cloneId, ce.execContextId, ctx + ": every entry carries the clone's ExecContext id");
                 // a reference's entry keeps its owner's ExecContext id (2.2.9)
                 assertEquals(se.execContextId, ce.execContextId, ctx + ": every entry keeps its owner's ExecContext id");
@@ -216,10 +220,10 @@ public class SegmentCloneTest extends PreparingSourceCode {
             assertEquals(source.keySet(), clone.keySet(), "clone " + round + ": same segments");
             for (Map.Entry<String, ExecContextSegment> en : clone.entrySet()) {
                 final ExecContextSegment c = en.getValue();
-                final ExecContextSegmentParams back = SegmentClone.remap(c.getExecContextSegmentParams(), inverse, Map.of(), sourceId);
+                final SegmentContent back = SegmentClone.remap(partTxService.content(c), inverse, Map.of(), sourceId);
                 final Long backFork = c.forkTaskId == null ? null : inverse.get(c.forkTaskId);
-                assertEquals(source.get(en.getKey()).structureHash,
-                        SegmentStructureHash.structureHash(SegmentParamsConverter.segment(c.lineCtxId, backFork, back)),
+                assertEquals(partTxService.graph(source.get(en.getKey()).id).structureHash,
+                        SegmentStructureHash.structureHash(SegmentParamsConverter.segment(c.lineCtxId, backFork, back.graph())),
                         "clone " + round + ", segment " + en.getKey() + ": mapped back, the structure hashes to the source's stored hash");
             }
             assertTrue(dotDescribed(cr.clonedExecContextId()).contains("post@1 [terminal]"), "clone " + round + ": the join keeps tag terminal");

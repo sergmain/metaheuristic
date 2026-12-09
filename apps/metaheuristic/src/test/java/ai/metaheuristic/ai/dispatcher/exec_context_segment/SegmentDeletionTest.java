@@ -79,6 +79,8 @@ public class SegmentDeletionTest extends PreparingSourceCode {
     @Autowired private VariableRepository variableRepository;
     @Autowired private ai.metaheuristic.ai.dispatcher.exec_context.ExecContextCloneService cloneService;
     @Autowired private ai.metaheuristic.ai.dispatcher.repositories.VariableBlobRepository variableBlobRepository;
+    // 076 Phases 4 - 6: a segment's part records are part of its byte-identity
+    @Autowired private ExecContextSegmentPartTxService partTxService;
 
     @Override
     public SourceCodeUriAndLang getSourceCodeAndLang() {
@@ -184,7 +186,11 @@ public class SegmentDeletionTest extends PreparingSourceCode {
         final java.util.List<ai.metaheuristic.ai.dispatcher.beans.ExecContextSegment> segs = new java.util.ArrayList<>();
         segmentRepository.findAllById(segmentRepository.findIdsByExecContextId(ecId)).forEach(segs::add);
         segs.sort(java.util.Comparator.comparing(s -> s.id));
-        segs.forEach(s -> out.add("segment " + s.id + " " + s.lineCtxId + " fork=" + s.forkTaskId + " hash=" + s.structureHash + " " + s.getParams()));
+        segs.forEach(s -> {
+            final ExecContextSegmentPartTxService.Parts p = partTxService.parts(s.id);
+            out.add("segment " + s.id + " " + s.lineCtxId + " fork=" + s.forkTaskId + " hash=" + p.graph().structureHash + " " + s.getParams()
+                    + " graph=" + p.graph().getParams() + " taskState=" + p.taskState().getParams() + " variableState=" + p.variableState().getParams());
+        });
         for (Long id : joinRepository.findIdsByExecContextId(ecId)) {
             final ai.metaheuristic.ai.dispatcher.beans.ExecContextJoin j = joinRepository.findById(id).orElseThrow();
             out.add("join " + j.id + " " + j.joinTaskId + " " + j.linesRegistered + "/" + j.linesFinished + "/" + j.linesDead + " " + j.closed);

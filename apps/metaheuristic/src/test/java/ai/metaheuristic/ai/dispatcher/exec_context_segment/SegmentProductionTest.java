@@ -25,6 +25,7 @@ import ai.metaheuristic.ai.dispatcher.repositories.ExecContextSegmentRepository;
 import ai.metaheuristic.ai.preparing.PreparingData;
 import ai.metaheuristic.ai.preparing.PreparingSourceCode;
 import ai.metaheuristic.ai.preparing.PreparingSourceCodeInitService;
+import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentGraphParams;
 import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentParams;
 import ai.metaheuristic.api.EnumsApi;
 import org.junit.jupiter.api.Test;
@@ -63,6 +64,8 @@ public class SegmentProductionTest extends PreparingSourceCode {
     @Autowired private ExecContextSegmentRepository segmentRepository;
     @Autowired private ExecContextJoinRepository joinRepository;
     @Autowired private SegmentInvariantAsserts invariants;
+    // 076 Phases 4 - 6: a segment's lines, states and STRUCTURE_HASH are read from its part records
+    @Autowired private ExecContextSegmentPartTxService partTxService;
 
     @Override
     public SourceCodeUriAndLang getSourceCodeAndLang() {
@@ -88,10 +91,11 @@ public class SegmentProductionTest extends PreparingSourceCode {
         return m;
     }
 
-    private static void assertHashMatchesContent(ExecContextSegment s) {
+    private void assertHashMatchesContent(ExecContextSegment s) {
+        final ai.metaheuristic.ai.dispatcher.beans.ExecContextSegmentGraph g = partTxService.graph(s.id);
         assertEquals(SegmentStructureHash.structureHash(
-                        SegmentParamsConverter.segment(s.lineCtxId, s.forkTaskId, s.getExecContextSegmentParams())),
-                s.structureHash, "segment " + s.lineCtxId + ": the stored hash is the hash of its stored structure");
+                        SegmentParamsConverter.segment(s.lineCtxId, s.forkTaskId, g.getExecContextSegmentGraphParams())),
+                g.structureHash, "segment " + s.lineCtxId + ": the stored hash is the hash of its stored structure");
     }
 
     @Test
@@ -108,16 +112,16 @@ public class SegmentProductionTest extends PreparingSourceCode {
         final ExecContextSegment root = segments.getFirst();
         assertEquals("1", root.lineCtxId);
         assertNull(root.forkTaskId, "the root segment has no fork");
-        final ExecContextSegmentParams p = root.getExecContextSegmentParams();
-        assertEquals(1, p.lines.size(), "only the top-level chain exists before the run");
-        final ExecContextSegmentParams.Line line = p.lines.getFirst();
+        final SegmentContent p = partTxService.content(root);
+        assertEquals(1, p.graph().lines.size(), "only the top-level chain exists before the run");
+        final ExecContextSegmentGraphParams.Line line = p.graph().lines.getFirst();
         assertEquals("1", line.ctx);
         assertNull(line.forkTaskId);
         assertEquals(List.of(id.get("prepare"), id.get("fanout"), id.get("splitter"), id.get("post"), id.get("mh.finish")),
                 line.tasks.stream().map(v -> v.taskId).toList(), "the top-level chain in chain order");
         assertEquals(List.of(id.get("post")),
                 line.tasks.stream().filter(v -> "terminal".equals(v.tag)).map(v -> v.taskId).toList(), "post carries tag terminal");
-        assertEquals(new TreeSet<>(line.tasks.stream().map(v -> v.taskId).toList()), new TreeSet<>(p.states.keySet()),
+        assertEquals(new TreeSet<>(line.tasks.stream().map(v -> v.taskId).toList()), new TreeSet<>(p.taskState().states.keySet()),
                 "every Task of the segment has its exec state in the segment");
         assertHashMatchesContent(root);
         assertEquals(List.of(), joinsOf(ec.id), "no line has been forked yet, so no join record");
@@ -152,13 +156,13 @@ public class SegmentProductionTest extends PreparingSourceCode {
         assertEquals(1 + 3, segments.size(), "S1: the root segment and one per grafted line (three items)");
         final ExecContextSegment root = segments.stream().filter(s -> "1".equals(s.lineCtxId)).findFirst().orElseThrow();
         assertEquals(Set.of("1", "1,3#0", "1,4#1"),
-                root.getExecContextSegmentParams().lines.stream().map(l -> l.ctx).collect(Collectors.toSet()),
+                partTxService.content(root).graph().lines.stream().map(l -> l.ctx).collect(Collectors.toSet()),
                 "S1: the static parallel branches stay in the root segment");
         for (ExecContextSegment s : segments) {
             assertHashMatchesContent(s);
             if (!"1".equals(s.lineCtxId)) {
                 assertEquals("splitter", processById.get(s.forkTaskId), "S1: every grafted line forks from the splitter");
-                assertEquals(List.of("lineHead", "lineTail"), s.getExecContextSegmentParams().lines.getFirst().tasks.stream()
+                assertEquals(List.of("lineHead", "lineTail"), partTxService.content(s).graph().lines.getFirst().tasks.stream()
                         .map(v -> processById.get(v.taskId)).toList(), "S1: a grafted line is lineHead -> lineTail");
             }
         }
@@ -175,7 +179,7 @@ public class SegmentProductionTest extends PreparingSourceCode {
 
         final List<ExecContextSegment> segments = segmentsOf(ec.id);
         assertEquals(1 + 2 + 4 + 8, segments.size(), "S6: the root segment and one per grafted line on three levels");
-        segments.forEach(SegmentProductionTest::assertHashMatchesContent);
+        segments.forEach(this::assertHashMatchesContent);
         assertEquals(Map.of("post", 2 + 4 + 8), registeredByJoinProcess(ec.id, processById),
                 "S6: every splitter is last in its line, so all fourteen lines resolve to the one join post");
         invariants.assertAll(ec.id);

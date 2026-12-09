@@ -73,6 +73,8 @@ public interface ExecContextSegmentRepository extends CrudRepository<ExecContext
     void deleteByIds(List<Long> ids);
 
     /** {@code (LINE_CTX_ID, STRUCTURE_HASH)} of every segment of an ExecContext, no params (041 Phase 15: what sealing reads). */
-    @Query(value="select s.lineCtxId, s.structureHash from ExecContextSegment s where s.execContextId=:execContextId")
+    // 076 Phase 4 (decision 2.3.2): STRUCTURE_HASH is the graph record's - a join of segment and graph, still no params
+    @Query(value="select s.lineCtxId, g.structureHash from ExecContextSegment s, ExecContextSegmentGraph g " +
+            "where g.execContextSegmentId=s.id and s.execContextId=:execContextId")
     List<Object[]> findStructureHashesByExecContextId(Long execContextId);
 }
