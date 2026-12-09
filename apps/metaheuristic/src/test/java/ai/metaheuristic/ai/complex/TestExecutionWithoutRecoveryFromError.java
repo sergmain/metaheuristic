@@ -24,7 +24,8 @@ import ai.metaheuristic.ai.dispatcher.event.events.ResetTasksWithErrorEvent;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextFSM;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextSyncService;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextTaskResettingTopLevelService;
-import ai.metaheuristic.ai.dispatcher.exec_context_task_state.ExecContextTaskStateSyncService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentReadService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentLocks;
 import ai.metaheuristic.ai.dispatcher.exec_context_task_state.ExecContextTaskStateService;
 import ai.metaheuristic.ai.dispatcher.exec_context_variable_state.ExecContextVariableStateTopLevelService;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
@@ -86,6 +87,7 @@ public class TestExecutionWithoutRecoveryFromError extends PreparingSourceCode {
     @Autowired private ExecContextFSM execContextFSM;
     @Autowired private PreparingSourceCodeService preparingSourceCodeService;
     @Autowired private ExecContextTaskResettingTopLevelService execContextTaskResettingTopLevelService;
+    @Autowired private ExecContextSegmentReadService segmentReadService;
 
     @Override
     @SneakyThrows
@@ -141,7 +143,8 @@ public class TestExecutionWithoutRecoveryFromError extends PreparingSourceCode {
 
         processScheduledTasks();
 
-        ExecContextTaskStateSyncService.getWithSync(getExecContextForTest().id,
+        // 076 Phase 7: the task-state records of every segment; was the ExecContext-keyed task-state lock
+        SegmentLocks.withLocks(segmentReadService.partRecordIdsOfExecContext(getExecContextForTest().id, SegmentLocks.PARTS_TASK_STATE),
             () -> execContextTaskStateTopLevelService.transferStateFromTaskQueueToExecContext(getExecContextForTest().id));
 
         processScheduledTasks();

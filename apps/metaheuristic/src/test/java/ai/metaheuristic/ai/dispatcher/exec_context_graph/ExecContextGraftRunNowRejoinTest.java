@@ -23,7 +23,7 @@ import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextCache;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextStatusService;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextSyncService;
 import ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentLineView;
-import ai.metaheuristic.ai.dispatcher.exec_context_task_state.ExecContextTaskStateSyncService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentLocks;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
 import ai.metaheuristic.ai.dispatcher.test.tx.TxSupportForTestingService;
 import ai.metaheuristic.ai.preparing.MhInternalTaskPipelineRunner;
@@ -66,6 +66,7 @@ public class ExecContextGraftRunNowRejoinTest extends PreparingSourceCode {
 
     @Autowired private ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentReadService segmentReadServiceForRejoin;
     @Autowired private TxSupportForTestingService txSupportForTestingService;
+    @Autowired private ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentReadService segmentReadService;
     @Autowired private PreparingSourceCodeService preparingSourceCodeService;
     @Autowired private MhInternalTaskPipelineRunner pipelineRunner;
     @Autowired private ExecContextStatusService execContextStatusService;
@@ -107,9 +108,9 @@ public class ExecContextGraftRunNowRejoinTest extends PreparingSourceCode {
         setExecContextForTest(Objects.requireNonNull(execContextCache.findById(result.execContext.id, true)));
         final Long ecId = getExecContextForTest().id;
         ExecContextSyncService.getWithSyncVoid(ecId, () ->
-                ExecContextGraphSyncService.getWithSyncVoid(Objects.requireNonNull(getExecContextForTest().id), () ->
-                        ExecContextTaskStateSyncService.getWithSyncVoid(Objects.requireNonNull(getExecContextForTest().id), () ->
-                                txSupportForTestingService.produceAndStartAllTasks(preparingSourceCodeData.getSourceCode(), ecId))));
+                // 076 Phase 7: the graph and task-state records of every segment; was the ExecContext-keyed graph and task-state locks
+                SegmentLocks.withLocksVoid(segmentReadService.partRecordIdsOfExecContext(Objects.requireNonNull(getExecContextForTest().id), SegmentLocks.PARTS_GRAPH_AND_TASK_STATE), () ->
+                                txSupportForTestingService.produceAndStartAllTasks(preparingSourceCodeData.getSourceCode(), ecId)));
         setExecContextForTest(Objects.requireNonNull(execContextCache.findById(ecId, true)));
         execContextStatusService.resetStatus();
 

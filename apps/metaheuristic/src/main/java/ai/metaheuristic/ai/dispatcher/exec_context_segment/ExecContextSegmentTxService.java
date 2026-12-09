@@ -25,6 +25,7 @@ import ai.metaheuristic.ai.dispatcher.beans.TaskImpl;
 import ai.metaheuristic.ai.dispatcher.repositories.ExecContextJoinRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.ExecContextSegmentRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
+import ai.metaheuristic.ai.spi.ExecContextSegmentSpi.Part;
 import ai.metaheuristic.ai.utils.TxUtils;
 import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentGraphParams;
 import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentParams;
@@ -49,6 +50,7 @@ import java.util.TreeMap;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Set;
+import java.util.EnumSet;
 
 /**
  * The one writer of ExecContext segments and join records (041-EXEC-CONTEXT-SEGMENTS-PLAN, Phase 7): Task production
@@ -228,6 +230,8 @@ public class ExecContextSegmentTxService {
             tp.registeredLines.add(ctx);
             partTxService.saveTaskState(ts, tp);
         }
+        // 076 Phase 7: a join record is written under the task-state lock of the segment owning the join Task (2.1.11)
+        SegmentLocks.checkLocked(Part.TASK_STATE, perJoin.keySet().stream().map(joinTaskId -> taskStateIdOfTask(execContextId, joinTaskId)).toList());
         perJoin.forEach((joinTaskId, n) -> {
             ExecContextJoin j = joinRepository.findByExecContextIdAndJoinTaskId(execContextId, joinTaskId);
             if (j == null) {
@@ -290,6 +294,15 @@ public class ExecContextSegmentTxService {
             }
             current = forkLine;
         }
+    }
+
+    /**
+     * 076 Phase 7: the derived join of a line forked at {@code forkTaskId} ({@link #derivedJoin}) - the join the lines a
+     * production under that Task forks are registered with; null when there is none.
+     */
+    @Nullable
+    public Long derivedJoinOfLinesForkedAt(Long execContextId, Long forkTaskId) {
+        return derivedJoin(execContextId, new ExecContextSegmentGraphParams.Line(ctxOf(forkTaskId), forkTaskId));
     }
 
     /** The segment owning {@code ctx}: the nearest segment start walking the ctx up; null when there is none yet. */
@@ -466,6 +479,13 @@ public class ExecContextSegmentTxService {
             final ExecContextSegment s = view.segmentOfLine(ctx);
             touched.put(s.id, s);
         });
+        // 076 Phase 7: the records this removal writes or deletes - all three of every touched segment (its tries are
+        // guarded by its task-state record, 2.3.13), and the task-state record of the segment owning each join whose
+        // record moves (2.1.11) - checked at once, so one retry adds them all
+        final Map<Part, Set<Long>> needed = SegmentLocks.union(
+                partTxService.partRecordIds(touched.keySet(), EnumSet.allOf(Part.class)),
+                Map.of(Part.TASK_STATE, delta.keySet().stream().map(joinTaskId -> taskStateIdOfTask(execContextId, joinTaskId)).toList()));
+        SegmentLocks.checkLocked(needed);
         for (ExecContextSegment s : touched.values()) {
             // 076 Phases 4 - 6: each part of the segment in its own record
             final ExecContextSegmentGraph graph = view.graphOf(s);
@@ -520,5 +540,14 @@ public class ExecContextSegmentTxService {
             throw new IllegalStateException("01.913.090 Task #" + taskId + " not found");
         }
         return t.getTaskParamsYaml().task.taskContextId;
+    }
+
+    /** 076 Phase 7: the id of the task-state record of the segment holding Task {@code taskId}. */
+    private Long taskStateIdOfTask(Long execContextId, Long taskId) {
+        final ExecContextSegment s = findSegmentOfCtx(execContextId, ctxOf(taskId));
+        if (s == null) {
+            throw new IllegalStateException("01.913.170 Task #" + taskId + " is in no segment, ExecContext #" + execContextId);
+        }
+        return partTxService.taskState(s.id).id;
     }
 }

@@ -237,9 +237,11 @@ public class SegmentStateReadsTest extends PreparingSourceCode {
         final long varId = 910_001L;
         log.info("READS [{} ms] tasks by process {}; prepare #{}, fanout #{}, variable #{}", ms(), id, prepare, fanout, varId);
 
-        segmentVariableStateTxService.registerCreatedTasks(ec.id, List.of(
+        // 076 Phase 7: each write under the variable-state records of the ExecContext's segments (SegmentLocks)
+        SegmentLocks.withLocksVoid(segmentReadService.partRecordIdsOfExecContext(ec.id, SegmentLocks.PARTS_VARIABLE_STATE),
+                () -> segmentVariableStateTxService.registerCreatedTasks(ec.id, List.of(
                 entry(ec.id, prepare, "prepare", List.of(), List.of(info(varId, "shared", ".csv"))),
-                entry(ec.id, fanout, "fanout", List.of(info(varId, "shared", null)), List.of())));
+                entry(ec.id, fanout, "fanout", List.of(info(varId, "shared", null)), List.of()))));
         dump("after the test's registerCreatedTasks", ec.id);
 
         final String v0 = segmentReadService.changeVersion(ec.id);
@@ -251,7 +253,8 @@ public class SegmentStateReadsTest extends PreparingSourceCode {
         assertEquals(v0, v0again, "a read changes nothing");
         assertFalse(inputOf(segmentReadService.variableStates(ec.id), fanout, varId).inited, "before the upload the input is not inited");
 
-        segmentVariableStateTxService.registerVariableStates(ec.id, List.of(new VariableUploadedEvent(ec.id, prepare, varId, false)));
+        SegmentLocks.withLocksVoid(segmentReadService.partRecordIdsOfExecContext(ec.id, SegmentLocks.PARTS_VARIABLE_STATE),
+                () -> segmentVariableStateTxService.registerVariableStates(ec.id, List.of(new VariableUploadedEvent(ec.id, prepare, varId, false))));
         log.info("READS [{} ms] after the upload of variable #{}: changeVersion {} (was {})", ms(), varId, segmentReadService.changeVersion(ec.id), v0);
         assertNotEquals(v0, segmentReadService.changeVersion(ec.id), "the upload wrote the root segment, the version moved");
 

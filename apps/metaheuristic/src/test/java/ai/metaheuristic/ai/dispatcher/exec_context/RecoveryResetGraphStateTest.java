@@ -20,8 +20,7 @@ import ai.metaheuristic.ai.MhComplexTestConfig;
 import ai.metaheuristic.ai.dispatcher.DispatcherContext;
 import ai.metaheuristic.ai.dispatcher.beans.TaskImpl;
 import ai.metaheuristic.ai.dispatcher.event.events.ResetTasksWithErrorEvent;
-import ai.metaheuristic.ai.dispatcher.exec_context_graph.ExecContextGraphSyncService;
-import ai.metaheuristic.ai.dispatcher.exec_context_task_state.ExecContextTaskStateSyncService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentLocks;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
 import ai.metaheuristic.ai.dispatcher.task.TaskFinishingTxService;
 import ai.metaheuristic.ai.dispatcher.task.TaskSyncService;
@@ -232,10 +231,9 @@ public class RecoveryResetGraphStateTest extends PreparingSourceCode {
 
     private void buildTwoVertexGraph(TaskImpl root, TaskImpl failing) {
         final Long execContextId = getExecContextForTest().id;
-        ExecContextSyncService.getWithSyncVoid(execContextId, () ->
-                ExecContextGraphSyncService.getWithSyncVoid(getExecContextForTest().id, () ->
-                        ExecContextTaskStateSyncService.getWithSyncVoid(getExecContextForTest().id,
-                                () -> addVertices(root, failing))));
+        // 076 Phase 7: each transaction of addVertices takes its own segment locks (addTasksToGraphWithLocks); was the
+        // ExecContext-keyed graph and task-state locks around both of them
+        ExecContextSyncService.getWithSyncVoid(execContextId, () -> addVertices(root, failing));
     }
 
     private void addVertices(TaskImpl root, TaskImpl failing) {
@@ -244,13 +242,24 @@ public class RecoveryResetGraphStateTest extends PreparingSourceCode {
 
         OperationStatusRest osr;
 
-        osr = txSupportForTestingService.addTasksToGraphWithTx(getExecContextForTest().id, List.of(), List.of(tRoot));
+        osr = addTasksToGraphWithLocks(List.of(), List.of(tRoot));
         assertEquals(EnumsApi.OperationStatus.OK, osr.status);
         refreshExecContext();
 
-        osr = txSupportForTestingService.addTasksToGraphWithTx(getExecContextForTest().id, List.of(root.id), List.of(tFailing));
+        osr = addTasksToGraphWithLocks(List.of(root.id), List.of(tFailing));
         assertEquals(EnumsApi.OperationStatus.OK, osr.status);
         refreshExecContext();
+    }
+
+    /**
+     * 076 Phase 7: one transaction of addTasksToGraphWithTx under the graph and task-state records of every segment as
+     * they are before it - the action of SegmentLocks.withLocks is one transaction, which the retry runs again, so a
+     * segment an earlier call created is in the set of a later one.
+     */
+    private OperationStatusRest addTasksToGraphWithLocks(List<Long> parentTaskIds, List<TaskApiData.TaskWithContext> tasks) {
+        final Long execContextId = getExecContextForTest().id;
+        return SegmentLocks.withLocks(segmentReadService.partRecordIdsOfExecContext(execContextId, SegmentLocks.PARTS_GRAPH_AND_TASK_STATE),
+                () -> txSupportForTestingService.addTasksToGraphWithTx(execContextId, parentTaskIds, tasks));
     }
 
     /** Puts a Task into ERROR_WITH_RECOVERY in BOTH stores, which is the state recovery acts on. */
@@ -276,13 +285,13 @@ public class RecoveryResetGraphStateTest extends PreparingSourceCode {
      */
     private void setGraphState(Long taskId, EnumsApi.TaskExecState state) {
         final Long execContextId = getExecContextForTest().id;
+        // 076 Phase 7: the graph and task-state records of every segment; was the ExecContext-keyed graph and task-state locks
         ExecContextSyncService.getWithSyncVoid(execContextId, () ->
-                ExecContextGraphSyncService.getWithSyncVoid(getExecContextForTest().id, () ->
-                        ExecContextTaskStateSyncService.getWithSyncVoid(getExecContextForTest().id,
+                SegmentLocks.withLocksVoid(segmentReadService.partRecordIdsOfExecContext(getExecContextForTest().id, SegmentLocks.PARTS_GRAPH_AND_TASK_STATE),
                                 // 041 Phase 21: the state goes into the ExecContext's segments
                                 () -> txSupportForTestingService.updateTaskExecStateInSegments(
                                         execContextId, taskId,
-                                        state, CommonConsts.TOP_LEVEL_CONTEXT_ID))));
+                                        state, CommonConsts.TOP_LEVEL_CONTEXT_ID)));
         refreshExecContext();
     }
 

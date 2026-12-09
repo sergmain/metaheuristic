@@ -29,6 +29,7 @@ import ai.metaheuristic.ai.dispatcher.repositories.ExecContextSegmentRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.ExecContextSegmentTaskStateRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.ExecContextSegmentVariableStateRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
+import ai.metaheuristic.ai.spi.ExecContextSegmentSpi.Part;
 import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentGraphParams;
 import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentParams;
 import ai.metaheuristic.api.EnumsApi;
@@ -334,6 +335,80 @@ public class ExecContextSegmentReadService {
             }
         }
         return SegmentVariableStates.outputExt(storedVariableStates(execContextId), variableId);
+    }
+
+    /**
+     * 076 Phase 7: the ids of the given parts' records of the segments holding {@code taskIds}, by part - the lock set of an
+     * operation on those Tasks ({@link SegmentLocks#withLocks}). A Task that no longer exists, or that no segment holds,
+     * adds nothing - it is handled as a Task that no longer exists (decision 2.1.10).
+     */
+    public Map<Part, Set<Long>> partRecordIdsOfTasks(Long execContextId, Collection<Long> taskIds, Set<Part> parts) {
+        return partTxService.partRecordIds(new TreeSet<>(segmentIdOfTasks(execContextId, taskIds).values()), parts);
+    }
+
+    /**
+     * 076 Phase 7: the lock set of a production under the internal Function Task {@code taskId} (plan 076 Phase 7's list):
+     * graph and task state of the Task's segment, and the task-state record of the segment owning the derived join of the
+     * lines forked at the Task - registering them writes the join record under it (2.1.11). The records of the segments
+     * the production creates need no lock (2.1.12). The join's record is taken up front, not through the retry: a
+     * production commits the input Variables of its lines in transactions of their own, so it must not run twice.
+     */
+    public Map<Part, Set<Long>> partRecordIdsOfProduction(Long execContextId, Long taskId) {
+        final Map<Part, Set<Long>> ofTask = partRecordIdsOfTasks(execContextId, List.of(taskId), SegmentLocks.PARTS_GRAPH_AND_TASK_STATE);
+        if (ofTask.isEmpty()) {
+            // a Task that no longer exists, or that no segment holds - handled as a Task that no longer exists (2.1.10)
+            return ofTask;
+        }
+        final Long join = segmentTxService.derivedJoinOfLinesForkedAt(execContextId, taskId);
+        return join == null ? ofTask : SegmentLocks.union(ofTask, partRecordIdsOfTasks(execContextId, List.of(join), SegmentLocks.PARTS_TASK_STATE));
+    }
+
+    /**
+     * 076 Phase 7: Task id -> the id of the segment holding it - the segment owning the Task's ctx - for the Tasks of
+     * {@code taskIds} that exist and are in a segment. A reference Task (072) is resolved by its ctx too.
+     */
+    public Map<Long, Long> segmentIdOfTasks(Long execContextId, Collection<Long> taskIds) {
+        final Map<String, Optional<Long>> byCtx = new HashMap<>();
+        final Map<Long, Long> m = new LinkedHashMap<>();
+        for (Long taskId : taskIds) {
+            final TaskImpl t = taskRepository.findByIdReadOnly(taskId);
+            if (t == null) {
+                continue;
+            }
+            byCtx.computeIfAbsent(t.getTaskParamsYaml().task.taskContextId,
+                            ctx -> Optional.ofNullable(segmentTxService.findSegmentOfCtx(execContextId, ctx)).map(s -> s.id))
+                    .ifPresent(segmentId -> m.put(taskId, segmentId));
+        }
+        return m;
+    }
+
+    /** 076 Phase 7: the ids of the given parts' records of the segment owning {@code ctx}; empty when no segment does. */
+    public Map<Part, Set<Long>> partRecordIdsOfCtx(Long execContextId, String ctx, Set<Part> parts) {
+        final ExecContextSegment s = segmentTxService.findSegmentOfCtx(execContextId, ctx);
+        return s == null ? new EnumMap<>(Part.class) : partTxService.partRecordIds(List.of(s.id), parts);
+    }
+
+    /**
+     * 076 Phase 7: the ids of the given parts' records of every segment of the ExecContext - the lock set an operation
+     * that used to hold an ExecContext-wide lock takes when it can't name its segments up front. A segment created after
+     * the read is not in it; the transaction that creates one holds its records as created ({@link SegmentLocks#registerCreated}).
+     */
+    public Map<Part, Set<Long>> partRecordIdsOfExecContext(Long execContextId, Set<Part> parts) {
+        return partTxService.partRecordIds(new TreeSet<>(segmentRepository.findIdsByExecContextId(execContextId)), parts);
+    }
+
+    /** 076 Phase 7: Task id -> the id of its segment's record of {@code part}, for the Tasks that are in a segment. */
+    public Map<Long, Long> recordIdOfTasks(Long execContextId, Collection<Long> taskIds, Part part) {
+        final Map<Long, Long> segmentOfTask = segmentIdOfTasks(execContextId, taskIds);
+        final Map<Long, Long> recordOfSegment = partTxService.recordIdBySegment(new TreeSet<>(segmentOfTask.values()), part);
+        final Map<Long, Long> m = new LinkedHashMap<>();
+        segmentOfTask.forEach((taskId, segmentId) -> {
+            final Long recordId = recordOfSegment.get(segmentId);
+            if (recordId != null) {
+                m.put(taskId, recordId);
+            }
+        });
+        return m;
     }
 
     /**

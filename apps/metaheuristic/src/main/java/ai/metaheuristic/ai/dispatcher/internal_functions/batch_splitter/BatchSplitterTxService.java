@@ -22,6 +22,7 @@ import ai.metaheuristic.ai.dispatcher.data.InternalFunctionData;
 import ai.metaheuristic.ai.dispatcher.data.VariableData;
 import ai.metaheuristic.ai.dispatcher.event.events.FindUnassignedTasksAndRegisterInQueueTxEvent;
 import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentTxService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentLocks;
 import ai.metaheuristic.ai.dispatcher.internal_functions.InternalFunctionService;
 import ai.metaheuristic.ai.dispatcher.exec_context_graph.GraftExpander;
 import ai.metaheuristic.ai.dispatcher.task.TaskProducingService;
@@ -125,6 +126,10 @@ public class BatchSplitterTxService {
 
                             }
                             catch (BatchProcessingException | StoreNewFileWithRedirectException e) {
+                                throw e;
+                            }
+                            catch (SegmentLocks.LockSetTooSmallException e) {
+                                // 076 Phase 7: not an error - the lock set grows and the transaction runs again (SegmentLocks.withLocks)
                                 throw e;
                             }
                             catch (Throwable th) {

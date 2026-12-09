@@ -157,8 +157,9 @@ public class SegmentGraphPartTest extends PreparingSourceCode {
         final ExecContextGraftService.GraftSetup gs = execContextGraftService.graftSetup(ec.id, splitterId, new ExecContextGraftService.GroupRef("line"));
         final ExecContextSegmentLineCtxService.AllocatedLine line = lineCtxService.allocateOutOfBand(ec.id, gs.lineBaseCtxId());
         final List<Long> created = new ArrayList<>();
-        graftTxService.createGroupTasksTx(gs.sec(), gs.ecd(), splitterId, line.lineCtxId(), gs.rootProcessCode(), List.of(),
-                new ArrayList<>(), created, ExecContextSegmentTxService.SegmentStart.own(line.segmentId()), true);
+        // 076 Phase 7: each transaction of the test under the segment locks (locked)
+        locked(ec.id, () -> graftTxService.createGroupTasksTx(gs.sec(), gs.ecd(), splitterId, line.lineCtxId(), gs.rootProcessCode(), List.of(),
+                new ArrayList<>(), created, ExecContextSegmentTxService.SegmentStart.own(line.segmentId()), true));
         assertEquals(2, created.size(), "FIXTURE: the line is lineHead -> lineTail");
         final Long headId = created.get(0);
         final Long tailId = created.get(1);
@@ -182,14 +183,14 @@ public class SegmentGraphPartTest extends PreparingSourceCode {
         final Map<String, String> before = graphRecords(ec.id);
 
         // a Task exec-state change
-        segmentStateTxService.updateTaskExecStates(ec.id,
-                List.of(new TaskData.TaskWithStateAndTaskContextId(headId, EnumsApi.TaskExecState.OK, line.lineCtxId())));
+        locked(ec.id, () -> segmentStateTxService.updateTaskExecStates(ec.id,
+                List.of(new TaskData.TaskWithStateAndTaskContextId(headId, EnumsApi.TaskExecState.OK, line.lineCtxId()))));
         assertEquals(before, graphRecords(ec.id), "STATE CHANGE: no graph record is written");
 
         // a recovery reset: the Task failed with recovery, then goes back to NONE with its tries recorded
-        segmentStateTxService.updateTaskExecStates(ec.id,
-                List.of(new TaskData.TaskWithStateAndTaskContextId(tailId, EnumsApi.TaskExecState.ERROR_WITH_RECOVERY, line.lineCtxId())));
-        segmentStateTxService.resetForRecovery(ec.id, tailId, EnumsApi.TaskExecState.NONE, 1);
+        locked(ec.id, () -> segmentStateTxService.updateTaskExecStates(ec.id,
+                List.of(new TaskData.TaskWithStateAndTaskContextId(tailId, EnumsApi.TaskExecState.ERROR_WITH_RECOVERY, line.lineCtxId()))));
+        locked(ec.id, () -> segmentStateTxService.resetForRecovery(ec.id, tailId, EnumsApi.TaskExecState.NONE, 1));
         assertEquals(before, graphRecords(ec.id), "RECOVERY RESET: no graph record is written");
 
         // an output variable registration: the created Task's entry, then its output uploaded
@@ -201,8 +202,8 @@ public class SegmentGraphPartTest extends PreparingSourceCode {
         entry.process = "lineHead";
         entry.inputs = new ArrayList<>();
         entry.outputs = new ArrayList<>(List.of(info(outputId, "out")));
-        segmentVariableStateTxService.registerCreatedTasks(ec.id, List.of(entry));
-        segmentVariableStateTxService.registerVariableStates(ec.id, List.of(new VariableUploadedEvent(ec.id, headId, outputId, true)));
+        locked(ec.id, () -> segmentVariableStateTxService.registerCreatedTasks(ec.id, List.of(entry)));
+        locked(ec.id, () -> segmentVariableStateTxService.registerVariableStates(ec.id, List.of(new VariableUploadedEvent(ec.id, headId, outputId, true))));
         assertEquals(before, graphRecords(ec.id), "OUTPUT REGISTRATION: no graph record is written");
 
         invariants.assertAll(ec.id);
@@ -241,5 +242,13 @@ public class SegmentGraphPartTest extends PreparingSourceCode {
         final List<ExecContextSegment> left = new ArrayList<>();
         segmentRepository.findAllById(segmentRepository.findIdsByExecContextId(ecId)).forEach(left::add);
         invariants.assertPartRecords(ecId, left);
+    }
+
+    /**
+     * 076 Phase 7: one transaction under every part record of the ExecContext's segments, as they are before it - the
+     * lock set a writer takes (SegmentLocks); the test is single-threaded, so the widest set costs nothing.
+     */
+    private void locked(Long ecId, Runnable tx) {
+        SegmentLocks.withLocksVoid(segmentReadService.partRecordIdsOfExecContext(ecId, SegmentLocks.PARTS_ALL), tx);
     }
 }

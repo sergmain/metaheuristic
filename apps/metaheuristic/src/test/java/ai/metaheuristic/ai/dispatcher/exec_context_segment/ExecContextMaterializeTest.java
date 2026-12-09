@@ -453,10 +453,14 @@ public class ExecContextMaterializeTest extends PreparingSourceCode {
 
         // what RG does to a Variable of its STAGE (RgObjectiveApplyService.overwriteVariableInClone): reset it, then store
         final byte[] bytes = "second".getBytes(StandardCharsets.UTF_8);
-        ExecContextSyncService.getWithSyncVoid(copyId, () -> VariableSyncService.getWithSyncVoid(produced.id,
-                () -> variableTxService.resetVariableTx(copyId, produced.id)));
-        ExecContextSyncService.getWithSyncVoid(copyId, () -> VariableSyncService.getWithSyncVoid(produced.id,
-                () -> variableTxService.storeVariable(new ByteArrayInputStream(bytes), bytes.length, copyId, produceRef, produced.id)));
+        // 076 Phase 7: a write that makes a Task real writes the part records of its segments - each transaction under
+        // the locks of every part record of the copy
+        ExecContextSyncService.getWithSyncVoid(copyId, () -> SegmentLocks.withLocksVoid(segmentReadService.partRecordIdsOfExecContext(copyId, SegmentLocks.PARTS_ALL),
+                () -> VariableSyncService.getWithSyncVoid(produced.id,
+                () -> variableTxService.resetVariableTx(copyId, produced.id))));
+        ExecContextSyncService.getWithSyncVoid(copyId, () -> SegmentLocks.withLocksVoid(segmentReadService.partRecordIdsOfExecContext(copyId, SegmentLocks.PARTS_ALL),
+                () -> VariableSyncService.getWithSyncVoid(produced.id,
+                () -> variableTxService.storeVariable(new ByteArrayInputStream(bytes), bytes.length, copyId, produceRef, produced.id))));
 
         // produce became real, with its state
         final List<TaskImpl> own = taskRepository.findByExecContextIdReadOnly(copyId);

@@ -42,6 +42,10 @@ public interface ExecContextSegmentGraphRepository extends CrudRepository<ExecCo
     @Query(value="select g from ExecContextSegmentGraph g where g.execContextSegmentId in (:execContextSegmentIds)")
     List<ExecContextSegmentGraph> findAllByExecContextSegmentIdIn(Collection<Long> execContextSegmentIds);
 
+    /** 076 Phase 7: (segment id, graph-record id) of the given segments - what a lock set is resolved from. */
+    @Query(value="select g.execContextSegmentId, g.id from ExecContextSegmentGraph g where g.execContextSegmentId in (:execContextSegmentIds)")
+    List<Object[]> findIdsByExecContextSegmentIdIn(Collection<Long> execContextSegmentIds);
+
     /** One page of graph-record ids of an ExecContext, by id (no unbounded read, plan 041 decision 3). */
     @Query(value="select g.id from ExecContextSegmentGraph g where g.execContextId=:execContextId order by g.id")
     List<Long> findIdsPageByExecContextId(Pageable pageable, Long execContextId);

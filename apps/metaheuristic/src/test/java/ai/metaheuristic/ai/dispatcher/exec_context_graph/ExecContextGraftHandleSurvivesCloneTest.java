@@ -26,7 +26,7 @@ import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextCache;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextCloneService;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextCreatorService;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextSyncService;
-import ai.metaheuristic.ai.dispatcher.exec_context_task_state.ExecContextTaskStateSyncService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentLocks;
 import ai.metaheuristic.ai.dispatcher.internal_functions.InternalFunctionService;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
 import ai.metaheuristic.ai.dispatcher.test.tx.TxSupportForTestingService;
@@ -95,9 +95,9 @@ public class ExecContextGraftHandleSurvivesCloneTest extends PreparingSourceCode
         final Long ecId = getExecContextForTest().id;
 
         ExecContextSyncService.getWithSyncVoid(ecId, () ->
-                ExecContextGraphSyncService.getWithSyncVoid(getExecContextForTest().id, () ->
-                        ExecContextTaskStateSyncService.getWithSyncVoid(getExecContextForTest().id, () ->
-                                txSupportForTestingService.produceTasksWithoutStarting(getSourceCode(), ecId))));
+                // 076 Phase 7: the graph and task-state records of every segment; was the ExecContext-keyed graph and task-state locks
+                SegmentLocks.withLocksVoid(segmentReadService.partRecordIdsOfExecContext(getExecContextForTest().id, SegmentLocks.PARTS_GRAPH_AND_TASK_STATE), () ->
+                                txSupportForTestingService.produceTasksWithoutStarting(getSourceCode(), ecId)));
         setExecContextForTest(Objects.requireNonNull(execContextCache.findById(ecId, true)));
 
         // 2. find a target task whose getSubProcesses resolves a non-empty sequential body.

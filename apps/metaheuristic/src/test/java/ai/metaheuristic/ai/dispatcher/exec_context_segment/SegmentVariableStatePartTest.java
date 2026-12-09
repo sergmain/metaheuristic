@@ -120,8 +120,9 @@ public class SegmentVariableStatePartTest extends PreparingSourceCode {
         final ExecContextGraftService.GraftSetup gs = execContextGraftService.graftSetup(ecId, splitterId, new ExecContextGraftService.GroupRef("line"));
         final ExecContextSegmentLineCtxService.AllocatedLine line = lineCtxService.allocateOutOfBand(ecId, gs.lineBaseCtxId());
         final List<Long> created = new ArrayList<>();
-        graftTxService.createGroupTasksTx(gs.sec(), gs.ecd(), splitterId, line.lineCtxId(), gs.rootProcessCode(), List.of(),
-                new ArrayList<>(), created, ExecContextSegmentTxService.SegmentStart.own(line.segmentId()), true);
+        // 076 Phase 7: each transaction of the test under the segment locks (locked)
+        locked(ecId, () -> graftTxService.createGroupTasksTx(gs.sec(), gs.ecd(), splitterId, line.lineCtxId(), gs.rootProcessCode(), List.of(),
+                new ArrayList<>(), created, ExecContextSegmentTxService.SegmentStart.own(line.segmentId()), true));
         assertEquals(2, created.size(), "FIXTURE: the line is lineHead -> lineTail");
         return new LiveLine(line.lineCtxId(), created.get(0), created.get(1));
     }
@@ -198,22 +199,22 @@ public class SegmentVariableStatePartTest extends PreparingSourceCode {
         entry.inputs = new ArrayList<>(List.of(info(inputId, "in")));
         entry.outputs = new ArrayList<>(List.of(info(outputId, "out")));
         Map<String, List<Integer>> before = partVersions(ec.id);
-        segmentVariableStateTxService.registerCreatedTasks(ec.id, List.of(entry));
+        locked(ec.id, () -> segmentVariableStateTxService.registerCreatedTasks(ec.id, List.of(entry)));
         Map<String, List<Integer>> after = partVersions(ec.id);
         assertOnlyVariableStateWritten("CREATED TASK", before, after, Set.of(line.ctx()));
         assertEquals(List.of(outputId), entryOf(ec.id, line).outputs.stream().map(v -> v.id).toList());
 
         // an output registration: the Task's output uploaded
         before = after;
-        segmentVariableStateTxService.registerVariableStates(ec.id, List.of(new VariableUploadedEvent(ec.id, line.head(), outputId, true)));
+        locked(ec.id, () -> segmentVariableStateTxService.registerVariableStates(ec.id, List.of(new VariableUploadedEvent(ec.id, line.head(), outputId, true))));
         after = partVersions(ec.id);
         assertOnlyVariableStateWritten("OUTPUT REGISTRATION", before, after, Set.of(line.ctx()));
         assertTrue(entryOf(ec.id, line).outputs.getFirst().inited, "the output is inited");
 
         // an input initialization
         before = after;
-        segmentVariableStateTxService.updateInputVariableStates(ec.id,
-                List.of(new InputVariablesInitedEvent(ec.id, line.head(), List.of(new InputVariablesInitedEvent.InputVariableState(inputId, false)))));
+        locked(ec.id, () -> segmentVariableStateTxService.updateInputVariableStates(ec.id,
+                List.of(new InputVariablesInitedEvent(ec.id, line.head(), List.of(new InputVariablesInitedEvent.InputVariableState(inputId, false))))));
         after = partVersions(ec.id);
         assertOnlyVariableStateWritten("INPUT INITIALIZATION", before, after, Set.of(line.ctx()));
         assertTrue(entryOf(ec.id, line).inputs.getFirst().inited, "the input is inited");
@@ -257,5 +258,13 @@ public class SegmentVariableStatePartTest extends PreparingSourceCode {
         assertEquals(VARIABLE_STATES_BEFORE_THE_PHASE, variableStatesText(ecId));
 
         invariants.assertAll(ecId);
+    }
+
+    /**
+     * 076 Phase 7: one transaction under every part record of the ExecContext's segments, as they are before it - the
+     * lock set a writer takes (SegmentLocks); the test is single-threaded, so the widest set costs nothing.
+     */
+    private void locked(Long ecId, Runnable tx) {
+        SegmentLocks.withLocksVoid(segmentReadService.partRecordIdsOfExecContext(ecId, SegmentLocks.PARTS_ALL), tx);
     }
 }

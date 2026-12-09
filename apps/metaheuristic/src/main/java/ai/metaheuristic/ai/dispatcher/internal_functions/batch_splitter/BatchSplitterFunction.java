@@ -19,8 +19,8 @@ package ai.metaheuristic.ai.dispatcher.internal_functions.batch_splitter;
 import ai.metaheuristic.ai.Consts;
 import ai.metaheuristic.ai.Enums;
 import ai.metaheuristic.ai.dispatcher.commons.ArtifactCleanerAtDispatcher;
-import ai.metaheuristic.ai.dispatcher.exec_context_graph.ExecContextGraphSyncService;
-import ai.metaheuristic.ai.dispatcher.exec_context_task_state.ExecContextTaskStateSyncService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentReadService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentLocks;
 import ai.metaheuristic.api.dispatcher.InternalFunction;
 import ai.metaheuristic.ai.dispatcher.internal_functions.InternalFunctionVariableService;
 import ai.metaheuristic.ai.dispatcher.variable.VariableUtils;
@@ -64,6 +64,8 @@ public class BatchSplitterFunction implements InternalFunction {
 
     private final BatchSplitterTxService batchSplitterTxService;
     private final InternalFunctionVariableService internalFunctionVariableService;
+    // 076 Phase 7: the lock set of the sub-process production - the part records of the Function Task's segment
+    private final ExecContextSegmentReadService segmentReadService;
 
     @Override
     public String getCode() {
@@ -137,9 +139,11 @@ public class BatchSplitterFunction implements InternalFunction {
                 workingDir = tempDir;
                 mapping = Map.of(dataFile.getFileName().toString(), originFilename);
             }
-            ExecContextGraphSyncService.getWithSyncVoid(simpleExecContext.execContextId, ()->
-                    ExecContextTaskStateSyncService.getWithSyncVoid(simpleExecContext.execContextId,
-                            () -> loadFilesFromDirAfterZip(simpleExecContext, taskId, taskParamsYaml, workingDir, mapping)));
+            // 076 Phase 7: graph and task state of the Function Task's segment; the task-state record of its lines' join (partRecordIdsOfProduction); any other record
+            // the production writes come through the retry (SegmentLocks). Was: ExecContextGraphSyncService.getWithSyncVoid(
+            // ecId, ()-> ExecContextTaskStateSyncService.getWithSyncVoid(ecId, ()-> ...))
+            SegmentLocks.withLocksVoid(segmentReadService.partRecordIdsOfProduction(simpleExecContext.execContextId, taskId),
+                            () -> loadFilesFromDirAfterZip(simpleExecContext, taskId, taskParamsYaml, workingDir, mapping));
         }
         catch(UnzipArchiveException e) {
             final String es = "995.120 can't unzip an archive. Error: " + e.getMessage() + ", class: " + e.getClass();

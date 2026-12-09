@@ -21,8 +21,6 @@ import ai.metaheuristic.ai.dispatcher.beans.*;
 import ai.metaheuristic.ai.dispatcher.data.ExecContextData;
 import ai.metaheuristic.ai.dispatcher.data.SourceCodeData;
 import ai.metaheuristic.ai.dispatcher.event.events.NewWebsocketTxEvent;
-import ai.metaheuristic.ai.dispatcher.exec_context_graph.ExecContextGraphSyncService;
-import ai.metaheuristic.ai.dispatcher.exec_context_task_state.ExecContextTaskStateSyncService;
 import ai.metaheuristic.ai.dispatcher.repositories.ExecContextRepository;
 import ai.metaheuristic.ai.dispatcher.source_code.SourceCodeSelectorService;
 import ai.metaheuristic.ai.dispatcher.source_code.SourceCodeSyncService;
@@ -176,9 +174,10 @@ public class ExecContextCreatorService {
 
     private void produceTasksForExecContextInternal(SourceCodeImpl sourceCode, ExecContextCreationResult creationResult) {
         TxUtils.checkTxExists();
-        ExecContextSyncService.getWithSyncVoidForCreation(creationResult.execContext.id, () ->
-                ExecContextGraphSyncService.getWithSyncVoidForCreation(creationResult.execContext.id, ()->
-                        ExecContextTaskStateSyncService.getWithSyncVoidForCreation(creationResult.execContext.id,
+        // 076 Phase 7 (decision 2.1.12): the ExecContext's segments and their part records are created by this transaction,
+        // so its top-level production needs no part-record lock. Was, inside the ExecContext lock:
+        // ExecContextGraphSyncService.getWithSyncVoidForCreation(ecId, ()-> ExecContextTaskStateSyncService.getWithSyncVoidForCreation(ecId, ...))
+        ExecContextSyncService.getWithSyncVoidForCreation(creationResult.execContext.id,
                             () -> {
                                 SourceCodeApiData.TaskProducingResultComplex result = execContextTaskProducingService.produceAndStartAllTasks(
                                     sourceCode, creationResult.execContext);
@@ -191,7 +190,7 @@ public class ExecContextCreatorService {
                                 if (result.anyExternalFunction) {
                                     eventPublisher.publishEvent(new NewWebsocketTxEvent(Enums.WebsocketEventType.task));
                                 }
-                            })));
+                            });
     }
 
     /**

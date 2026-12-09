@@ -87,6 +87,7 @@ public class ExecContextCloneVariableTimingTest extends PreparingSourceCode {
     @Autowired VariableRepository variableRepository;
     @Autowired TxSupportForTestingService txSupport;
     @Autowired PlatformTransactionManager txManager;
+    @Autowired ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentReadService segmentReadService;
 
     @Test
     void test_cloneVariables_10() {
@@ -134,6 +135,14 @@ public class ExecContextCloneVariableTimingTest extends PreparingSourceCode {
     }
 
     private void seedSyntheticVariables(Long sourceEcId, int n) {
+        // 076 Phase 7: the variable-state record of the root segment is written under its lock; a root segment created
+        // by the transaction is held as created
+        ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentLocks.withLocksVoid(
+                segmentReadService.partRecordIdsOfExecContext(sourceEcId, ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentLocks.PARTS_VARIABLE_STATE),
+                () -> seedSyntheticVariablesTx(sourceEcId, n));
+    }
+
+    private void seedSyntheticVariablesTx(Long sourceEcId, int n) {
         new TransactionTemplate(txManager).executeWithoutResult(status -> {
             ExecContextImpl ec = execContextRepository.findById(sourceEcId).orElseThrow();
 

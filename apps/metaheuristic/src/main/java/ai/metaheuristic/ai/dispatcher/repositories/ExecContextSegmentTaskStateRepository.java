@@ -42,6 +42,10 @@ public interface ExecContextSegmentTaskStateRepository extends CrudRepository<Ex
     @Query(value="select t from ExecContextSegmentTaskState t where t.execContextSegmentId in (:execContextSegmentIds)")
     List<ExecContextSegmentTaskState> findAllByExecContextSegmentIdIn(Collection<Long> execContextSegmentIds);
 
+    /** 076 Phase 7: (segment id, task-state-record id) of the given segments - what a lock set is resolved from. */
+    @Query(value="select t.execContextSegmentId, t.id from ExecContextSegmentTaskState t where t.execContextSegmentId in (:execContextSegmentIds)")
+    List<Object[]> findIdsByExecContextSegmentIdIn(Collection<Long> execContextSegmentIds);
+
     /** One page of task-state-record ids of an ExecContext, by id (no unbounded read, plan 041 decision 3). */
     @Query(value="select t.id from ExecContextSegmentTaskState t where t.execContextId=:execContextId order by t.id")
     List<Long> findIdsPageByExecContextId(Pageable pageable, Long execContextId);

@@ -21,6 +21,7 @@ import ai.metaheuristic.ai.dispatcher.data.InternalFunctionData;
 import ai.metaheuristic.ai.dispatcher.data.VariableData;
 import ai.metaheuristic.ai.dispatcher.event.events.FindUnassignedTasksAndRegisterInQueueTxEvent;
 import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentTxService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentLocks;
 import ai.metaheuristic.ai.dispatcher.internal_functions.InternalFunctionService;
 import ai.metaheuristic.ai.dispatcher.task.TaskProducingService;
 import ai.metaheuristic.ai.dispatcher.variable.VariableTxService;
@@ -86,6 +87,10 @@ public class BatchLineSplitterTxService {
             final String es = "994.120 can't unzip an archive. Error: " + e.getMessage() + ", class: " + e.getClass();
             log.error(es, e);
             throw new InternalFunctionException(Enums.InternalFunctionProcessing.system_error, es);
+        }
+        catch(SegmentLocks.LockSetTooSmallException e) {
+            // 076 Phase 7: not an error - the lock set grows and the transaction runs again (SegmentLocks.withLocks)
+            throw e;
         }
         catch(BatchProcessingException e) {
             final String es = "994.140 General error of processing batch.\nError: " + e.getMessage();
@@ -156,6 +161,9 @@ public class BatchLineSplitterTxService {
                         ExecContextSegmentTxService.SegmentStart.OWN);
 
             } catch (BatchProcessingException | StoreNewFileWithRedirectException e) {
+                throw e;
+            } catch (SegmentLocks.LockSetTooSmallException e) {
+                // 076 Phase 7: not an error - the lock set grows and the transaction runs again (SegmentLocks.withLocks)
                 throw e;
             } catch (Throwable th) {
                 String es = S.f("994.360 An error in createTasksForSubProcesses(), execContextId: %s, taskCtxId: %s, error: %s",

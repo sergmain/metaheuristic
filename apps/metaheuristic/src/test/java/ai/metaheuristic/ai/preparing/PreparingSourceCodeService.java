@@ -24,8 +24,7 @@ import ai.metaheuristic.ai.dispatcher.event.events.FindUnassignedTasksAndRegiste
 import ai.metaheuristic.ai.dispatcher.event.events.ResetTasksWithErrorEvent;
 import ai.metaheuristic.ai.dispatcher.event.events.TransferStateFromTaskQueueToExecContextEvent;
 import ai.metaheuristic.ai.dispatcher.exec_context.*;
-import ai.metaheuristic.ai.dispatcher.exec_context_graph.ExecContextGraphSyncService;
-import ai.metaheuristic.ai.dispatcher.exec_context_task_state.ExecContextTaskStateSyncService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentLocks;
 import ai.metaheuristic.ai.dispatcher.internal_functions.TaskWithInternalContextEventService;
 import ai.metaheuristic.ai.dispatcher.repositories.*;
 import ai.metaheuristic.ai.dispatcher.source_code.SourceCodeTxService;
@@ -340,10 +339,10 @@ public class PreparingSourceCodeService {
             assertNotNull(preparingSourceCodeData.getExecContextForTest());
 
             assertEquals(EnumsApi.ExecContextState.NONE.code, preparingSourceCodeData.getExecContextForTest().getState());
-            ExecContextGraphSyncService.getWithSyncVoid(preparingSourceCodeData.getExecContextForTest().id, ()->
-                    ExecContextTaskStateSyncService.getWithSyncVoid(preparingSourceCodeData.getExecContextForTest().id, ()-> {
+            // 076 Phase 7: the graph and task-state records of every segment; was the ExecContext-keyed graph and task-state locks
+            SegmentLocks.withLocksVoid(segmentReadService.partRecordIdsOfExecContext(preparingSourceCodeData.getExecContextForTest().id, SegmentLocks.PARTS_GRAPH_AND_TASK_STATE), ()-> {
                         txSupportForTestingService.produceAndStartAllTasks(preparingSourceCodeData.getSourceCode(), result.execContext.id);
-                    }));
+                    });
         });
 
         final ExecContextImpl byId = execContextCache.findById(preparingSourceCodeData.getExecContextForTest().id, true);
@@ -382,10 +381,10 @@ public class PreparingSourceCodeService {
             assertNotNull(preparingSourceCodeData.getExecContextForTest());
 
             assertEquals(EnumsApi.ExecContextState.NONE.code, preparingSourceCodeData.getExecContextForTest().getState());
-            ExecContextGraphSyncService.getWithSyncVoid(preparingSourceCodeData.getExecContextForTest().id, ()->
-                    ExecContextTaskStateSyncService.getWithSyncVoid(preparingSourceCodeData.getExecContextForTest().id, ()-> {
+            // 076 Phase 7: the graph and task-state records of every segment; was the ExecContext-keyed graph and task-state locks
+            SegmentLocks.withLocksVoid(segmentReadService.partRecordIdsOfExecContext(preparingSourceCodeData.getExecContextForTest().id, SegmentLocks.PARTS_GRAPH_AND_TASK_STATE), ()-> {
                         txSupportForTestingService.produceTasksWithoutStarting(preparingSourceCodeData.getSourceCode(), result.execContext.id);
-                    }));
+                    });
         });
 
         final ExecContextImpl byId = execContextCache.findById(preparingSourceCodeData.getExecContextForTest().id, true);

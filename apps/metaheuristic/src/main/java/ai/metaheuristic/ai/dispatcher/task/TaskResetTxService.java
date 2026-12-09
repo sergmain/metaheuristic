@@ -26,7 +26,6 @@ import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextSyncService;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextTaskResettingService;
 import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentStateTxService;
 import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentTxService;
-import ai.metaheuristic.ai.dispatcher.exec_context_task_state.ExecContextTaskStateSyncService;
 import ai.metaheuristic.ai.dispatcher.internal_functions.InternalFunctionRegisterService;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.VariableRepository;
@@ -85,8 +84,10 @@ public class TaskResetTxService {
         if (ec == null) {
             return;
         }
-        ExecContextTaskStateSyncService.checkWriteLockPresent(ec.id);
-        ExecContextTaskStateSyncService.checkWriteLockPresent(ec.id);
+        // 076 Phase 7: no ExecContext-keyed lock any more - each part record written checks its own lock
+        // (SegmentLocks.checkLocked). Was:
+        // ExecContextTaskStateSyncService.checkWriteLockPresent(ec.id);
+        // ExecContextTaskStateSyncService.checkWriteLockPresent(ec.id);
 
         // 072 Phase 12 (2.2.8): in a copy by reference, the reset Task and every descendant that is a reference become real
         // first - the reset writes them and their output Variables; nothing to do in an ExecContext with no reference

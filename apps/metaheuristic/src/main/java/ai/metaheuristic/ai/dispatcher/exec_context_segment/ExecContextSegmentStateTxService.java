@@ -25,6 +25,7 @@ import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextOperationStatusWit
 import ai.metaheuristic.ai.dispatcher.repositories.ExecContextJoinRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.ExecContextSegmentRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
+import ai.metaheuristic.ai.spi.ExecContextSegmentSpi.Part;
 import ai.metaheuristic.ai.utils.TxUtils;
 import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentParams;
 import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentTaskStateParams;
@@ -168,6 +169,13 @@ public class ExecContextSegmentStateTxService {
                 ts.getExecContextSegmentTaskStateParams().registeredLines.add(ctx);
                 dirtyTaskStates.put(ts.id, ts);
             });
+            // 076 Phase 7: every task-state record this write reaches, checked at once so one retry adds them all - the
+            // records written, the records guarding the tries of the segments written (2.3.13) and those guarding the
+            // join records written (the task-state record of the segment owning the join Task, 2.1.11)
+            final Set<Long> needed = new TreeSet<>(dirtyTaskStates.keySet());
+            dirty.values().forEach(s -> needed.add(taskStateOf(s).id));
+            joinCounts.keySet().forEach(joinTaskId -> needed.add(taskStateOf(segmentOf(joinTaskId)).id));
+            SegmentLocks.checkLocked(Part.TASK_STATE, needed);
             // a state or tries change leaves the structure - and so STRUCTURE_HASH - as it is (decision 12)
             for (ExecContextSegmentTaskState ts : dirtyTaskStates.values()) {
                 final ExecContextSegmentTaskStateParams tp = ts.getExecContextSegmentTaskStateParams();

@@ -60,7 +60,9 @@ public class ExecContextTaskStateTxService {
     @Transactional(rollbackFor = CommonRollbackException.class)
     public ExecContextOperationStatusWithTaskList updateTaskExecStatesInGraph(Long execContextId, List<TaskData.TaskWithStateAndTaskContextId> taskWithStates) {
         // 041 Phase 21: the task-state lock is keyed by the ExecContext id
-        ExecContextTaskStateSyncService.checkWriteLockPresent(execContextId);
+        // 076 Phase 7: no ExecContext-keyed lock any more - each task-state record written checks its own lock
+        // (ExecContextSegmentPartTxService / SegmentLocks.checkLocked). Was:
+        // ExecContextTaskStateSyncService.checkWriteLockPresent(execContextId);
 
         final ExecContextOperationStatusWithTaskList status = segmentStateTxService.updateTaskExecStates(execContextId, taskWithStates);
 
@@ -72,7 +74,8 @@ public class ExecContextTaskStateTxService {
 
     @Transactional(rollbackFor = CommonRollbackException.class)
     public TransferStateResult transferStateFromTaskQueueToExecContext(Long execContextId) {
-        ExecContextTaskStateSyncService.checkWriteLockPresent(execContextId);
+        // 076 Phase 7: each task-state record written checks its own lock. Was:
+        // ExecContextTaskStateSyncService.checkWriteLockPresent(execContextId);
 
         TaskQueue.TaskGroups taskGroups = TaskProviderTopLevelService.getTaskGroupForTransferring(execContextId);
         if (taskGroups.groups.isEmpty()) {

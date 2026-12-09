@@ -21,9 +21,7 @@ import ai.metaheuristic.ai.dispatcher.beans.TaskImpl;
 import ai.metaheuristic.ai.dispatcher.data.InternalFunctionData;
 import ai.metaheuristic.ai.dispatcher.data.TaskData;
 import ai.metaheuristic.ai.dispatcher.event.events.InitVariablesTxEvent;
-import ai.metaheuristic.ai.dispatcher.exec_context_graph.ExecContextGraphSyncService;
 import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentTxService;
-import ai.metaheuristic.ai.dispatcher.exec_context_task_state.ExecContextTaskStateSyncService;
 import ai.metaheuristic.ai.dispatcher.function.FunctionService;
 import ai.metaheuristic.ai.exceptions.BreakFromLambdaException;
 import ai.metaheuristic.ai.dispatcher.exec_context_graph.GraftExpander;
@@ -86,8 +84,10 @@ public class TaskProducingService {
             java.util.function.Function<ExecContextParams.Process, String> taskContextIdResolver) {
         TxUtils.checkTxExists();
         // 041 Phase 21: both locks are keyed by the ExecContext id
-        ExecContextGraphSyncService.checkWriteLockPresent(execContextId);
-        ExecContextTaskStateSyncService.checkWriteLockPresent(execContextId);
+        // 076 Phase 7: no ExecContext-keyed lock any more - each part record written checks its own lock
+        // (SegmentLocks.checkLocked); records created by the transaction need none. Was:
+        // ExecContextGraphSyncService.checkWriteLockPresent(execContextId);
+        // ExecContextTaskStateSyncService.checkWriteLockPresent(execContextId);
 
         TaskData.ProduceTaskResult result = new TaskData.ProduceTaskResult();
 

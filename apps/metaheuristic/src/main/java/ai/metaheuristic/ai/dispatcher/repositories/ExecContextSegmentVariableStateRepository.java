@@ -42,6 +42,10 @@ public interface ExecContextSegmentVariableStateRepository extends CrudRepositor
     @Query(value="select v from ExecContextSegmentVariableState v where v.execContextSegmentId in (:execContextSegmentIds)")
     List<ExecContextSegmentVariableState> findAllByExecContextSegmentIdIn(Collection<Long> execContextSegmentIds);
 
+    /** 076 Phase 7: (segment id, variable-state-record id) of the given segments - what a lock set is resolved from. */
+    @Query(value="select v.execContextSegmentId, v.id from ExecContextSegmentVariableState v where v.execContextSegmentId in (:execContextSegmentIds)")
+    List<Object[]> findIdsByExecContextSegmentIdIn(Collection<Long> execContextSegmentIds);
+
     /** One page of variable-state-record ids of an ExecContext, by id (no unbounded read, plan 041 decision 3). */
     @Query(value="select v.id from ExecContextSegmentVariableState v where v.execContextId=:execContextId order by v.id")
     List<Long> findIdsPageByExecContextId(Pageable pageable, Long execContextId);

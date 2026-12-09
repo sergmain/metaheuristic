@@ -122,12 +122,39 @@ public class SegmentLocksTest {
 
     @Test
     public void test_checkLocked_namesEveryRecordNotHeld() {
-        SegmentLocks.withLocksVoid(set(GRAPH, 3001), () -> {
+        // the action swallows the signal of checkLocked, so withLocks fails after it (01.933.060)
+        final IllegalStateException swallowed = assertThrows(IllegalStateException.class, () -> SegmentLocks.withLocksVoid(set(GRAPH, 3001), () -> {
             SegmentLocks.checkLocked(set(GRAPH, 3001));
             final SegmentLocks.LockSetTooSmallException e = assertThrows(SegmentLocks.LockSetTooSmallException.class,
                     () -> SegmentLocks.checkLocked(set(GRAPH, 3001, 3002, TASK_STATE, 3003)));
             assertEquals(Map.of(GRAPH, Set.of(3002L), TASK_STATE, Set.of(3003L)), e.needed);
+        }));
+        assertTrue(swallowed.getMessage().startsWith("01.933.060"), swallowed.getMessage());
+        assertEquals(Set.of(), heldOf(set(GRAPH, 3001, 3002, TASK_STATE, 3003)));
+    }
+
+    @Test
+    public void test_lockSetTooSmall_wrappedByTheAction_stillRetriesWithTheUnion() {
+        final Map<Part, List<Long>> asked = set(TASK_STATE, 3501);
+        final Map<Part, List<Long>> union = set(TASK_STATE, 3501, 3502, VARIABLE_STATE, 3503);
+        final AtomicInteger attempts = new AtomicInteger();
+        final Integer result = SegmentLocks.withLocks(asked, () -> {
+            if (attempts.incrementAndGet() == 1) {
+                try {
+                    SegmentLocks.checkLocked(set(TASK_STATE, 3501, 3502, VARIABLE_STATE, 3503));
+                }
+                catch (SegmentLocks.LockSetTooSmallException e) {
+                    // a catch-all of the action turns the signal into an exception of its own, without a cause
+                    throw new IllegalStateException("a general processing error: " + e.getMessage());
+                }
+                fail("checkLocked must throw");
+            }
+            assertEquals(Set.copyOf(SegmentLocks.lockOrder(union)), heldOf(union), "the retry holds the union");
+            SegmentLocks.checkLocked(union);
+            return attempts.get();
         });
+        assertEquals(2, result, "one retry");
+        assertEquals(Set.of(), heldOf(union), "no record is held after withLocks returns");
     }
 
     @Test

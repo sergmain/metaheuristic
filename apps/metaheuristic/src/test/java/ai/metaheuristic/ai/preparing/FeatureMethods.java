@@ -18,8 +18,8 @@ package ai.metaheuristic.ai.preparing;
 import ai.metaheuristic.ai.dispatcher.DispatcherContext;
 import ai.metaheuristic.ai.dispatcher.beans.TaskImpl;
 import ai.metaheuristic.ai.dispatcher.exec_context.*;
-import ai.metaheuristic.ai.dispatcher.exec_context_graph.ExecContextGraphSyncService;
-import ai.metaheuristic.ai.dispatcher.exec_context_task_state.ExecContextTaskStateSyncService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentReadService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentLocks;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepositoryForTest;
 import ai.metaheuristic.ai.dispatcher.source_code.SourceCodeValidationService;
 import ai.metaheuristic.ai.dispatcher.task.TaskProviderTopLevelService;
@@ -52,6 +52,7 @@ public abstract class FeatureMethods extends PreparingExperiment {
     @Autowired private TxSupportForTestingService txSupportForTestingService;
     @Autowired private ExecContextTopLevelService execContextTopLevelService;
     @Autowired private PreparingSourceCodeService preparingSourceCodeService;
+    @Autowired private ExecContextSegmentReadService segmentReadService;
 
         public SourceCodeUriAndLang getSourceCodeAndLang() {
         return new SourceCodeUriAndLang("/source_code/yaml/default-source-code-for-testing.yaml", EnumsApi.SourceCodeLang.yaml, null);
@@ -93,10 +94,10 @@ public abstract class FeatureMethods extends PreparingExperiment {
 
             long mills = System.currentTimeMillis();
             ExecContextParams execContextParamsYaml = result.execContext.getExecContextParamsYaml();
-            ExecContextGraphSyncService.getWithSyncVoid(getExecContextForTest().id, ()->
-                    ExecContextTaskStateSyncService.getWithSyncVoid(getExecContextForTest().id, ()-> {
+            // 076 Phase 7: the graph and task-state records of every segment; was the ExecContext-keyed graph and task-state locks
+            SegmentLocks.withLocksVoid(segmentReadService.partRecordIdsOfExecContext(getExecContextForTest().id, SegmentLocks.PARTS_GRAPH_AND_TASK_STATE), ()-> {
                         txSupportForTestingService.produceAndStartAllTasks(getSourceCode(), result.execContext.id);
-                    }));
+                    });
 
             log.info("Tasks were produced for " + (System.currentTimeMillis() - mills) + " ms.");
         });

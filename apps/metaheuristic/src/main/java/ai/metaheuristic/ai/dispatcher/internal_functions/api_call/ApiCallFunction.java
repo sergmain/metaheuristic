@@ -18,8 +18,8 @@ package ai.metaheuristic.ai.dispatcher.internal_functions.api_call;
 
 import ai.metaheuristic.ai.Consts;
 import ai.metaheuristic.ai.dispatcher.event.events.FindUnassignedTasksAndRegisterInQueueTxEvent;
-import ai.metaheuristic.ai.dispatcher.exec_context_graph.ExecContextGraphSyncService;
-import ai.metaheuristic.ai.dispatcher.exec_context_task_state.ExecContextTaskStateSyncService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentReadService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentLocks;
 import ai.metaheuristic.api.dispatcher.InternalFunction;
 import ai.metaheuristic.ai.dispatcher.internal_functions.SubProcessesTxService;
 import ai.metaheuristic.ai.mhbp.provider.ProviderData;
@@ -47,6 +47,8 @@ public class ApiCallFunction implements InternalFunction {
     private final ApplicationEventPublisher eventPublisher;
     private final ApiCallService apiCallService;
     private final SubProcessesTxService subProcessesTxService;
+    // 076 Phase 7: the lock set of the sub-process production - the part records of the Function Task's segment
+    private final ExecContextSegmentReadService segmentReadService;
 
     @Override
     public String getCode() {
@@ -76,9 +78,11 @@ public class ApiCallFunction implements InternalFunction {
 
         ProviderData.QuestionAndAnswer answer = apiCallService.callApi(simpleExecContext, taskId, taskContextId, taskParamsYaml);
 
-        ExecContextGraphSyncService.getWithSync(simpleExecContext.execContextId, ()->
-                ExecContextTaskStateSyncService.getWithSync(simpleExecContext.execContextId, ()->
-                        subProcessesTxService.processSubProcesses(simpleExecContext, taskId, taskParamsYaml)));
+        // 076 Phase 7: graph and task state of the Function Task's segment; the task-state record of its lines' join (partRecordIdsOfProduction); any other record the
+        // production writes come through the retry (SegmentLocks). Was: ExecContextGraphSyncService.getWithSync(ecId, ()->
+        // ExecContextTaskStateSyncService.getWithSync(ecId, ()-> ...))
+        SegmentLocks.withLocks(segmentReadService.partRecordIdsOfProduction(simpleExecContext.execContextId, taskId), ()->
+                        subProcessesTxService.processSubProcesses(simpleExecContext, taskId, taskParamsYaml));
 
         eventPublisher.publishEvent(new FindUnassignedTasksAndRegisterInQueueTxEvent());
 

@@ -19,8 +19,8 @@ package ai.metaheuristic.ai.dispatcher.internal_functions.batch_line_splitter;
 import ai.metaheuristic.ai.Consts;
 import ai.metaheuristic.ai.Enums;
 import ai.metaheuristic.ai.dispatcher.commons.ArtifactCleanerAtDispatcher;
-import ai.metaheuristic.ai.dispatcher.exec_context_graph.ExecContextGraphSyncService;
-import ai.metaheuristic.ai.dispatcher.exec_context_task_state.ExecContextTaskStateSyncService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentReadService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentLocks;
 import ai.metaheuristic.api.dispatcher.InternalFunction;
 import ai.metaheuristic.ai.dispatcher.internal_functions.InternalFunctionVariableService;
 import ai.metaheuristic.ai.dispatcher.variable.VariableTxService;
@@ -60,6 +60,8 @@ public class BatchLineSplitterFunction implements InternalFunction {
     private final GlobalVariableTxService globalVariableService;
     private final InternalFunctionVariableService internalFunctionVariableService;
     private final BatchLineSplitterTxService batchLineSplitterTxService;
+    // 076 Phase 7: the lock set of the sub-process production - the part records of the Function Task's segment
+    private final ExecContextSegmentReadService segmentReadService;
 
     @Override
     public String getCode() {
@@ -152,8 +154,10 @@ public class BatchLineSplitterFunction implements InternalFunction {
             throw new InternalFunctionException(Enums.InternalFunctionProcessing.system_error, es);
         }
 
-        ExecContextGraphSyncService.getWithSync(simpleExecContext.execContextId, ()->
-                ExecContextTaskStateSyncService.getWithSync(simpleExecContext.execContextId, ()->
-                        batchLineSplitterTxService.createTasksTx(simpleExecContext, taskId, taskParamsYaml, numberOfLines, content)));
+        // 076 Phase 7: graph and task state of the Function Task's segment; the task-state record of its lines' join (partRecordIdsOfProduction); any other record the
+        // production writes come through the retry (SegmentLocks). Was: ExecContextGraphSyncService.getWithSync(ecId, ()->
+        // ExecContextTaskStateSyncService.getWithSync(ecId, ()-> ...))
+        SegmentLocks.withLocks(segmentReadService.partRecordIdsOfProduction(simpleExecContext.execContextId, taskId), ()->
+                        batchLineSplitterTxService.createTasksTx(simpleExecContext, taskId, taskParamsYaml, numberOfLines, content));
     }
 }

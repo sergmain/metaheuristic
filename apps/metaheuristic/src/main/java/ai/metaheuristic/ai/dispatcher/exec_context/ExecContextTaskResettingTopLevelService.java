@@ -31,7 +31,8 @@ import ai.metaheuristic.ai.yaml.function_exec.FunctionExecUtils;
 import ai.metaheuristic.commons.utils.FunctionAnalyzerUtils;
 import ai.metaheuristic.commons.yaml.function.FunctionConfigYaml;
 import org.jspecify.annotations.Nullable;
-import ai.metaheuristic.ai.dispatcher.exec_context_task_state.ExecContextTaskStateSyncService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentReadService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentLocks;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
 import ai.metaheuristic.ai.utils.TxUtils;
 import ai.metaheuristic.api.ConstsApi;
@@ -67,6 +68,8 @@ public class ExecContextTaskResettingTopLevelService {
     private final ExecutionGateService executionGateService;
     private final ProcessorCoreRepository processorCoreRepository;
     private final ExecContextSegmentStateTxService segmentStateTxService;
+    // 076 Phase 7: the lock set of a recovery reset - the task-state records of the Tasks' segments
+    private final ExecContextSegmentReadService segmentReadService;
 
     private final MultiTenantedQueue<Long, ResetTasksWithErrorEvent> resetTasksWithErrorEventThreadedPool =
             new MultiTenantedQueue<>(100, ConstsApi.SECONDS_10, true, "ExecContextTaskResetting-", this::resetTasksWithErrorForRecovery);
@@ -192,8 +195,11 @@ public class ExecContextTaskResettingTopLevelService {
             log.warn("999.010 resetTasksWithErrorForRecovery: task #{}, currentState: {}, targetState: {}, triesWasMade: {}, maxTries: {}, execContextId: {}", taskId, EnumsApi.TaskExecState.from(task.execState), targetState, triesWasMade, maxTries, event.execContextId);
             statuses.add(new TaskData.TaskWithRecoveryStatus(taskId, tries, targetState));
         }
+        // 076 Phase 7: the task-state records of the reset Tasks' segments - they guard the states and the tries (2.3.13);
+        // an ERROR finish writes through its own event. Was: ExecContextTaskStateSyncService.getWithSyncVoid(ec.id, ...)
         ExecContextSyncService.getWithSyncVoid(event.execContextId, ()->
-                ExecContextTaskStateSyncService.getWithSyncVoid(ec.id,
+                SegmentLocks.withLocksVoid(segmentReadService.partRecordIdsOfTasks(ec.id,
+                                statuses.stream().map(s -> s.taskId).toList(), SegmentLocks.PARTS_TASK_STATE),
                         () -> execContextTaskResettingService.resetTasksWithErrorForRecovery(event.execContextId, statuses)));
         int i=0;
     }

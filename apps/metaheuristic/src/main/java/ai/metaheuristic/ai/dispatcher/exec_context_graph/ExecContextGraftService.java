@@ -25,6 +25,8 @@ import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextCache;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextSyncService;
 import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextAnchor;
 import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextAnchorService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentReadService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentLocks;
 import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentLineCtxService;
 import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentTxService;
 import ai.metaheuristic.ai.dispatcher.internal_functions.InternalFunctionService;
@@ -141,6 +143,8 @@ public class ExecContextGraftService {
     private final VariableTxService variableTxService;
     private final ExecContextSegmentLineCtxService lineCtxService;
     private final ExecContextAnchorService anchorService;
+    // 076 Phase 7: the lock sets of a graft's steps - the part records of the segments of the Tasks they write
+    private final ExecContextSegmentReadService segmentReadService;
 
     /**
      * Graft {@code groupRef}'s body under {@code targetTaskId} in {@code execContextId}, flat, PLACE_NOW.
@@ -201,15 +205,21 @@ public class ExecContextGraftService {
                     sec, ecd, targetTaskId, lineCtxId, rootProcessCode, inputBindings, new ArrayList<>(),
                     createdTaskIds, segmentStart, false);
             // a live line raises its join record's registered count - a shared row, so under the ExecContext lock
-            case RUN_NOW -> ExecContextSyncService.getWithSync(execContextId, () -> graftTxService.createGroupTasksTx(
+            // 076 Phase 7: and under the graph and task-state locks of the fork's segment; the join's task-state record
+            // comes through the retry (SegmentLocks), the line's own segment is created by the transaction
+            case RUN_NOW -> ExecContextSyncService.getWithSync(execContextId, () -> SegmentLocks.withLocks(
+                    segmentReadService.partRecordIdsOfTasks(execContextId, List.of(targetTaskId), SegmentLocks.PARTS_GRAPH_AND_TASK_STATE),
+                    () -> graftTxService.createGroupTasksTx(
                     sec, ecd, targetTaskId, lineCtxId, rootProcessCode, inputBindings, new ArrayList<>(),
-                    createdTaskIds, segmentStart, true));
+                    createdTaskIds, segmentStart, true)));
         };
 
         // ---- Stage 2: WRITE-ONCE materialize the declared outputs at the line ctx + register
         //      ExecContextVariableState so a later clone carries them (no 179.120 / 171.520). ----
         // 041 Phase 8: the Variables are fresh keys at the fresh line ctx and the entry goes into the new segment - no lock
-        graftTxService.materializeOutputsTx(sec, headTaskId, lineCtxId, outputs);
+        // 076 Phase 7: the new segment was created by the transaction above, so its variable-state record is locked here
+        SegmentLocks.withLocksVoid(segmentReadService.partRecordIdsOfTasks(execContextId, List.of(headTaskId), SegmentLocks.PARTS_VARIABLE_STATE),
+                () -> graftTxService.materializeOutputsTx(sec, headTaskId, lineCtxId, outputs));
 
         // ---- Stage 3 (driver). PLACE_NOW marks the grafted line SKIPPED terminal, event-free (no
         //      dispatcher kick during the graft) - a later reset reopens+runs it. RUN_NOW instead
@@ -220,7 +230,9 @@ public class ExecContextGraftService {
         switch (driver) {
             // 041 Phase 8: writes only the new segment and the new line's Tasks (each under its own Task lock) - no
             // ExecContext-wide lock
-            case PLACE_NOW -> graftTxService.markLineSkippedTx(sec, headTaskId, lineCtxId);
+            // 076 Phase 7: under the task-state lock of the new segment, created by an earlier transaction
+            case PLACE_NOW -> SegmentLocks.withLocksVoid(segmentReadService.partRecordIdsOfTasks(execContextId, List.of(headTaskId), SegmentLocks.PARTS_TASK_STATE),
+                    () -> graftTxService.markLineSkippedTx(sec, headTaskId, lineCtxId));
             case RUN_NOW -> taskResetService.resetTaskAndExecContext(execContextId, headTaskId);
         }
 

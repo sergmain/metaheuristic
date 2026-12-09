@@ -20,7 +20,8 @@ import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextCache;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextSyncService;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextTaskResettingTopLevelService;
 import ai.metaheuristic.ai.dispatcher.exec_context_task_state.ExecContextTaskStateService;
-import ai.metaheuristic.ai.dispatcher.exec_context_task_state.ExecContextTaskStateSyncService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentReadService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentLocks;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
 import ai.metaheuristic.ai.dispatcher.task.TaskProviderTopLevelService;
 import ai.metaheuristic.ai.dispatcher.test.tx.TxSupportForTestingService;
@@ -56,6 +57,7 @@ class TestFeatureWithSomeOk extends FeatureMethods {
     @Autowired private ExecContextCache execContextCache;
     @Autowired private TaskRepository taskRepository;
     @Autowired private ExecContextTaskResettingTopLevelService execContextTaskResettingTopLevelService;
+    @Autowired private ExecContextSegmentReadService segmentReadService;
 
     @Test
     public void testFeatureCompletionWithPartialError() {
@@ -78,7 +80,8 @@ class TestFeatureWithSomeOk extends FeatureMethods {
 
         //preparingSourceCodeService.findTaskForRegisteringInQueue(getExecContextForTest().id);
         preparingSourceCodeService.findTaskForRegisteringInQueueAndWait(getExecContextForTest());
-        ExecContextTaskStateSyncService.getWithSync(getExecContextForTest().id,
+        // 076 Phase 7: the task-state records of every segment; was the ExecContext-keyed task-state lock
+        SegmentLocks.withLocks(segmentReadService.partRecordIdsOfExecContext(getExecContextForTest().id, SegmentLocks.PARTS_TASK_STATE),
             ()->execContextTaskStateTopLevelService.transferStateFromTaskQueueToExecContext(getExecContextForTest().id));
 
         DispatcherCommParamsYaml.AssignedTask assignedTask = getTaskAndAssignToProcessor_mustBeNewTask(processorIdAndCoreIds);

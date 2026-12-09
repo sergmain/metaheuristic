@@ -20,8 +20,7 @@ import ai.metaheuristic.ai.MhComplexTestConfig;
 import ai.metaheuristic.ai.dispatcher.DispatcherContext;
 import ai.metaheuristic.ai.dispatcher.beans.TaskImpl;
 import ai.metaheuristic.ai.dispatcher.event.events.FindUnassignedTasksAndRegisterInQueueEvent;
-import ai.metaheuristic.ai.dispatcher.exec_context_graph.ExecContextGraphSyncService;
-import ai.metaheuristic.ai.dispatcher.exec_context_task_state.ExecContextTaskStateSyncService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentLocks;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
 import ai.metaheuristic.ai.dispatcher.task.TaskExecStateService;
 import ai.metaheuristic.ai.dispatcher.task.TaskFinishingTxService;
@@ -135,10 +134,9 @@ public class RecoveryOrderingCharacterizationTest extends PreparingSourceCode {
         final TaskImpl assignable = txTestingService.create(execContextId, taskParams(execContextId, "assembly-raw-file", ASSIGNABLE_CTX));
         final TaskImpl join = txTestingService.create(execContextId, taskParams(execContextId, "mh.permute-values-of-variables"));
 
-        ExecContextSyncService.getWithSyncVoid(execContextId, () ->
-                ExecContextGraphSyncService.getWithSyncVoid(getExecContextForTest().id, () ->
-                        ExecContextTaskStateSyncService.getWithSyncVoid(getExecContextForTest().id,
-                                () -> buildGraph(root, failing, assignable, join))));
+        // 076 Phase 7: each transaction of buildGraph takes its own segment locks (addTasksToGraphWithLocks); was the
+        // ExecContext-keyed graph and task-state locks around all of them
+        ExecContextSyncService.getWithSyncVoid(execContextId, () -> buildGraph(root, failing, assignable, join));
 
         // ❗ The root is advanced in the GRAPH only, deliberately. Moving it to OK in the DB as well
         // fires TaskStateService.changeTaskStateToInitForChildren, which drags every child to INIT —
@@ -229,22 +227,33 @@ public class RecoveryOrderingCharacterizationTest extends PreparingSourceCode {
 
         OperationStatusRest osr;
 
-        osr = txSupportForTestingService.addTasksToGraphWithTx(getExecContextForTest().id, List.of(), List.of(tRoot));
+        osr = addTasksToGraphWithLocks(List.of(), List.of(tRoot));
         assertEquals(EnumsApi.OperationStatus.OK, osr.status);
         refreshExecContext();
 
-        osr = txSupportForTestingService.addTasksToGraphWithTx(getExecContextForTest().id, List.of(root.id), List.of(tFailing));
+        osr = addTasksToGraphWithLocks(List.of(root.id), List.of(tFailing));
         assertEquals(EnumsApi.OperationStatus.OK, osr.status);
         refreshExecContext();
 
-        osr = txSupportForTestingService.addTasksToGraphWithTx(getExecContextForTest().id, List.of(root.id), List.of(tAssignable));
+        osr = addTasksToGraphWithLocks(List.of(root.id), List.of(tAssignable));
         assertEquals(EnumsApi.OperationStatus.OK, osr.status);
         refreshExecContext();
 
         // the join follows root in root's line; its other parents are the tails of the two lines
-        osr = txSupportForTestingService.addTasksToGraphWithTx(getExecContextForTest().id, List.of(root.id, failing.id, assignable.id), List.of(tJoin));
+        osr = addTasksToGraphWithLocks(List.of(root.id, failing.id, assignable.id), List.of(tJoin));
         assertEquals(EnumsApi.OperationStatus.OK, osr.status);
         refreshExecContext();
+    }
+
+    /**
+     * 076 Phase 7: one transaction of addTasksToGraphWithTx under the graph and task-state records of every segment as
+     * they are before it - the action of SegmentLocks.withLocks is one transaction, which the retry runs again, so a
+     * segment an earlier call created is in the set of a later one.
+     */
+    private OperationStatusRest addTasksToGraphWithLocks(List<Long> parentTaskIds, List<TaskApiData.TaskWithContext> tasks) {
+        final Long execContextId = getExecContextForTest().id;
+        return SegmentLocks.withLocks(segmentReadService.partRecordIdsOfExecContext(execContextId, SegmentLocks.PARTS_GRAPH_AND_TASK_STATE),
+                () -> txSupportForTestingService.addTasksToGraphWithTx(execContextId, parentTaskIds, tasks));
     }
 
     /**
@@ -255,13 +264,13 @@ public class RecoveryOrderingCharacterizationTest extends PreparingSourceCode {
         final Long execContextId = getExecContextForTest().id;
         // 041 Phase 22: the Task's own ctx - the segment writer finds the Task's line by it
         final String taskContextId = Objects.requireNonNull(taskRepository.findByIdReadOnly(taskId)).getTaskParamsYaml().task.taskContextId;
+        // 076 Phase 7: the graph and task-state records of every segment; was the ExecContext-keyed graph and task-state locks
         ExecContextSyncService.getWithSyncVoid(execContextId, () ->
-                ExecContextGraphSyncService.getWithSyncVoid(getExecContextForTest().id, () ->
-                        ExecContextTaskStateSyncService.getWithSyncVoid(getExecContextForTest().id,
+                SegmentLocks.withLocksVoid(segmentReadService.partRecordIdsOfExecContext(getExecContextForTest().id, SegmentLocks.PARTS_GRAPH_AND_TASK_STATE),
                                 // 041 Phase 21: the state goes into the ExecContext's segments
                                 () -> txSupportForTestingService.updateTaskExecStateInSegments(
                                         execContextId, taskId,
-                                        state, taskContextId))));
+                                        state, taskContextId)));
         refreshExecContext();
     }
 

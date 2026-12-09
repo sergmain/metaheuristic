@@ -20,8 +20,8 @@ import ai.metaheuristic.ai.Consts;
 import ai.metaheuristic.ai.dispatcher.commons.ArtifactCleanerAtDispatcher;
 import ai.metaheuristic.ai.dispatcher.data.ExecContextData;
 import ai.metaheuristic.ai.dispatcher.data.InternalFunctionData;
-import ai.metaheuristic.ai.dispatcher.exec_context_graph.ExecContextGraphSyncService;
-import ai.metaheuristic.ai.dispatcher.exec_context_task_state.ExecContextTaskStateSyncService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentReadService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentLocks;
 import ai.metaheuristic.api.dispatcher.InternalFunction;
 import ai.metaheuristic.ai.dispatcher.internal_functions.InternalFunctionService;
 import ai.metaheuristic.ai.dispatcher.variable.InlineVariable;
@@ -64,6 +64,8 @@ public class PermuteValuesOfVariablesFunction implements InternalFunction {
     private final InternalFunctionService internalFunctionService;
     private final VariableTxService variableService;
     private final GlobalVariableTxService globalVariableService;
+    // 076 Phase 7: the lock set of the sub-process production - the part records of the Function Task's segment
+    private final ExecContextSegmentReadService segmentReadService;
 
     @Override
     public String getCode() {
@@ -153,10 +155,12 @@ public class PermuteValuesOfVariablesFunction implements InternalFunction {
         final String subProcessContextId = ContextUtils.getCurrTaskContextIdForSubProcesses(
                 taskParamsYaml.task.taskContextId, executionContextData.subProcesses.get(0).processContextId);
 
-        ExecContextGraphSyncService.getWithSyncVoid(simpleExecContext.execContextId, ()->
-                ExecContextTaskStateSyncService.getWithSyncVoid(simpleExecContext.execContextId, ()->
+        // 076 Phase 7: graph and task state of the Function Task's segment; the task-state record of its lines' join (partRecordIdsOfProduction); any other record the
+        // production writes come through the retry (SegmentLocks). Was: ExecContextGraphSyncService.getWithSyncVoid(ecId, ()->
+        // ExecContextTaskStateSyncService.getWithSyncVoid(ecId, ()-> ...))
+        SegmentLocks.withLocksVoid(segmentReadService.partRecordIdsOfProduction(simpleExecContext.execContextId, taskId), ()->
                         permuteValuesOfVariablesService.createTaskForPermutations(
                                 simpleExecContext, taskId, executionContextData, descendants, subProcessContextId,
-                                inlineVariables)));
+                                inlineVariables));
     }
 }

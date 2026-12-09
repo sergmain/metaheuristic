@@ -23,6 +23,7 @@ import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextCache;
 import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentTxService;
 import ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentData;
 import ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentLineView;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentLocks;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
 import ai.metaheuristic.ai.dispatcher.task.TaskProducingService;
 import ai.metaheuristic.ai.dispatcher.task.TaskProviderTopLevelService;
@@ -177,6 +178,9 @@ public class SubProcessesTxService {
             segmentTxService.registerLines(simpleExecContext.execContextId, lastIds);
 
         } catch (BatchProcessingException | StoreNewFileWithRedirectException e) {
+            throw e;
+        } catch (SegmentLocks.LockSetTooSmallException e) {
+            // 076 Phase 7: not an error - the lock set grows and the transaction runs again (SegmentLocks.withLocks)
             throw e;
         } catch (Throwable th) {
             String es = "995.300 An error while saving data to file, " + th.getMessage();

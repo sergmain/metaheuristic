@@ -36,6 +36,10 @@ import java.util.function.Supplier;
  *   transaction rolls back, every lock is released and the action runs again with the union.</li>
  *   <li>A record created by the current transaction needs no lock: no other thread can know its id before commit.</li>
  *   <li>Locks are taken for one action - one transaction - and released right after it.</li>
+ *   <li>A caller inside the action that turns {@link LockSetTooSmallException} into an exception of its own (the catch-all
+ *   of an internal Function's transaction, say) still makes the action run again: what {@link #checkLocked} found missing
+ *   is kept for the attempt. An action that swallows the signal and ends normally fails with {@code 01.933.060} - its
+ *   transaction did not write what it had to.</li>
  * </ul>
  *
  * <p>Error code prefix: {@code 01.933.}
@@ -47,6 +51,13 @@ public final class SegmentLocks {
 
     /** Attempts of {@link #withLocks} before it gives up; each attempt holds strictly more records than the one before. */
     public static final int MAX_ATTEMPTS = 32;
+
+    /** The parts a writer takes (decision 2.1.10's list in plan 076 Phase 7). */
+    public static final Set<Part> PARTS_TASK_STATE = Set.copyOf(EnumSet.of(Part.TASK_STATE));
+    public static final Set<Part> PARTS_VARIABLE_STATE = Set.copyOf(EnumSet.of(Part.VARIABLE_STATE));
+    public static final Set<Part> PARTS_GRAPH = Set.copyOf(EnumSet.of(Part.GRAPH));
+    public static final Set<Part> PARTS_GRAPH_AND_TASK_STATE = Set.copyOf(EnumSet.of(Part.GRAPH, Part.TASK_STATE));
+    public static final Set<Part> PARTS_ALL = Set.copyOf(EnumSet.allOf(Part.class));
 
     /**
      * Thrown inside a transaction by a write to a part record whose lock the thread does not hold; names every record the
@@ -72,6 +83,9 @@ public final class SegmentLocks {
 
     // the records whose locks withLocks() holds on this thread, for nested calls
     private static final ThreadLocal<TreeSet<PartRecord>> HELD = ThreadLocal.withInitial(TreeSet::new);
+
+    // the records checkLocked() found missing during the current attempt of withLocks() on this thread; null outside withLocks()
+    private static final ThreadLocal<Map<Part, Set<Long>>> MISSING = new ThreadLocal<>();
 
     // TransactionSynchronizationManager resource: the part records created by the current transaction
     private static final Object CREATED_KEY = new Object();
@@ -152,6 +166,10 @@ public final class SegmentLocks {
                 .filter(id -> !isWriteLockedByCurrentThread(part, id) && !isCreatedInCurrentTransaction(part, id))
                 .forEach(id -> missing.computeIfAbsent(part, p -> new TreeSet<>()).add(id)));
         if (!missing.isEmpty()) {
+            final Map<Part, Set<Long>> attempt = MISSING.get();
+            if (attempt != null) {
+                missing.forEach((part, ids) -> attempt.computeIfAbsent(part, p -> new TreeSet<>()).addAll(ids));
+            }
             throw new LockSetTooSmallException(missing);
         }
     }
@@ -163,27 +181,53 @@ public final class SegmentLocks {
     /**
      * Takes the write locks of the part records in (part, record id) order, runs action - which opens its own
      * transaction - and, when it throws LockSetTooSmallException, releases every lock and retries with the union.
+     * The same when the action throws any other exception after {@link #checkLocked} found records missing in this
+     * attempt - a caller wrapped the signal; when it ends normally after that, it fails with {@code 01.933.060}.
      */
     public static <T> T withLocks(Map<Part, ? extends Collection<Long>> recordIds, Supplier<T> action) {
         TxUtils.checkTxNotExists();
-        Map<Part, Set<Long>> wanted = normalize(recordIds);
-        for (int attempt = 1; ; attempt++) {
-            final List<Runnable> releases = acquire(wanted);
-            try {
-                return action.get();
-            }
-            catch (LockSetTooSmallException e) {
-                final Map<Part, Set<Long>> grown = union(wanted, e.needed);
-                if (grown.equals(wanted)) {
-                    throw new IllegalStateException("01.933.020 the records the transaction needs are locked already: " + e.needed, e);
+        final Map<Part, Set<Long>> outerAttempt = MISSING.get();
+        try {
+            Map<Part, Set<Long>> wanted = normalize(recordIds);
+            for (int attempt = 1; ; attempt++) {
+                final Map<Part, Set<Long>> missing = new EnumMap<>(Part.class);
+                MISSING.set(missing);
+                final List<Runnable> releases = acquire(wanted);
+                final T result;
+                try {
+                    result = action.get();
                 }
-                if (attempt >= MAX_ATTEMPTS) {
-                    throw new IllegalStateException("01.933.030 the lock set kept growing for " + attempt + " attempts, last needed: " + e.needed, e);
+                catch (RuntimeException e) {
+                    final Map<Part, Set<Long>> needed = e instanceof LockSetTooSmallException tooSmall ? union(missing, tooSmall.needed) : missing;
+                    if (needed.isEmpty()) {
+                        throw e;
+                    }
+                    final Map<Part, Set<Long>> grown = union(wanted, needed);
+                    if (grown.equals(wanted)) {
+                        throw new IllegalStateException("01.933.020 the records the transaction needs are locked already: " + needed, e);
+                    }
+                    if (attempt >= MAX_ATTEMPTS) {
+                        throw new IllegalStateException("01.933.030 the lock set kept growing for " + attempt + " attempts, last needed: " + needed, e);
+                    }
+                    wanted = grown;
+                    continue;
                 }
-                wanted = grown;
+                finally {
+                    release(releases);
+                }
+                if (!missing.isEmpty()) {
+                    throw new IllegalStateException("01.933.060 the action ended normally after a write found its lock set too small - " +
+                            "the signal was swallowed, the transaction did not write " + missing);
+                }
+                return result;
             }
-            finally {
-                release(releases);
+        }
+        finally {
+            if (outerAttempt == null) {
+                MISSING.remove();
+            }
+            else {
+                MISSING.set(outerAttempt);
             }
         }
     }

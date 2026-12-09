@@ -150,8 +150,9 @@ public class SegmentTaskStatePartTest extends PreparingSourceCode {
         final ExecContextGraftService.GraftSetup gs = execContextGraftService.graftSetup(ecId, splitterId, new ExecContextGraftService.GroupRef("line"));
         final ExecContextSegmentLineCtxService.AllocatedLine line = lineCtxService.allocateOutOfBand(ecId, gs.lineBaseCtxId());
         final List<Long> created = new ArrayList<>();
-        graftTxService.createGroupTasksTx(gs.sec(), gs.ecd(), splitterId, line.lineCtxId(), gs.rootProcessCode(), List.of(),
-                new ArrayList<>(), created, ExecContextSegmentTxService.SegmentStart.own(line.segmentId()), true);
+        // 076 Phase 7: each transaction of the test under the segment locks (locked)
+        locked(ecId, () -> graftTxService.createGroupTasksTx(gs.sec(), gs.ecd(), splitterId, line.lineCtxId(), gs.rootProcessCode(), List.of(),
+                new ArrayList<>(), created, ExecContextSegmentTxService.SegmentStart.own(line.segmentId()), true));
         assertEquals(2, created.size(), "FIXTURE: the line is lineHead -> lineTail");
         return new LiveLine(line.lineCtxId(), created.get(0), created.get(1));
     }
@@ -207,7 +208,15 @@ public class SegmentTaskStatePartTest extends PreparingSourceCode {
     }
 
     private void change(Long ecId, List<TaskData.TaskWithStateAndTaskContextId> changes) {
-        segmentStateTxService.updateTaskExecStates(ecId, changes);
+        locked(ecId, () -> segmentStateTxService.updateTaskExecStates(ecId, changes));
+    }
+
+    /**
+     * 076 Phase 7: one transaction under every part record of the ExecContext's segments, as they are before it - the
+     * lock set a writer takes (SegmentLocks); the test is single-threaded, so the widest set costs nothing.
+     */
+    private void locked(Long ecId, Runnable tx) {
+        SegmentLocks.withLocksVoid(segmentReadService.partRecordIdsOfExecContext(ecId, SegmentLocks.PARTS_ALL), tx);
     }
 
     @Test

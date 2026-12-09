@@ -19,10 +19,10 @@ package ai.metaheuristic.ai.dispatcher.task;
 import ai.metaheuristic.ai.dispatcher.beans.ExecContextImpl;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextCache;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextSyncService;
-import ai.metaheuristic.ai.dispatcher.exec_context_graph.ExecContextGraphSyncService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentReadService;
 import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextAnchor;
 import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextAnchorService;
-import ai.metaheuristic.ai.dispatcher.exec_context_task_state.ExecContextTaskStateSyncService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentLocks;
 import ai.metaheuristic.ai.utils.TxUtils;
 import ai.metaheuristic.api.EnumsApi;
 import ai.metaheuristic.commons.exceptions.CommonRollbackException;
@@ -46,6 +46,8 @@ public class TaskResetService {
     private final ExecContextCache execContextCache;
     private final TaskResetTxService taskResetTxService;
     private final ExecContextAnchorService anchorService;
+    // 076 Phase 7: the lock set of a reset - the part records of the reset Task's segment
+    private final ExecContextSegmentReadService segmentReadService;
 
     /**
      * 072 Phase 4: re-executes {@code execContextId} from {@code anchor} - the Task its entry holds in this ExecContext -
@@ -66,9 +68,12 @@ public class TaskResetService {
             return;
         }
 
+            // 076 Phase 7: graph, task state and variable state of the reset Task's segment; the records of its descendants'
+            // segments and of the removed lines' segments come through the retry (SegmentLocks), the ExecContext lock stays
+            // outermost. Was: ExecContextGraphSyncService.getWithSyncVoid(ec.id, ()->
+            // ExecContextTaskStateSyncService.getWithSyncVoid(ec.id, ()-> {...}))
             ExecContextSyncService.getWithSyncVoid(ec.id, ()->
-                ExecContextGraphSyncService.getWithSyncVoid(ec.id, ()->
-                    ExecContextTaskStateSyncService.getWithSyncVoid(ec.id, ()-> {
+                    SegmentLocks.withLocksVoid(segmentReadService.partRecordIdsOfTasks(ec.id, java.util.List.of(taskId), SegmentLocks.PARTS_ALL), ()-> {
                             try {
                                 taskResetTxService.resetTaskAndExecContextTx(ec.id, taskId);
                             } catch (CommonRollbackException e) {
@@ -81,6 +86,6 @@ public class TaskResetService {
                                 }
                             }
                         }
-                    )));
+                    ));
     }
 }

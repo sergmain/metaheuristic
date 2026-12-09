@@ -17,8 +17,8 @@
 package ai.metaheuristic.ai.dispatcher.internal_functions.experiment_result_processor;
 
 import ai.metaheuristic.ai.Consts;
-import ai.metaheuristic.ai.dispatcher.exec_context_graph.ExecContextGraphSyncService;
-import ai.metaheuristic.ai.dispatcher.exec_context_task_state.ExecContextTaskStateSyncService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentReadService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentLocks;
 import ai.metaheuristic.ai.dispatcher.experiment_result.ExperimentResultService;
 import ai.metaheuristic.api.dispatcher.InternalFunction;
 import ai.metaheuristic.ai.utils.TxUtils;
@@ -42,6 +42,8 @@ import org.springframework.stereotype.Service;
 public class ExperimentResultProcessorFunction implements InternalFunction {
 
     private final ExperimentResultService experimentResultService;
+    // 076 Phase 7: the lock set - the part records of the Function Task's segment
+    private final ExecContextSegmentReadService segmentReadService;
 
     @Override
     public String getCode() {
@@ -59,8 +61,11 @@ public class ExperimentResultProcessorFunction implements InternalFunction {
             TaskParamsYaml taskParamsYaml) {
         TxUtils.checkTxNotExists();
 
-        ExecContextGraphSyncService.getWithSyncVoid(simpleExecContext.execContextId, ()->
-                ExecContextTaskStateSyncService.getWithSyncVoid(simpleExecContext.execContextId, ()->
-                        experimentResultService.storeExperimentToExperimentResult(simpleExecContext, taskParamsYaml)));
+        // 076 Phase 7: graph and task state of the Function Task's segment, as the ExecContext-keyed locks were taken;
+        // any other record a write reaches comes through the retry (SegmentLocks). Was:
+        // ExecContextGraphSyncService.getWithSyncVoid(ecId, ()-> ExecContextTaskStateSyncService.getWithSyncVoid(ecId, ()-> ...))
+        SegmentLocks.withLocksVoid(segmentReadService.partRecordIdsOfTasks(simpleExecContext.execContextId, java.util.List.of(taskId),
+                        SegmentLocks.PARTS_GRAPH_AND_TASK_STATE), ()->
+                        experimentResultService.storeExperimentToExperimentResult(simpleExecContext, taskParamsYaml));
     }
 }

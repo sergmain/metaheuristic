@@ -24,7 +24,8 @@ import ai.metaheuristic.ai.dispatcher.beans.TaskImpl;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextCache;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextTopLevelService;
 import ai.metaheuristic.ai.dispatcher.exec_context_task_state.ExecContextTaskStateService;
-import ai.metaheuristic.ai.dispatcher.exec_context_task_state.ExecContextTaskStateSyncService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentReadService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentLocks;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
 import ai.metaheuristic.ai.dispatcher.southbridge.SouthbridgeService;
 import ai.metaheuristic.ai.dispatcher.task.*;
@@ -77,6 +78,7 @@ public class TestTaskRequest extends FeatureMethods {
     @Autowired private TaskProviderTopLevelService taskProviderTopLevelService;
     @Autowired private TaskRepository taskRepository;
     @Autowired private ExecContextCache execContextCache;
+    @Autowired private ExecContextSegmentReadService segmentReadService;
 
         public SourceCodeUriAndLang getSourceCodeAndLang() {
         return new SourceCodeUriAndLang("/source_code/yaml/default-source-code-for-testing.yaml", EnumsApi.SourceCodeLang.yaml, null);
@@ -161,7 +163,8 @@ public class TestTaskRequest extends FeatureMethods {
             }
         });
         taskFinishingTopLevelService.checkTaskCanBeFinished(task.id);
-        ExecContextTaskStateSyncService.getWithSyncNullable(getExecContextForTest().id,
+        // 076 Phase 7: the task-state records of every segment; was the ExecContext-keyed task-state lock
+        SegmentLocks.withLocks(segmentReadService.partRecordIdsOfExecContext(getExecContextForTest().id, SegmentLocks.PARTS_TASK_STATE),
             ()->execContextTaskStateTopLevelService.transferStateFromTaskQueueToExecContext(getExecContextForTest().id));
 
         final TaskImpl task2 = taskRepository.findByIdReadOnly(tRef.get().taskId);

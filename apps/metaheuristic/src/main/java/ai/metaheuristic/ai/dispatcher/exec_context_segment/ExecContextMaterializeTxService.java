@@ -81,6 +81,8 @@ public class ExecContextMaterializeTxService {
     private final ExecContextSegmentRepository segmentRepository;
     private final ExecContextJoinRepository joinRepository;
     private final ExecContextSegmentPartTxService partTxService;
+    // 076 Phase 7: the segment owning a renamed join Task, for its task-state lock
+    private final ExecContextSegmentTxService segmentTxService;
 
     /** What became real: reference Task id -> real Task id, owner's output Variable id -> this ExecContext's copy. */
     public record Materialized(Map<Long, Long> taskIdMap, Map<Long, Long> variableIdMap) {
@@ -181,6 +183,40 @@ public class ExecContextMaterializeTxService {
             rewrite(tpy, taskIdMap, variableIdMap, inputIdsByName(entryOf.get(e.getKey())));
             e.getValue().updateParams(tpy);
         }
+
+        // 076 Phase 7: every record the materialization writes, checked at once before the first write, so one retry adds
+        // them all - the changed parts of the changed segments (a segment's tries are guarded by its task-state record,
+        // 2.3.13) and the task-state record of the segment owning each join whose record is renamed (2.1.11)
+        final Map<ai.metaheuristic.ai.spi.ExecContextSegmentSpi.Part, Set<Long>> needed = new EnumMap<>(ai.metaheuristic.ai.spi.ExecContextSegmentSpi.Part.class);
+        for (ExecContextSegment s : segments) {
+            final ExecContextSegmentPartTxService.Parts parts = partTxService.parts(s.id);
+            final SegmentContent nc = SegmentClone.materialized(partTxService.content(s), taskIdMap, variableIdMap, execContextId);
+            final Long fork = s.forkTaskId == null ? null : SegmentClone.remapped(s.forkTaskId, taskIdMap);
+            final ExecContextSegmentParams sp = new ExecContextSegmentParams();
+            sp.triesWasMade.putAll(nc.triesWasMade());
+            final boolean segmentChanged = !Objects.equals(fork, s.forkTaskId)
+                    || !ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentParamsUtils.BASE_UTILS.toString(sp).equals(s.getParams());
+            if (segmentChanged || !ExecContextSegmentGraphParamsUtils.BASE_UTILS.toString(nc.graph()).equals(parts.graph().getParams())) {
+                needed.computeIfAbsent(ai.metaheuristic.ai.spi.ExecContextSegmentSpi.Part.GRAPH, p -> new TreeSet<>()).add(parts.graph().id);
+            }
+            if (segmentChanged || !ExecContextSegmentTaskStateParamsUtils.BASE_UTILS.toString(nc.taskState()).equals(parts.taskState().getParams())) {
+                needed.computeIfAbsent(ai.metaheuristic.ai.spi.ExecContextSegmentSpi.Part.TASK_STATE, p -> new TreeSet<>()).add(parts.taskState().id);
+            }
+            if (!ExecContextSegmentVariableStateParamsUtils.BASE_UTILS.toString(nc.variableState()).equals(parts.variableState().getParams())) {
+                needed.computeIfAbsent(ai.metaheuristic.ai.spi.ExecContextSegmentSpi.Part.VARIABLE_STATE, p -> new TreeSet<>()).add(parts.variableState().id);
+            }
+        }
+        for (Long joinId : joinRepository.findIdsByExecContextId(execContextId)) {
+            final ExecContextJoin j = joinRepository.findById(joinId).orElse(null);
+            if (j != null && taskIdMap.containsKey(j.joinTaskId)) {
+                final String joinCtx = created.get(j.joinTaskId).getTaskParamsYaml().task.taskContextId;
+                final ExecContextSegment owner = segmentTxService.findSegmentOfCtx(execContextId, joinCtx);
+                if (owner != null) {
+                    needed.computeIfAbsent(ai.metaheuristic.ai.spi.ExecContextSegmentSpi.Part.TASK_STATE, p -> new TreeSet<>()).add(partTxService.taskState(owner.id).id);
+                }
+            }
+        }
+        SegmentLocks.checkLocked(needed);
 
         // the segments
         int segmentsWritten = 0;

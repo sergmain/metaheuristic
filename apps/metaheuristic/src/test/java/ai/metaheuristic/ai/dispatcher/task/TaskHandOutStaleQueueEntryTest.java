@@ -27,9 +27,8 @@ import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextSchedulerService;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextStatusService;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextSyncService;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextTopLevelService;
-import ai.metaheuristic.ai.dispatcher.exec_context_graph.ExecContextGraphSyncService;
 import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentReadService;
-import ai.metaheuristic.ai.dispatcher.exec_context_task_state.ExecContextTaskStateSyncService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentLocks;
 import ai.metaheuristic.ai.dispatcher.test.tx.TxSupportForTestingService;
 import ai.metaheuristic.ai.preparing.FeatureMethods;
 import ai.metaheuristic.ai.preparing.PreparingData;
@@ -281,9 +280,9 @@ public class TaskHandOutStaleQueueEntryTest extends FeatureMethods {
         final ExecContextImpl execContext = Objects.requireNonNull(result.execContext);
         final Long id = execContext.id;
         ExecContextSyncService.getWithSyncVoid(id, () ->
-                ExecContextGraphSyncService.getWithSyncVoid(id, () ->
-                        ExecContextTaskStateSyncService.getWithSyncVoid(id, () ->
-                                txSupportForTestingService.produceAndStartAllTasks(getSourceCode(), id))));
+                // 076 Phase 7: the graph and task-state records of every segment; was the ExecContext-keyed graph and task-state locks
+                SegmentLocks.withLocksVoid(segmentReadService.partRecordIdsOfExecContext(id, SegmentLocks.PARTS_GRAPH_AND_TASK_STATE), () ->
+                                txSupportForTestingService.produceAndStartAllTasks(getSourceCode(), id)));
         execContextStatusService.resetStatus();
         assertEquals(EnumsApi.ExecContextState.STARTED, execContextStatusService.getExecContextState(id),
                 code + ": the second ExecContext #" + id + " must be STARTED");
