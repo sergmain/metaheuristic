@@ -21,7 +21,10 @@ import ai.metaheuristic.ai.dispatcher.beans.TaskImpl;
 import ai.metaheuristic.ai.dispatcher.data.ExecContextData;
 import ai.metaheuristic.ai.dispatcher.data.TaskData;
 import ai.metaheuristic.ai.dispatcher.repositories.ExecContextJoinRepository;
+import ai.metaheuristic.ai.dispatcher.repositories.ExecContextSegmentGraphRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.ExecContextSegmentRepository;
+import ai.metaheuristic.ai.dispatcher.repositories.ExecContextSegmentTaskStateRepository;
+import ai.metaheuristic.ai.dispatcher.repositories.ExecContextSegmentVariableStateRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
 import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentParams;
 import ai.metaheuristic.api.EnumsApi;
@@ -66,6 +69,9 @@ public class ExecContextSegmentReadService {
     private final ExecContextSegmentTxService segmentTxService;
     private final TaskRepository taskRepository;
     private final ExecContextJoinRepository joinRepository;
+    private final ExecContextSegmentGraphRepository graphRepository;
+    private final ExecContextSegmentTaskStateRepository taskStateRepository;
+    private final ExecContextSegmentVariableStateRepository variableStateRepository;
 
     /** Every line of an ExecContext and the stored state of every Task (a Task without one is NONE). */
     public record Snapshot(List<SegmentData.Line> lines, Map<Long, EnumsApi.TaskExecState> states) {}
@@ -307,11 +313,18 @@ public class ExecContextSegmentReadService {
      * and {@code VERSION} sum of the segment and join records. Every write raises one {@code VERSION}, every addition
      * raises a count, every removal lowers one, so the text changes between two reads unless removals and additions in
      * between cancel out exactly in both count and sum. Two aggregate queries per table, no segment is loaded.
+     * 076 Phase 3 (decision 2.2.7): the three part tables - graph, task state, variable state - are counted and summed too.
      */
     public String changeVersion(Long execContextId) {
         final Long segmentSum = segmentRepository.sumVersionByExecContextId(execContextId);
         final Long joinSum = joinRepository.sumVersionByExecContextId(execContextId);
+        final Long graphSum = graphRepository.sumVersionByExecContextId(execContextId);
+        final Long taskStateSum = taskStateRepository.sumVersionByExecContextId(execContextId);
+        final Long variableStateSum = variableStateRepository.sumVersionByExecContextId(execContextId);
         return segmentRepository.countByExecContextId(execContextId) + "," + (segmentSum == null ? 0L : segmentSum)
-                + "," + joinRepository.countByExecContextId(execContextId) + "," + (joinSum == null ? 0L : joinSum);
+                + "," + joinRepository.countByExecContextId(execContextId) + "," + (joinSum == null ? 0L : joinSum)
+                + "," + graphRepository.countByExecContextId(execContextId) + "," + (graphSum == null ? 0L : graphSum)
+                + "," + taskStateRepository.countByExecContextId(execContextId) + "," + (taskStateSum == null ? 0L : taskStateSum)
+                + "," + variableStateRepository.countByExecContextId(execContextId) + "," + (variableStateSum == null ? 0L : variableStateSum);
     }
 }

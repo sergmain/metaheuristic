@@ -46,6 +46,9 @@ import java.util.Map;
  *
  * <p>072 Phase 15: {@code copySegment} is removed with the copying clone - {@link #copySegmentByReference} is the copy.
  *
+ * <p>076-EXEC-CONTEXT-SEGMENT-SPLIT-PLAN, Phase 3: a copied segment gets its own three part records, copied from the
+ * source segment's ({@link ExecContextSegmentPartTxService}).
+ *
  * <p>Error code prefix: {@code 01.920.} (unique to this class).
  */
 @Service
@@ -56,6 +59,7 @@ public class ExecContextSegmentCloneTxService {
     private final ExecContextSegmentRepository segmentRepository;
     private final ExecContextJoinRepository joinRepository;
     private final ExecContextSegmentIdService idService;
+    private final ExecContextSegmentPartTxService partTxService;
 
     // 072 Phase 15: removed with the copying clone - copySegment(Long, Long, Map, Map): "Copies source segment
     //   sourceSegmentId into ExecContext newExecContextId; returns the new segment's id." (01.920.010 retired)
@@ -80,6 +84,11 @@ public class ExecContextSegmentCloneTxService {
         target.updateParams(p);
         target.structureHash = SegmentStructureHash.structureHash(SegmentParamsConverter.segment(target.lineCtxId, target.forkTaskId, p));
         segmentRepository.save(target);
+        // 076 Phase 3: the copy's part records, from the source's; the data still lives in the segment's params
+        final ExecContextSegmentPartTxService.Parts sourceParts = partTxService.parts(sourceSegmentId);
+        partTxService.createParts(target, sourceParts.graph().getExecContextSegmentGraphParams(), target.structureHash,
+                sourceParts.taskState().getExecContextSegmentTaskStateParams(),
+                sourceParts.variableState().getExecContextSegmentVariableStateParams());
         return target.id;
     }
 

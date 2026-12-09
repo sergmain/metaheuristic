@@ -20,15 +20,20 @@ import ai.metaheuristic.ai.dispatcher.beans.ExecContextJoin;
 import ai.metaheuristic.ai.dispatcher.beans.ExecContextSegment;
 import ai.metaheuristic.ai.dispatcher.beans.TaskImpl;
 import ai.metaheuristic.ai.dispatcher.repositories.ExecContextJoinRepository;
+import ai.metaheuristic.ai.dispatcher.repositories.ExecContextSegmentGraphRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.ExecContextSegmentRepository;
+import ai.metaheuristic.ai.dispatcher.repositories.ExecContextSegmentTaskStateRepository;
+import ai.metaheuristic.ai.dispatcher.repositories.ExecContextSegmentVariableStateRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
 import ai.metaheuristic.commons.CommonConsts;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Profile;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 
 import java.util.*;
+import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -51,6 +56,8 @@ import static org.junit.jupiter.api.Assertions.*;
  *   <li>(Phase 11, exact form of 4) registered = the lines resolving to that join whose {@code registered} flag is set,
  *       and every join with a registered line has a record;</li>
  *   <li>every segment's {@code STRUCTURE_HASH} equals the hash recomputed from its stored structure.</li>
+ *   <li>(076-EXEC-CONTEXT-SEGMENT-SPLIT-PLAN, Phase 3, decision 2.2.2) every segment has exactly one record in each part
+ *       table - graph, task state, variable state - and no part record of the ExecContext lacks its segment.</li>
  * </ol>
  */
 @Service
@@ -61,6 +68,9 @@ public class SegmentInvariantAsserts {
     private final ExecContextSegmentRepository segmentRepository;
     private final ExecContextJoinRepository joinRepository;
     private final TaskRepository taskRepository;
+    private final ExecContextSegmentGraphRepository graphRepository;
+    private final ExecContextSegmentTaskStateRepository taskStateRepository;
+    private final ExecContextSegmentVariableStateRepository variableStateRepository;
 
     public void assertAll(Long execContextId) {
         final String ec = "ExecContext #" + execContextId;
@@ -154,6 +164,36 @@ public class SegmentInvariantAsserts {
             assertEquals(SegmentStructureHash.structureHash(SegmentParamsConverter.segment(s.lineCtxId, s.forkTaskId, s.getExecContextSegmentParams())),
                     s.structureHash, ec + ", segment " + s.lineCtxId + ": STRUCTURE_HASH differs from the hash of its structure");
         }
+
+        // 7. 076 Phase 3: one record of each part per segment, no part record without its segment
+        assertPartRecords(execContextId, segments);
+    }
+
+    /** Invariant 7 alone (076 Phase 3): every segment has one record of each part, no part record lacks its segment. */
+    public void assertPartRecords(Long execContextId, List<ExecContextSegment> segments) {
+        final String ec = "ExecContext #" + execContextId;
+        final Map<Long, String> ctxOfSegment = new HashMap<>();
+        segments.forEach(s -> ctxOfSegment.put(s.id, s.lineCtxId));
+        final Pageable all = Pageable.unpaged();
+        assertPartRecordsOf(ec, "graph", ctxOfSegment, ids(graphRepository.findAllById(graphRepository.findIdsPageByExecContextId(all, execContextId)), g -> g.execContextSegmentId));
+        assertPartRecordsOf(ec, "task-state", ctxOfSegment, ids(taskStateRepository.findAllById(taskStateRepository.findIdsPageByExecContextId(all, execContextId)), t -> t.execContextSegmentId));
+        assertPartRecordsOf(ec, "variable-state", ctxOfSegment, ids(variableStateRepository.findAllById(variableStateRepository.findIdsPageByExecContextId(all, execContextId)), v -> v.execContextSegmentId));
+    }
+
+    private static <T> List<Long> ids(Iterable<T> records, Function<T, Long> segmentIdOf) {
+        final List<Long> out = new ArrayList<>();
+        records.forEach(r -> out.add(segmentIdOf.apply(r)));
+        return out;
+    }
+
+    private static void assertPartRecordsOf(String ec, String part, Map<Long, String> ctxOfSegment, List<Long> segmentIdsOfRecords) {
+        final Map<Long, Integer> perSegment = new HashMap<>();
+        for (Long segmentId : segmentIdsOfRecords) {
+            assertTrue(ctxOfSegment.containsKey(segmentId), ec + ": a " + part + " record names segment #" + segmentId + ", which is not a segment of it");
+            perSegment.merge(segmentId, 1, Integer::sum);
+        }
+        ctxOfSegment.forEach((segmentId, ctx) -> assertEquals(1, perSegment.getOrDefault(segmentId, 0),
+                ec + ", segment " + ctx + ": must have exactly one " + part + " record"));
     }
 
     /** Kahn's algorithm: every vertex can be removed in topological order. */

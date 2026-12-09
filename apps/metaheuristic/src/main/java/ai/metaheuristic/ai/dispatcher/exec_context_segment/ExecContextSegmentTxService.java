@@ -23,7 +23,10 @@ import ai.metaheuristic.ai.dispatcher.repositories.ExecContextJoinRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.ExecContextSegmentRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
 import ai.metaheuristic.ai.utils.TxUtils;
+import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentGraphParams;
 import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentParams;
+import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentTaskStateParams;
+import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentVariableStateParams;
 import ai.metaheuristic.api.EnumsApi;
 import ai.metaheuristic.api.data.exec_context.ExecContextApiData;
 import ai.metaheuristic.api.data.task.TaskApiData;
@@ -65,6 +68,9 @@ import java.util.Set;
  * were built (decision 10: the line ctx is derived from that id); {@link #lineTaskIds}, {@link #addVariableStates} and
  * {@link #markLineSkipped} read and write only the grafted line's own segment.
  *
+ * <p>076-EXEC-CONTEXT-SEGMENT-SPLIT-PLAN, Phase 3: a segment is created with its three part records - graph, task state,
+ * variable state ({@link ExecContextSegmentPartTxService}) - and a segment {@link #removeLines} deletes goes with them.
+ *
  * <p>Error code prefix: {@code 01.913.} (unique to this class).
  */
 @Service
@@ -94,6 +100,7 @@ public class ExecContextSegmentTxService {
     private final ExecContextJoinRepository joinRepository;
     private final ExecContextSegmentIdService idService;
     private final TaskRepository taskRepository;
+    private final ExecContextSegmentPartTxService partTxService;
 
     /**
      * Adds newly created Tasks, each with the same parents - the segment counterpart of adding vertices and edges to the
@@ -300,6 +307,9 @@ public class ExecContextSegmentTxService {
         p.lines.add(line);
         p.states.put(taskId, state);
         save(s, p);
+        // 076 Phase 3: the segment's part records, in the same transaction; the data still lives in the segment's params
+        partTxService.createParts(s, new ExecContextSegmentGraphParams(), s.structureHash,
+                new ExecContextSegmentTaskStateParams(), new ExecContextSegmentVariableStateParams());
     }
 
     /** The Task ids of the line at {@code lineCtxId}, in chain order. */
@@ -428,6 +438,8 @@ public class ExecContextSegmentTxService {
             p.triesWasMade.keySet().removeIf(taskIds::contains);
             p.variableStates.removeIf(e -> taskIds.contains(e.taskId));
             if (p.lines.isEmpty()) {
+                // 076 Phase 3: the segment's part records go with it
+                partTxService.deleteParts(List.of(s.id));
                 segmentRepository.delete(s);
             }
             else {
