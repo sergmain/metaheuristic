@@ -115,7 +115,13 @@ public class TaskResetTxService {
 
         // Find all descendant tasks in the DAG (downstream tasks including mh.finish)
         // 041 Phase 11: from the segments
-        Set<ExecContextData.TaskVertex> descendants = new LinkedHashSet<>(segmentReadService.descendants(execContextId, taskId));
+        // 076-ANALYSIS-SEGMENT-READS § 4.3: one LineGraph - the graph records read once, here (after materialize and the
+        // reset of the Task), and asked again below for every dynamic-subprocess descendant; nothing writes a line before
+        // the loop ends. Was: segmentReadService.descendants(execContextId, taskId) here and once per such descendant -
+        // the whole snapshot each time
+        final ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentReadService.LineGraph lineGraph =
+                segmentReadService.lineGraph(execContextId);
+        Set<ExecContextData.TaskVertex> descendants = new LinkedHashSet<>(lineGraph.descendants(taskId));
 
         List<String > allTaskContextIds = descendants.stream().map(ExecContextData.TaskVertex::getTaskContextId).collect(Collectors.toList());
 
@@ -145,7 +151,8 @@ public class TaskResetTxService {
             }
             dynamicTaskContextIds.add(tpy.task.taskContextId);
             final Set<Long> below = belowByContext.computeIfAbsent(tpy.task.taskContextId, k -> new LinkedHashSet<>());
-            segmentReadService.descendants(execContextId, descendant.taskId).forEach(x -> below.add(x.taskId));
+            // 076-ANALYSIS-SEGMENT-READS § 4.3: was segmentReadService.descendants(execContextId, descendant.taskId)
+            lineGraph.descendants(descendant.taskId).forEach(x -> below.add(x.taskId));
             log.warn("998.020 Found dynamic-subprocess task #{}, function: {}, context: {}", descendant.taskId, tpy.task.function.code, tpy.task.taskContextId);
         }
 

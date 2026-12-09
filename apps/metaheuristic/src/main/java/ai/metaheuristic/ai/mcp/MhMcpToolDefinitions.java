@@ -1438,7 +1438,8 @@ public class MhMcpToolDefinitions {
             return errorResult("ExecContext #" + execContextId + " not found");
         }
         final Map<Long, String> states = new java.util.TreeMap<>();
-        segmentReadService.snapshot(execContextId).states().forEach((taskId, state) -> states.put(taskId, state.name()));
+        // 076-ANALYSIS-SEGMENT-READS § 4.1: the task-state records only. Was: segmentReadService.snapshot(execContextId).states()
+        segmentReadService.states(execContextId).forEach((taskId, state) -> states.put(taskId, state.name()));
         return toCallToolResult(new ExecContextTaskStateDto(execContextId, states));
     }
 
@@ -2025,7 +2026,8 @@ public class MhMcpToolDefinitions {
         final ExecContextWaitUtils.WaitResult r = ExecContextWaitUtils.await(
                 until, sinceVersion, maxSeconds * 1000L, WAIT_POLL_MILLIS,
                 () -> probeExecContext(execContextId),
-                () -> segmentReadService.snapshot(execContextId).states(),
+                // 076-ANALYSIS-SEGMENT-READS § 4.1: the task-state records only. Was: segmentReadService.snapshot(execContextId).states()
+                () -> segmentReadService.states(execContextId),
                 System::currentTimeMillis,
                 MhMcpToolDefinitions::sleepWhileWaiting);
         return toCallToolResult(new WaitExecContextDto(execContextId, until.name(), r.met(), r.terminal(), r.timedOut(),

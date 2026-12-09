@@ -98,7 +98,8 @@ public class DispatcherStatusService {
         StatusUtils.printTable(s::append, true, 10, false, tbl);
 
         List<ExecContextApiData.VariableState> varStates = segmentReadService.variableStates(ec.id);
-        Map<Long, EnumsApi.TaskExecState> taskStates = new java.util.TreeMap<>(segmentReadService.snapshot(ec.id).states());
+        // 076-ANALYSIS-SEGMENT-READS § 4.1: the task-state records only. Was: segmentReadService.snapshot(ec.id).states()
+        Map<Long, EnumsApi.TaskExecState> taskStates = new java.util.TreeMap<>(segmentReadService.states(ec.id));
         for (Map.Entry<Long, EnumsApi.TaskExecState> en : taskStates.entrySet()) {
             TaskImpl task = taskRepository.findByIdReadOnly(en.getKey());
             if (task!=null) {

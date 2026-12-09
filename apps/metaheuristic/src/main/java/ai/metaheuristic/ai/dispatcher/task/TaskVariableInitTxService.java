@@ -167,24 +167,21 @@ public class TaskVariableInitTxService {
     private List<String> getAllParentTaskContextIds(TaskImpl task, List<Long> parentTaskIds, String taskContextId) {
         // 041 Phase 10: the ancestors come from the segments - every line of the ExecContext (a paged read), as the whole
         // graph did: a join's ancestors span every line resolving into it. O(N) per initialization, as the graph walk was.
-        final ExecContextSegmentReadService.Snapshot snapshot = segmentReadService.snapshot(task.execContextId);
-        if (snapshot.lines().isEmpty()) {
+        // 076-ANALYSIS-SEGMENT-READS § 4.2: computed by ExecContextSegmentReadService.parentLineCtxs. Was:
+        // final ExecContextSegmentReadService.Snapshot snapshot = segmentReadService.snapshot(task.execContextId);
+        // if (snapshot.lines().isEmpty()) { log.error("01.179.200 ..."); return null; }
+        // final SegmentStates.Adjacency adj = SegmentStates.Adjacency.of(snapshot.lines());
+        // for every parent: its line's ctx ("179.240" when no line holds it) and the ctx of every ancestor's line
+        final ExecContextSegmentReadService.ParentLineCtxs scope =
+                segmentReadService.parentLineCtxs(task.execContextId, task.id, taskContextId, parentTaskIds);
+        if (scope==null) {
             log.error("01.179.200 no segment for ExecContext #{}", task.execContextId);
             return null;
         }
-        final ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentStates.Adjacency adj =
-                ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentStates.Adjacency.of(snapshot.lines());
-        Set<String> set = new HashSet<>();
-        for (Long parentTaskId : parentTaskIds) {
-            final SegmentData.Line parentLine = adj.index().lineOfTask().get(parentTaskId);
-            if (parentLine==null) {
-                throw new RuntimeException("179.240 vertex wasn't found for task #" + task.id);
-            }
-            set.add(parentLine.ctx());
-            for (Long ancestor : ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentStates.ancestors(adj, parentTaskId)) {
-                set.add(adj.index().lineOf(ancestor).ctx());
-            }
+        if (scope.missingParent()!=null) {
+            throw new RuntimeException("179.240 vertex wasn't found for task #" + task.id);
         }
+        Set<String> set = new HashSet<>(scope.ctxs());
         set.add(taskContextId);
 
         List<String> list = ContextUtils.sortSetAsTaskContextId(set);

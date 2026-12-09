@@ -75,7 +75,8 @@ public class ExecContextStateDownloadService {
             // the three whole-ExecContext records carried, derived from them
             Files.writeString(filesDir.resolve("exec-context-task-state.json"),
                     ai.metaheuristic.commons.utils.JsonUtils.getMapper().writerWithDefaultPrettyPrinter().writeValueAsString(
-                            new java.util.TreeMap<>(segmentReadService.snapshot(execContextId).states())));
+                            // 076-ANALYSIS-SEGMENT-READS § 4.1: the task-state records only. Was: segmentReadService.snapshot(execContextId).states()
+                            new java.util.TreeMap<>(segmentReadService.states(execContextId))));
 
             // 2) ExecContextGraph params
             Files.writeString(filesDir.resolve("exec-context-graph.dot"), segmentReadService.dot(execContextId));
