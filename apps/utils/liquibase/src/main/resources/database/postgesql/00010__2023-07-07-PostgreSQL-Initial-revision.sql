@@ -350,6 +350,55 @@ CREATE INDEX mh_exec_context_segment_ec_fork_idx
 -- ID is assigned: the writer allocates it from mh_ids (ExecContextSegmentIdService) before building the row, so
 -- LINE_CTX_ID (seed + id, decision 10) is in the one INSERT.
 
+-- 076 ExecContext segment parts: the graph (lines) of one segment; one record per segment
+CREATE TABLE MH_EXEC_CONTEXT_SEGMENT_GRAPH
+(
+    ID                        SERIAL PRIMARY KEY,
+    VERSION                   NUMERIC(5, 0)  NOT NULL,
+    EXEC_CONTEXT_SEGMENT_ID   bigint         NOT NULL,
+    EXEC_CONTEXT_ID           NUMERIC(10, 0) NOT NULL,
+    STRUCTURE_HASH            VARCHAR(64)    NOT NULL,
+    PARAMS                    TEXT           NOT NULL
+);
+
+CREATE UNIQUE INDEX mh_exec_context_segment_graph_seg_unq_idx
+    ON MH_EXEC_CONTEXT_SEGMENT_GRAPH (EXEC_CONTEXT_SEGMENT_ID);
+
+CREATE INDEX mh_exec_context_segment_graph_ec_idx
+    ON MH_EXEC_CONTEXT_SEGMENT_GRAPH (EXEC_CONTEXT_ID);
+
+-- 076 ExecContext segment parts: the exec states of one segment's Tasks; one record per segment
+CREATE TABLE MH_EXEC_CONTEXT_SEGMENT_TASK_STATE
+(
+    ID                        SERIAL PRIMARY KEY,
+    VERSION                   NUMERIC(5, 0)  NOT NULL,
+    EXEC_CONTEXT_SEGMENT_ID   bigint         NOT NULL,
+    EXEC_CONTEXT_ID           NUMERIC(10, 0) NOT NULL,
+    PARAMS                    TEXT           NOT NULL
+);
+
+CREATE UNIQUE INDEX mh_exec_context_segment_task_state_seg_unq_idx
+    ON MH_EXEC_CONTEXT_SEGMENT_TASK_STATE (EXEC_CONTEXT_SEGMENT_ID);
+
+CREATE INDEX mh_exec_context_segment_task_state_ec_idx
+    ON MH_EXEC_CONTEXT_SEGMENT_TASK_STATE (EXEC_CONTEXT_ID);
+
+-- 076 ExecContext segment parts: the variable-state entries of one segment's Tasks; one record per segment
+CREATE TABLE MH_EXEC_CONTEXT_SEGMENT_VARIABLE_STATE
+(
+    ID                        SERIAL PRIMARY KEY,
+    VERSION                   NUMERIC(5, 0)  NOT NULL,
+    EXEC_CONTEXT_SEGMENT_ID   bigint         NOT NULL,
+    EXEC_CONTEXT_ID           NUMERIC(10, 0) NOT NULL,
+    PARAMS                    TEXT           NOT NULL
+);
+
+CREATE UNIQUE INDEX mh_exec_context_segment_variable_state_seg_unq_idx
+    ON MH_EXEC_CONTEXT_SEGMENT_VARIABLE_STATE (EXEC_CONTEXT_SEGMENT_ID);
+
+CREATE INDEX mh_exec_context_segment_variable_state_ec_idx
+    ON MH_EXEC_CONTEXT_SEGMENT_VARIABLE_STATE (EXEC_CONTEXT_ID);
+
 -- 041 ExecContext segments: one record per join vertex
 CREATE TABLE MH_EXEC_CONTEXT_JOIN
 (
