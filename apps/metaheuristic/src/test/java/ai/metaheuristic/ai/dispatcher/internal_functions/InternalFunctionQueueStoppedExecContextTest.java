@@ -138,9 +138,10 @@ public class InternalFunctionQueueStoppedExecContextTest extends PreparingSource
             execContextTopLevelService.execContextTargetState(ec.id, EnumsApi.ExecContextState.STOPPED, ec.companyId);
 
             // CHARACTERIZATION: the stop leaves the Tasks in the queue and registered in TaskQueue
-            await().during(Duration.ofSeconds(2)).atMost(Duration.ofSeconds(5)).pollInterval(Duration.ofMillis(200))
-                    .until(() -> support.queuedTaskIds(ec.id).equals(queued)
-                            && queued.stream().allMatch(TaskProviderTopLevelService::alreadyRegistered));
+            // flipped: the stop takes the Tasks out of the queue and out of TaskQueue
+            await().atMost(Duration.ofSeconds(30)).pollInterval(Duration.ofMillis(200))
+                    .until(() -> support.queuedTaskIds(ec.id).isEmpty()
+                            && queued.stream().noneMatch(TaskProviderTopLevelService::alreadyRegistered));
 
             execContextTopLevelService.execContextTargetState(ec.id, EnumsApi.ExecContextState.STARTED, ec.companyId);
 
@@ -157,7 +158,7 @@ public class InternalFunctionQueueStoppedExecContextTest extends PreparingSource
      * through its production entry point ({@code putToQueue}, what {@code EventBusService} calls).
      */
     @Test
-    public void test_stoppedExecContext_queueHandsOutItsTasks() {
+    public void test_stoppedExecContext_queueDoesNotStartItsTasks() {
         final MultiTenantedQueue<Long, TaskWithInternalContextEvent> mtq = taskWithInternalContextEventService.TASK_WITH_INTERNAL_CTX_MTQ;
         final AtomicBoolean gateClosed = new AtomicBoolean(true);
         mtq.registerProcessSuspender(gateClosed::get);
@@ -171,8 +172,11 @@ public class InternalFunctionQueueStoppedExecContextTest extends PreparingSource
             queued.forEach(taskId -> taskWithInternalContextEventService.putToQueue(new TaskWithInternalContextEvent(ec.sourceCodeId, ec.id, taskId)));
 
             // CHARACTERIZATION: the internal Functions of the STOPPED ExecContext are started - the Tasks leave NONE
+            // flipped: the queue doesn't start them - they leave TaskQueue and stay NONE
             await().atMost(Duration.ofSeconds(30)).pollInterval(Duration.ofMillis(200))
-                    .until(() -> states(ec.id, queued).stream().noneMatch(s -> s == EnumsApi.TaskExecState.NONE));
+                    .until(() -> queued.stream().noneMatch(TaskProviderTopLevelService::alreadyRegistered));
+            await().during(Duration.ofSeconds(2)).atMost(Duration.ofSeconds(5)).pollInterval(Duration.ofMillis(200))
+                    .until(() -> states(ec.id, queued).stream().allMatch(s -> s == EnumsApi.TaskExecState.NONE));
         }
         finally {
             gateClosed.set(true);

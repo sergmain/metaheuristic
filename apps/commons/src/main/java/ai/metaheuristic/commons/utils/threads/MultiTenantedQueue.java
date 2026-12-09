@@ -22,10 +22,13 @@ import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 /**
@@ -131,6 +134,24 @@ public class MultiTenantedQueue<T, P extends EventWithId<T>> {
                 twe.clear();
             }
             queue.clear();
+        } finally {
+            queueWriteLock.unlock();
+        }
+    }
+
+    // removes every event still waiting in the queue for which the predicate holds - an event already taken by its
+    // thread isn't in the queue any more. An entry left by this call without events and without an active thread is
+    // removed as well. Returns the removed events
+    public List<P> removeEvents(Predicate<P> predicate) {
+        queueWriteLock.lock();
+        try {
+            final List<P> removed = new ArrayList<>();
+            queue.values().removeIf(twe -> {
+                final List<P> removedFromEntry = twe.removeIf(predicate);
+                removed.addAll(removedFromEntry);
+                return !removedFromEntry.isEmpty() && twe.canBeRemoved();
+            });
+            return removed;
         } finally {
             queueWriteLock.unlock();
         }

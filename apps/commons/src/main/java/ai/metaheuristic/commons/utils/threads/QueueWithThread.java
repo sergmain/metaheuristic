@@ -19,8 +19,11 @@ package ai.metaheuristic.commons.utils.threads;
 import lombok.SneakyThrows;
 import org.jspecify.annotations.Nullable;
 
+import java.util.ArrayList;
 import java.util.LinkedList;
+import java.util.List;
 import java.util.concurrent.Semaphore;
+import java.util.function.Predicate;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 /**
@@ -122,6 +125,18 @@ public class QueueWithThread<T> {
         writeLock.lock();
         try {
             events.clear();
+        } finally {
+            writeLock.unlock();
+        }
+    }
+
+    // removes every event for which the predicate holds; returns the removed events in queue order
+    public List<T> removeIf(Predicate<T> predicate) {
+        writeLock.lock();
+        try {
+            final List<T> removed = new ArrayList<>();
+            events.removeIf(e -> predicate.test(e) && removed.add(e));
+            return removed;
         } finally {
             writeLock.unlock();
         }
