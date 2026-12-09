@@ -423,6 +423,9 @@ CREATE INDEX mh_exec_context_root_exec_context_id_idx
     ON mh_exec_context (ROOT_EXEC_CONTEXT_ID);
 
 -- 041 ExecContext segments: one record per grafted line (with its nested subtree) plus the root segment
+-- 076: the record keeps only the tries of its Tasks (PARAMS); the lines and STRUCTURE_HASH are in
+-- mh_exec_context_segment_graph, the states in mh_exec_context_segment_task_state, the variable states in
+-- mh_exec_context_segment_variable_state
 CREATE TABLE mh_exec_context_segment
 (
     ID                  bigint NOT NULL PRIMARY KEY,
@@ -430,7 +433,6 @@ CREATE TABLE mh_exec_context_segment
     EXEC_CONTEXT_ID     bigint NOT NULL,
     LINE_CTX_ID         VARCHAR(250) NOT NULL,
     FORK_TASK_ID        bigint default NULL,
-    STRUCTURE_HASH      VARCHAR(64) NOT NULL,
     CREATED_ON          bigint not null,
     PARAMS              LONGTEXT NOT NULL
 );

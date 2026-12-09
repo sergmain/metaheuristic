@@ -344,11 +344,12 @@ public class ExecContextSegmentTxService {
         p.lines.add(line);
         final ExecContextSegmentTaskStateParams tp = new ExecContextSegmentTaskStateParams();
         tp.states.put(taskId, state);
-        s.structureHash = SegmentStructureHash.structureHash(SegmentParamsConverter.segment(s.lineCtxId, s.forkTaskId, p));
+        // 076 Phase 9: the hash goes to the graph record only - the segment record has no STRUCTURE_HASH
+        final String structureHash = SegmentStructureHash.structureHash(SegmentParamsConverter.segment(s.lineCtxId, s.forkTaskId, p));
         s.updateParams(new ExecContextSegmentParams());
         segmentRepository.save(s);
         // 076 Phase 3: the segment's part records, in the same transaction; the data still lives in the segment's params
-        partTxService.createParts(s, p, s.structureHash, tp, new ExecContextSegmentVariableStateParams());
+        partTxService.createParts(s, p, structureHash, tp, new ExecContextSegmentVariableStateParams());
     }
 
     /** The Task ids of the line at {@code lineCtxId}, in chain order. */

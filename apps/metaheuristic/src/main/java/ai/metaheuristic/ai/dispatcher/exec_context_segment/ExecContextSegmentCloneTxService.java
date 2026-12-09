@@ -86,10 +86,11 @@ public class ExecContextSegmentCloneTxService {
         final ExecContextSegmentParams p = new ExecContextSegmentParams();
         p.triesWasMade.putAll(c.triesWasMade());
         target.updateParams(p);
-        target.structureHash = SegmentStructureHash.structureHash(SegmentParamsConverter.segment(target.lineCtxId, target.forkTaskId, c.graph()));
+        // 076 Phase 9: the hash goes to the copy's graph record only - the segment record has no STRUCTURE_HASH
+        final String structureHash = SegmentStructureHash.structureHash(SegmentParamsConverter.segment(target.lineCtxId, target.forkTaskId, c.graph()));
         segmentRepository.save(target);
         // 076 Phase 3: the copy's part records, from the source's; the data still lives in the segment's params
-        partTxService.createParts(target, c.graph(), target.structureHash, c.taskState(), c.variableState());
+        partTxService.createParts(target, c.graph(), structureHash, c.taskState(), c.variableState());
         return target.id;
     }
 

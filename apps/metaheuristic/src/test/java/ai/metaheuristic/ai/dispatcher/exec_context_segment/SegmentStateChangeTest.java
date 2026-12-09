@@ -87,6 +87,10 @@ public class SegmentStateChangeTest extends PreparingSourceCode {
                 preparingSourceCodeInitService.beforePreparingSourceCode(SegmentFixtureShapes.S1.mhsc(), EnumsApi.SourceCodeLang.mhsc);
         final ExecContextImpl ec = support.createAndStart(data, SegmentFixtureShapes.S1.items());
         setExecContextForTest(ec);
+        // 076 Phase 9 (fixture): the scheduler's initTaskVariables moves the root's first Task INIT -> NONE on its own
+        // thread after the start - a write of the root's task-state record that could land between a test's VERSION
+        // snapshots and be counted as the operation's (observed: root ts v4 -> v5, Task INIT -> NONE). Settle first.
+        support.settle(ec.id);
         return ec;
     }
 

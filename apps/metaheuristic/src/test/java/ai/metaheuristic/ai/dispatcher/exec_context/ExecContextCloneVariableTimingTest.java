@@ -189,11 +189,12 @@ public class ExecContextCloneVariableTimingTest extends PreparingSourceCode {
                         new ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentGraphParams.Line("1", null);
                 line.tasks.add(new ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentGraphParams.Vertex(state.taskId, null));
                 g.lines.add(line);
-                s.structureHash = ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentStructureHash.structureHash(
+                // 076 Phase 9: the hash goes to the graph record only - the segment record has no STRUCTURE_HASH
+                final String structureHash = ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentStructureHash.structureHash(
                         ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentParamsConverter.segment(s.lineCtxId, s.forkTaskId, g));
                 s.updateParams(new ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentParams());
                 segmentRepository.save(s);
-                partTxService.createParts(s, g, s.structureHash,
+                partTxService.createParts(s, g, structureHash,
                         new ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentTaskStateParams(),
                         new ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentVariableStateParams());
             }

@@ -40,6 +40,10 @@ import java.io.Serializable;
  * before it builds anything, derives {@code LINE_CTX_ID} = seed + id (decision 10), creates the line's Tasks with that
  * ctx, and then writes the row once with its final values. Hibernate builds an INSERT from the entity's state at
  * {@code persist()}, so a value set after it would be a second statement - allocating first avoids that.
+ *
+ * <p>076-EXEC-CONTEXT-SEGMENT-SPLIT-PLAN, Phase 9 (decision 2.3.2): {@code STRUCTURE_HASH} left this table - the hash
+ * lives in the segment's graph record ({@code MH_EXEC_CONTEXT_SEGMENT_GRAPH.STRUCTURE_HASH}), written with the
+ * structure. {@code PARAMS} keeps only the tries of the segment's Tasks ({@code ExecContextSegmentParams} version 3).
  */
 @Entity
 @Table(name = "MH_EXEC_CONTEXT_SEGMENT")
@@ -65,9 +69,6 @@ public class ExecContextSegment implements Serializable {
     @Nullable
     @Column(name = "FORK_TASK_ID")
     public Long forkTaskId;
-
-    @Column(name = "STRUCTURE_HASH")
-    public String structureHash;
 
     @Column(name = "CREATED_ON")
     public Long createdOn;

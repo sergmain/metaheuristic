@@ -108,14 +108,24 @@ public class ExecContextSegmentPartsParamsTest {
 
     @Test
     public void test_graph_fromLinesOfV2Segment_refAndAnchorKept() {
-        ExecContextSegmentParams p = new ExecContextSegmentParams();
-        ExecContextSegmentParams.Line line = new ExecContextSegmentParams.Line("1,2#4", 9L);
+        // 076 Phase 9: the head is V3 (the tries only) - a V2 segment text is written by the V2 util
+        ExecContextSegmentParamsV2 p = new ExecContextSegmentParamsV2();
+        ExecContextSegmentParamsV2.LineV2 line = new ExecContextSegmentParamsV2.LineV2();
+        line.ctx = "1,2#4";
+        line.forkTaskId = 9L;
         line.registered = true;
-        line.tasks.add(new ExecContextSegmentParams.Vertex(41L, null, true, null));
-        line.tasks.add(new ExecContextSegmentParams.Vertex(42L, "terminal", false, "END"));
+        ExecContextSegmentParamsV2.VertexV2 a = new ExecContextSegmentParamsV2.VertexV2();
+        a.taskId = 41L;
+        a.ref = true;
+        ExecContextSegmentParamsV2.VertexV2 b = new ExecContextSegmentParamsV2.VertexV2();
+        b.taskId = 42L;
+        b.tag = "terminal";
+        b.anchor = "END";
+        line.tasks.add(a);
+        line.tasks.add(b);
         p.lines.add(line);
 
-        String segmentJson = ExecContextSegmentParamsUtils.BASE_UTILS.toString(p);
+        String segmentJson = new ExecContextSegmentParamsUtilsV2().toString(p);
         ExecContextSegmentGraphParams g = ExecContextSegmentGraphParamsUtils.BASE_UTILS.to(withLinesOf(segmentJson));
 
         ExecContextSegmentGraphParams.Line l = g.lines.getFirst();

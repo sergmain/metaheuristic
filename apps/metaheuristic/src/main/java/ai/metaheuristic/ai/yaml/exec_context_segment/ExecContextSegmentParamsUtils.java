@@ -27,12 +27,15 @@ public class ExecContextSegmentParamsUtils {
 
     private static final ExecContextSegmentParamsUtilsV1 UTILS_V_1 = new ExecContextSegmentParamsUtilsV1();
     private static final ExecContextSegmentParamsUtilsV2 UTILS_V_2 = new ExecContextSegmentParamsUtilsV2();
-    private static final ExecContextSegmentParamsUtilsV2 DEFAULT_UTILS = UTILS_V_2;
+    // 076 Phase 9: V3 - the tries only - is the head
+    private static final ExecContextSegmentParamsUtilsV3 UTILS_V_3 = new ExecContextSegmentParamsUtilsV3();
+    private static final ExecContextSegmentParamsUtilsV3 DEFAULT_UTILS = UTILS_V_3;
 
     public static final BaseJsonUtils<ExecContextSegmentParams> BASE_UTILS = new BaseJsonUtils<>(
             Map.of(
                     1, UTILS_V_1,
-                    2, UTILS_V_2
+                    2, UTILS_V_2,
+                    3, UTILS_V_3
             ),
             DEFAULT_UTILS
     );
