@@ -270,7 +270,7 @@ public class ExecContextBaselineSupport {
     /**
      * Returns the task ids this step handed out, or an empty list when the ExecContext finished during the capture.
      */
-    private List<Long> captureHandOut(Long execContextId, int step, List<List<String>> steps) {
+    public List<Long> captureHandOut(Long execContextId, int step, List<List<String>> steps) {
         final AtomicReference<List<Long>> last = new AtomicReference<>(List.of());
         final AtomicInteger polls = new AtomicInteger();
         final AtomicBoolean finished = new AtomicBoolean(false);
@@ -305,7 +305,7 @@ public class ExecContextBaselineSupport {
         return finished.get() ? List.of() : last.get();
     }
 
-    private void drain(MultiTenantedQueue<Long, TaskWithInternalContextEvent> mtq, AtomicBoolean gateClosed,
+    public void drain(MultiTenantedQueue<Long, TaskWithInternalContextEvent> mtq, AtomicBoolean gateClosed,
                        Long execContextId, List<Long> taskIds, int step) {
         gateClosed.set(false);
         try {
@@ -336,7 +336,7 @@ public class ExecContextBaselineSupport {
     }
 
     /** The task ids of this ExecContext's events waiting in the suspended internal-task queue, sorted. */
-    private List<Long> queuedTaskIds(Long execContextId) {
+    public List<Long> queuedTaskIds(Long execContextId) {
         final MultiTenantedQueue<Long, TaskWithInternalContextEvent> mtq = taskWithInternalContextEventService.TASK_WITH_INTERNAL_CTX_MTQ;
         for (int attempt = 0; attempt < 20; attempt++) {
             try {
