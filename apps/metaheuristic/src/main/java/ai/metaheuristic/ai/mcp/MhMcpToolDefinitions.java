@@ -54,6 +54,7 @@ import ai.metaheuristic.ai.dispatcher.source_code.SourceCodeTxService;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
 import ai.metaheuristic.ai.dispatcher.processor.ProcessorTopLevelService;
 import ai.metaheuristic.ai.dispatcher.task.TaskResetService;
+import ai.metaheuristic.ai.dispatcher.task.TaskResetStepwiseService;
 import ai.metaheuristic.ai.dispatcher.variable.VariableTxService;
 import ai.metaheuristic.api.EnumsApi;
 import ai.metaheuristic.api.data.BundleData;
@@ -171,6 +172,8 @@ public class MhMcpToolDefinitions {
     private final ai.metaheuristic.ai.dispatcher.vault.VaultService vaultService;
     private final DispatcherEventQueryService dispatcherEventQueryService;
     private final MetaStorageCloneService metaStorageCloneService;
+    // 2026-12-12: mh_reset_task resets in steps; the last constructor argument
+    private final TaskResetStepwiseService taskResetStepwiseService;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -1336,9 +1339,15 @@ public class MhMcpToolDefinitions {
                             Map.of("taskId", Map.of("type", "integer", "description", "Numeric id of the Task")),
                             List.of("taskId")))
             .title("Reset Task")
-            .description("Reset a specific Task by id. Resets the task to INIT state and, if the parent "
-                    + "ExecContext was FINISHED, transitions it back to STARTED. Delegates to "
-                    + "TaskResetService.resetTaskAndExecContext which acquires the required write locks.")
+            // 2026-12-12: the reset in steps. Was:
+            // .description("Reset a specific Task by id. Resets the task to INIT state and, if the parent "
+            //         + "ExecContext was FINISHED, transitions it back to STARTED. Delegates to "
+            //         + "TaskResetService.resetTaskAndExecContext which acquires the required write locks.")
+            .description("Reset a specific Task by id, and every Task downstream of it. Resets the task to INIT state and, "
+                    + "if the parent ExecContext was FINISHED, transitions it back to STARTED. Resets in steps "
+                    + "(TaskResetStepwiseService): the downstream Tasks first, one transaction each, the Task itself last; "
+                    + "the ExecContext's lock is released between two Tasks, so a stop or another operation on the "
+                    + "ExecContext is not held up for the whole reset. Not atomic: if it fails part-way, reset the Task again.")
             .build();
 
     private CallToolResult handleResetTask(McpSyncServerExchange exchange, CallToolRequest request) {
@@ -1350,7 +1359,8 @@ public class MhMcpToolDefinitions {
         }
         Long execContextId = task.execContextId;
         try {
-            taskResetService.resetTaskAndExecContext(execContextId, taskId);
+            // 2026-12-12: in steps. Was: taskResetService.resetTaskAndExecContext(execContextId, taskId);
+            taskResetStepwiseService.resetTaskAndExecContext(execContextId, taskId);
             return toCallToolResult(new OperationResultDto(true,
                     "Task #" + taskId + " reset in execContext #" + execContextId));
         }

@@ -93,6 +93,25 @@ public class ExecContextMaterializeTest extends PreparingSourceCode {
             }
             """, null);
 
+    /**
+     * A Task in a subprocess whose Function fails on demand ({@link FailOnDemandInternalFunctionForTest}) - it passes in the
+     * source, fails in a copy listed in {@link FailOnDemandInternalFunctionForTest#FAIL_IN}.
+     */
+    static final SegmentFixtureShapes.Shape FAIL_IN_SUBPROCESS = new SegmentFixtureShapes.Shape("reset-failed-in-copy", """
+            source "reset-failed-in-copy-1.0" {
+                start := internal mh.nop { }
+                wrapper := internal mh.nop {
+                    sequential {
+                        first := internal mh.test.fail-on-demand { }
+                        second := internal mh.nop { }
+                    }
+                }
+                post := internal mh.nop {
+                    tag terminal
+                }
+            }
+            """, null);
+
     @Autowired private PreparingSourceCodeInitService preparingSourceCodeInitService;
     @Autowired private ExecContextBaselineSupport support;
     @Autowired private ExecContextCloneService cloneService;
@@ -302,6 +321,106 @@ public class ExecContextMaterializeTest extends PreparingSourceCode {
                 "the other line's head did not run - it stays a reference");
 
         assertEquals(sourceBefore, records(sourceId), "the source's records are byte-identical");
+    }
+
+    private static EnumsApi.TaskExecState stateOf(List<ExecContextBaselineSupport.TaskRow> rows, String processCode) {
+        return rows.stream().filter(r -> processCode.equals(r.processCode())).map(ExecContextBaselineSupport.TaskRow::state)
+                .findFirst().orElseThrow(() -> new AssertionError("no Task of " + processCode + ":\n" + ExecContextBaselineSupport.describeRows(rows)));
+    }
+
+    /** Every id in {@code ids} is still named by an entry of {@code ecId} as a reference. */
+    private void assertStillReferences(Long ecId, Set<Long> ids, String when) {
+        final Map<Long, ExecContextSegmentGraphParams.Vertex> vs = vertices(ecId);
+        for (Long id : ids) {
+            final ExecContextSegmentGraphParams.Vertex v = vs.get(id);
+            assertNotNull(v, when + ": an entry of the copy still names the source's record #" + id);
+            assertTrue(v.ref, when + ": #" + id + " is still a reference");
+        }
+    }
+
+    /**
+     * The reset by Task id - {@link TaskResetService#resetTaskAndExecContext}, what MH's MCP tool {@code mh_reset_task}
+     * calls - in a copy by reference, on a Task of a subprocess. The copy has no Task record; {@code first} (in
+     * {@code wrapper}'s subprocess) is reset by the id of its reference: it and its descendants become real, it runs and
+     * fails, while {@code start} and {@code wrapper} above it stay references. Then the failed {@code first} - real now - is
+     * reset by its own id: nothing new becomes real and the copy runs to FINISHED. The source's records are byte-identical.
+     */
+    @Test
+    public void test_resetByTaskIdInACopy_aSubprocessTaskFailsAndIsResetAgain_runsToFinished_ancestorsStayReferences() {
+        final Long sourceId = runToFinished(FAIL_IN_SUBPROCESS);
+        final List<String> sourceBefore = records(sourceId);
+        final Map<Long, String> sourceKeys = keys(sourceId);
+
+        final Long copyId = cloneService.cloneByReference(sourceId).clonedExecContextId();
+        assertTrue(support.rows(copyId).isEmpty(), "FIXTURE: a copy by reference has no Task record of its own");
+        final Long firstRef = taskOf(sourceId, "first");
+        final ExecContextSegmentGraphParams.Vertex firstVertex = vertices(copyId).get(firstRef);
+        assertNotNull(firstVertex, "FIXTURE: the copy's entry of 'first' names the source's record");
+        assertTrue(firstVertex.ref, "FIXTURE: 'first' is a reference in the copy");
+
+        final Set<Long> resetSet = new TreeSet<>();
+        resetSet.add(firstRef);
+        segmentReadService.descendants(copyId, firstRef).forEach(v -> resetSet.add(v.taskId));
+        final List<String> expectedKeys = resetSet.stream().map(sourceKeys::get).sorted().toList();
+        final Set<Long> notReset = new TreeSet<>(vertices(copyId).keySet());
+        notReset.removeAll(resetSet);
+        final Set<String> notResetCodes = new TreeSet<>();
+        notReset.forEach(id -> {
+            final String k = Objects.requireNonNull(sourceKeys.get(id), "FIXTURE: entry #" + id + " names a Task of the source");
+            notResetCodes.add(k.substring(0, k.indexOf('@')));
+        });
+        assertEquals(new TreeSet<>(List.of("start", "wrapper")), notResetCodes, "FIXTURE: above 'first' are 'start' and 'wrapper'");
+
+        // 1. the reference is reset by its id: it and its descendants become real; it runs and fails
+        FailOnDemandInternalFunctionForTest.FAIL_IN.add(copyId);
+        final ExecContextBaselineSupport.StepRun failedRun;
+        try {
+            failedRun = support.runStepByStep(() -> {
+                taskResetService.resetTaskAndExecContext(copyId, firstRef);
+                return copyId;
+            }, 100);
+        }
+        finally {
+            FailOnDemandInternalFunctionForTest.FAIL_IN.remove(copyId);
+        }
+        final List<ExecContextBaselineSupport.TaskRow> rowsAfterFail = support.rows(copyId);
+        final String afterFail = "state " + support.state(copyId) + ", steps:\n" + ExecContextBaselineSupport.describeSteps(failedRun.steps())
+                + "\nrows:\n" + ExecContextBaselineSupport.describeRows(rowsAfterFail);
+        System.out.println("=== copy #" + copyId + " after 'first' failed: " + afterFail);
+        assertEquals(EnumsApi.ExecContextState.FINISHED, support.state(copyId), () -> "the copy finishes with 'first' failed: " + afterFail);
+        assertEquals(expectedKeys, rowsAfterFail.stream().map(ExecContextBaselineSupport.TaskRow::key).sorted().toList(),
+                () -> "the copy's own Task records are 'first' and its descendants: " + afterFail);
+        assertEquals(EnumsApi.TaskExecState.ERROR, stateOf(rowsAfterFail, "first"), () -> "'first' failed: " + afterFail);
+        assertNotEquals(EnumsApi.TaskExecState.OK, stateOf(rowsAfterFail, "second"), () -> "'second' did not run: " + afterFail);
+        final List<String> handedOutFail = failedRun.steps().stream().flatMap(List::stream).toList();
+        assertEquals(1, handedOutFail.stream().filter(k -> k.startsWith("first@")).count(), () -> "'first' ran once: " + afterFail);
+        assertEquals(0, handedOutFail.stream().filter(k -> k.startsWith("second@")).count(), () -> "'second' did not run: " + afterFail);
+        assertStillReferences(copyId, notReset, "after 'first' failed");
+
+        // 2. the failed 'first' - real now - is reset by its own id: nothing new becomes real, the copy runs to FINISHED
+        final Long firstReal = taskOf(copyId, "first");
+        assertNotEquals(firstRef, firstReal, "'first' is a record of the copy now");
+        final ExecContextBaselineSupport.StepRun rerun = support.runStepByStep(() -> {
+            taskResetService.resetTaskAndExecContext(copyId, firstReal);
+            return copyId;
+        }, 100);
+        final List<ExecContextBaselineSupport.TaskRow> rowsAfterRerun = support.rows(copyId);
+        final String afterRerun = "state " + support.state(copyId) + ", steps:\n" + ExecContextBaselineSupport.describeSteps(rerun.steps())
+                + "\nrows:\n" + ExecContextBaselineSupport.describeRows(rowsAfterRerun);
+        System.out.println("=== copy #" + copyId + " after 'first' was reset by its id: " + afterRerun);
+        assertEquals(EnumsApi.ExecContextState.FINISHED, support.state(copyId), () -> "the copy runs to FINISHED: " + afterRerun);
+        assertEquals(expectedKeys, rowsAfterRerun.stream().map(ExecContextBaselineSupport.TaskRow::key).sorted().toList(),
+                () -> "nothing new became real: " + afterRerun);
+        assertEquals(firstReal, taskOf(copyId, "first"), "the same record of 'first'");
+        rowsAfterRerun.forEach(r -> assertEquals(EnumsApi.TaskExecState.OK, r.state(), () -> r.key() + " ended OK: " + afterRerun));
+        final List<String> handedOutRerun = rerun.steps().stream().flatMap(List::stream).toList();
+        assertEquals(1, handedOutRerun.stream().filter(k -> k.startsWith("first@")).count(), () -> "'first' ran again: " + afterRerun);
+        assertEquals(1, handedOutRerun.stream().filter(k -> k.startsWith("second@")).count(), () -> "'second' ran: " + afterRerun);
+        assertEquals(0, handedOutRerun.stream().filter(k -> k.startsWith("start@") || k.startsWith("wrapper@")).count(),
+                () -> "'start' and 'wrapper' did not run: " + afterRerun);
+        assertStillReferences(copyId, notReset, "after the reset by id");
+
+        assertEquals(sourceBefore, records(sourceId), "the source's Task, Variable, segment and join records are byte-identical");
     }
 
     /**

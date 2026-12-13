@@ -313,6 +313,9 @@ public class ExecContextReconciliationTopLevelService {
                 ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentStates.Adjacency.of(snapshot.lines());
         states.entrySet().stream()
                 .filter(e -> TaskExecState.PRE_INIT.value == e.getValue().execState())
+                // 2026-12-12: not a Task of a stepwise reset running now - its parent may not be reset yet
+                // (TaskResetStepwiseService)
+                .filter(e -> !ai.metaheuristic.ai.dispatcher.task.TaskResetStepwiseService.isBeingReset(e.getKey()))
                 .map(e -> {
                     final List<Long> parents = adjacency.parentsOf(e.getKey());
                     if (parents.isEmpty() || !parents.stream().allMatch(p -> states.get(p) != null && TaskExecState.isFinishedState(states.get(p).execState()))) {

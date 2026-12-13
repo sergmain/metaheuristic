@@ -85,7 +85,7 @@ public class MhMcpWaitExecContextToolDbTest extends PreparingSourceCode {
     }
 
     private CallToolResult call(Map<String, Object> arguments) {
-        return new MhMcpToolDefinitions(null, null, null, execContextCache, null, segmentReadService, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null)
+        return new MhMcpToolDefinitions(null, null, null, execContextCache, null, segmentReadService, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null)
                 .getAllToolSpecifications().stream()
                 .filter(s -> TOOL.equals(s.tool().name()))
                 .findFirst()
