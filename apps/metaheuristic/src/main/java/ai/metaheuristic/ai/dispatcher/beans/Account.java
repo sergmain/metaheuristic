@@ -70,6 +70,8 @@ public class Account implements UserDetails, Serializable {
     @Column(name = "USERNAME")
     public String username;
 
+    // plan 079: null for an external account (SSO, IAM) - it has no local password
+    @Nullable
     @Column(name = "PASSWORD")
     public String password;
 
@@ -104,6 +106,20 @@ public class Account implements UserDetails, Serializable {
     @Nullable
     @Column(name = "MANAGED_BY")
     public String managedBy;
+
+    /**
+     * plan 079: the identity of an external account - the NameID of an SSO sign-in, or the role ARN of an IAM one;
+     * {@code null} for an account of the local mechanism. Unique together with {@link #companyId}: one account per
+     * (subject, company).
+     */
+    @Nullable
+    @Column(name = "EXT_SUBJECT")
+    public String extSubject;
+
+    /** plan 079: MH_SSO_PROVIDER.ID of the external account's last SSO sign-in. */
+    @Nullable
+    @Column(name = "EXT_PROVIDER_ID")
+    public Long extProviderId;
 
     /** Mirror of the head revision's IS_DELETED. Flipped to true alongside a tombstone revision insert. */
     @Column(name = "IS_DELETED")

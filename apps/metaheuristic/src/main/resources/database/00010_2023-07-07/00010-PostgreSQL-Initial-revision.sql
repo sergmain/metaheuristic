@@ -18,6 +18,10 @@
 -- apps/metaheuristic-cli/src/main/resources/database/self-hosted/self-hosted-changelog.yaml, which only the self-hosted
 -- assembly (and srv's tests) list. No schema change, so no update script: a database that has the rows keeps them.
 
+-- Plan 079, Phase 8: external accounts (MH_ACCOUNT.PASSWORD nullable, EXT_SUBJECT, EXT_PROVIDER_ID, unique on
+-- EXT_SUBJECT + COMPANY_ID) and the SSO tables MH_SSO_PROVIDER, MH_SSO_GROUP_MAPPING. Additive; a PostgreSQL database is
+-- brought here once by java/legal/sql/update-postgresql/sql-026-26-12-15.sql (doc-processing-angular).
+
 
 -- !!!!! DO NOT CHANGE THE TYPE OF ID FIELD. IT MUST BE NUMERIC(10, 0) !!!!!!!
 create table MH_IDS
@@ -171,7 +175,7 @@ create table MH_ACCOUNT
   VERSION             NUMERIC(10, 0) NOT NULL,
   COMPANY_ID          NUMERIC(10, 0) NOT NULL,
   USERNAME            varchar(50)    not null,
-  PASSWORD            varchar(100)   not null,
+  PASSWORD            varchar(100),          -- plan 079: NULL for an external account (no local password)
   ROLES               varchar(100),
   is_acc_not_expired  BOOLEAN        not null default true,
   is_not_locked       BOOLEAN        not null default false,
@@ -185,7 +189,9 @@ create table MH_ACCOUNT
     -- Locks ROLES only -- never IS_ENABLED, because disabling an account is
     -- the revocation lever and locking that would leave an operator with no
     -- way to shut a mechanism-owned account down without a redeploy.
-    MANAGED_BY          varchar(50)
+    MANAGED_BY          varchar(50),
+  EXT_SUBJECT         varchar(512),          -- plan 079: NameID (sso) or role ARN (iam) of an external account
+  EXT_PROVIDER_ID     NUMERIC(10, 0)         -- plan 079: MH_SSO_PROVIDER.ID of the last SSO sign-in
 );
 
 CREATE INDEX mh_account_company_id_idx
@@ -196,6 +202,9 @@ CREATE UNIQUE INDEX MH_ACCOUNT_USERNAME_UNQ_IDX
 
 CREATE INDEX MH_ACCOUNT_HEAD_REVISION_ID_IDX
     ON MH_ACCOUNT (HEAD_REVISION_ID);
+
+-- plan 079: one external account per (subject, company); NULL subjects (local accounts) never collide
+CREATE UNIQUE INDEX MH_ACCOUNT_EXT_SUBJECT_COMPANY_UNQ_IDX ON MH_ACCOUNT (EXT_SUBJECT, COMPANY_ID);
 
 CREATE TABLE MH_ACCOUNT_REVISION
 (
@@ -220,6 +229,34 @@ CREATE UNIQUE INDEX MH_ACCOUNT_REVISION_ACCOUNT_ID_REVISION_UNQ_IDX
 
 CREATE INDEX MH_ACCOUNT_REVISION_ACCOUNT_ID_IDX
     ON MH_ACCOUNT_REVISION (ACCOUNT_ID);
+
+-- plan 079: the SSO identity providers - global, managed by the management company; disabled, never removed
+create table MH_SSO_PROVIDER
+(
+  ID                  SERIAL PRIMARY KEY,
+  VERSION             NUMERIC(10, 0) NOT NULL,
+  ENTITY_ID           varchar(512)   not null,
+  DISPLAY_NAME        varchar(250)   not null,
+  METADATA_XML        TEXT           not null,
+  ALLOWED_DOMAINS     varchar(1024)  not null,   -- comma-separated, at least one
+  IS_ENABLED          BOOLEAN        not null default true,
+  CREATED_ON          bigint         not null,
+  UPDATED_ON          bigint         not null
+);
+CREATE UNIQUE INDEX MH_SSO_PROVIDER_ENTITY_ID_UNQ_IDX ON MH_SSO_PROVIDER (ENTITY_ID);
+
+-- plan 079: (provider, group value as the provider sends it) -> (MH company UNIQUE_ID, roles)
+create table MH_SSO_GROUP_MAPPING
+(
+  ID                  SERIAL PRIMARY KEY,
+  VERSION             NUMERIC(10, 0) NOT NULL,
+  PROVIDER_ID         NUMERIC(10, 0) NOT NULL,   -- MH_SSO_PROVIDER.ID
+  GROUP_VALUE         varchar(250)   not null,   -- as the provider sends it
+  COMPANY_ID          NUMERIC(10, 0) NOT NULL,   -- MH_COMPANY.UNIQUE_ID
+  ROLES               varchar(250)   not null,
+  CREATED_ON          bigint         not null
+);
+CREATE UNIQUE INDEX MH_SSO_GROUP_MAPPING_UNQ_IDX ON MH_SSO_GROUP_MAPPING (PROVIDER_ID, GROUP_VALUE, COMPANY_ID);
 
 CREATE TABLE MH_PROCESSOR
 (
