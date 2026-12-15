@@ -1,0 +1,4 @@
+# Self-hosted assembly's Liquibase changelogs (plan 079) - collected by MhLiquibaseAutoConfiguration, which runs MH's
+# own changelog first
+# the password accounts rest_user and qqq - DML only; the AWS assembly never lists it
+classpath:database/self-hosted/self-hosted-changelog.yaml

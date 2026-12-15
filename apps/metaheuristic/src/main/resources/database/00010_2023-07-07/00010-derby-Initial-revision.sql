@@ -13,6 +13,11 @@
 --  You should have received a copy of the GNU General Public License
 --  along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+-- Plan 079, Phase 6: the seeds of the password accounts 'rest_user' and 'qqq' (their envelopes, first revisions and
+-- HEAD_REVISION_ID updates) moved to the DML-only changelog
+-- apps/metaheuristic-cli/src/main/resources/database/self-hosted/self-hosted-changelog.yaml, which only the self-hosted
+-- assembly (and srv's tests) list. No schema change, so no update script: a database that has the rows keeps them.
+
 
 create table mh_ids
 (
@@ -193,37 +198,6 @@ CREATE UNIQUE INDEX mh_account_revision_account_id_revision_unq_idx
 
 CREATE INDEX mh_account_revision_account_id_idx
     ON mh_account_revision (ACCOUNT_ID);
-
--- password is 123
-insert into mh_account
-(version, COMPANY_ID, is_acc_not_expired, is_not_locked, is_cred_not_expired, is_enabled, USERNAME, PASSWORD, ROLES, CREATED_ON, IS_DELETED, HEAD_REVISION_ID)
-VALUES
-(0, 1, true, true, true, true,
-'rest_user', '$2a$10$jaQkP.gqwgenn.xKtjWIbeP4X.LDJx92FKaQ9VfrN2jgdOUTPTMIu',
-'ROLE_ASSET_REST_ACCESS, ROLE_SERVER_REST_ACCESS',
-1696034005027, false, null);
-insert into mh_account_revision
-(version, ACCOUNT_ID, REVISION, PUBLIC_NAME, UPDATED_ON, IS_DELETED, CREATED_ON)
-VALUES
-(0, (select ID from mh_account where USERNAME='rest_user'), 1, 'Rest user', 1696034005027, false, 1696034005027);
-update mh_account set HEAD_REVISION_ID =
-    (select ID from mh_account_revision where ACCOUNT_ID=(select ID from mh_account where USERNAME='rest_user') and REVISION=1)
-    where USERNAME='rest_user';
-
--- password is 123
-insert into mh_account
-(version, COMPANY_ID, is_acc_not_expired, is_not_locked, is_cred_not_expired, is_enabled, USERNAME, PASSWORD, ROLES, CREATED_ON, IS_DELETED, HEAD_REVISION_ID)
-VALUES
-(0, 2, true, true, true, true,
-'qqq', '$2a$10$jaQkP.gqwgenn.xKtjWIbeP4X.LDJx92FKaQ9VfrN2jgdOUTPTMIu',
-'ROLE_ADMIN', 1696034005027, false, null);
-insert into mh_account_revision
-(version, ACCOUNT_ID, REVISION, PUBLIC_NAME, UPDATED_ON, IS_DELETED, CREATED_ON)
-VALUES
-(0, (select ID from mh_account where USERNAME='qqq'), 1, 'admin for company #1', 1696034005027, false, 1696034005027);
-update mh_account set HEAD_REVISION_ID =
-    (select ID from mh_account_revision where ACCOUNT_ID=(select ID from mh_account where USERNAME='qqq') and REVISION=1)
-    where USERNAME='qqq';
 
 
 CREATE TABLE mh_processor

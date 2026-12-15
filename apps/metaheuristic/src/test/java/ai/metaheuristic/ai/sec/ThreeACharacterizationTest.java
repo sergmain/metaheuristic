@@ -33,6 +33,7 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.cache.test.autoconfigure.AutoConfigureCache;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
@@ -51,6 +52,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import org.springframework.web.context.WebApplicationContext;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -94,6 +96,7 @@ public class ThreeACharacterizationTest extends MhSharedItTest {
     @Autowired private AccountTxService accountTxService;
     @Autowired private Globals globals;
     @Autowired private PasswordEncoder passwordEncoder;
+    @Autowired private JdbcTemplate jdbcTemplate;
 
     private MockMvc mockMvc;
 
@@ -332,6 +335,30 @@ public class ThreeACharacterizationTest extends MhSharedItTest {
         assertEquals(2, ((Number) JsonPath.read(answer, "$.companyId")).intValue());
         final List<String> authorities = JsonPath.read(answer, "$.authorities[*].authority");
         assertEquals(List.of(SecConsts.ROLE_ADMIN), authorities, "PHASE #2: the authorities of the Authentication");
+    }
+
+    /**
+     * Plan 079, Phase 6: the password accounts come from the self-hosted DML changelog (srv's tests list a copy of it),
+     * which runs after MH's changeset 00010 created the tables - on the harness's empty H2 it really runs, not only
+     * marks itself as run.
+     */
+    @Test
+    public void test_selfHostedChangelogSeedsThePasswordAccountsAfterMhsDdl() {
+        final List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+                "select ID, ORDEREXECUTED, EXECTYPE from DATABASECHANGELOG " +
+                "where ID in ('00010-init-commit', 'self-hosted-password-accounts-h2') order by ORDEREXECUTED");
+
+        assertEquals(2, rows.size(), "PHASE #1: both changesets recorded: " + rows);
+        assertEquals("00010-init-commit", rows.get(0).get("ID"), "PHASE #1: MH's DDL first: " + rows);
+        assertEquals("self-hosted-password-accounts-h2", rows.get(1).get("ID"));
+        assertEquals("EXECUTED", rows.get(1).get("EXECTYPE"), "PHASE #2: an empty database runs the seeds: " + rows);
+
+        final Account restUser = accountTxService.findByUsername("rest_user");
+        assertNotNull(restUser, "PHASE #3: rest_user seeded");
+        assertEquals(1L, restUser.companyId);
+        final Account qqq = accountTxService.findByUsername("qqq");
+        assertNotNull(qqq, "PHASE #3: qqq seeded");
+        assertEquals(2L, qqq.companyId);
     }
 
     // ---------------------------------------------------------------------------------------------------------

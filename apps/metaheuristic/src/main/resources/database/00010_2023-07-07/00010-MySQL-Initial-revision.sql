@@ -13,6 +13,11 @@
 --  You should have received a copy of the GNU General Public License
 --  along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+-- Plan 079, Phase 6: the seeds of the password accounts 'rest_user' and 'qqq' (their envelopes, first revisions and
+-- HEAD_REVISION_ID updates) moved to the DML-only changelog
+-- apps/metaheuristic-cli/src/main/resources/database/self-hosted/self-hosted-changelog.yaml, which only the self-hosted
+-- assembly (and srv's tests) list. No schema change, so no update script: a database that has the rows keeps them.
+
 
 -- !!!!! names of tables must be in lower case !!!!!!
 
@@ -209,38 +214,6 @@ CREATE UNIQUE INDEX mh_account_revision_account_id_revision_unq_idx
 
 CREATE INDEX mh_account_revision_account_id_idx
     ON mh_account_revision (ACCOUNT_ID);
-
--- Seed: 'rest_user' - envelope + first revision
-insert into mh_account
-(id, version, COMPANY_ID, is_acc_not_expired, is_not_locked, is_cred_not_expired, is_enabled, USERNAME, PASSWORD, ROLES, CREATED_ON, IS_DELETED, HEAD_REVISION_ID)
-VALUES
-(1, 0, 1, true, true, true, true, 'rest_user',
- '$2a$10$jaQkP.gqwgenn.xKtjWIbeP4X.LDJx92FKaQ9VfrN2jgdOUTPTMIu',
- 'ROLE_ASSET_REST_ACCESS, ROLE_SERVER_REST_ACCESS',
- UNIX_TIMESTAMP() * 1000, false, null);
-
-insert into mh_account_revision
-(id, version, ACCOUNT_ID, REVISION, PUBLIC_NAME, UPDATED_ON, IS_DELETED, CREATED_ON)
-VALUES
-(1, 0, 1, 1, 'Rest user', UNIX_TIMESTAMP() * 1000, false, UNIX_TIMESTAMP() * 1000);
-
-update mh_account set HEAD_REVISION_ID = 1 where ID = 1;
-
--- Seed: 'qqq' - envelope + first revision
-insert into mh_account
-(id, version, COMPANY_ID, is_acc_not_expired, is_not_locked, is_cred_not_expired, is_enabled, USERNAME, PASSWORD, ROLES, CREATED_ON, IS_DELETED, HEAD_REVISION_ID)
-VALUES
-(2, 0, 2, true, true, true, true, 'qqq',
- '$2a$10$jaQkP.gqwgenn.xKtjWIbeP4X.LDJx92FKaQ9VfrN2jgdOUTPTMIu',
- 'ROLE_ADMIN',
- UNIX_TIMESTAMP() * 1000, false, null);
-
-insert into mh_account_revision
-(id, version, ACCOUNT_ID, REVISION, PUBLIC_NAME, UPDATED_ON, IS_DELETED, CREATED_ON)
-VALUES
-(2, 0, 2, 1, 'admin for company #1', UNIX_TIMESTAMP() * 1000, false, UNIX_TIMESTAMP() * 1000);
-
-update mh_account set HEAD_REVISION_ID = 2 where ID = 2;
 
 CREATE TABLE mh_processor
 (

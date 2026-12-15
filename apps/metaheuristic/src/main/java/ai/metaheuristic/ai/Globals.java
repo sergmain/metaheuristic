@@ -781,7 +781,8 @@ public class Globals {
         if (dispatcher.asset.mode== EnumsApi.DispatcherAssetMode.replicated && S.b(dispatcher.asset.sourceUrl)) {
             throw new GlobalConfigurationException("Wrong value of assertSourceUrl, must be not null when dispatcherAssetMode==EnumsApi.DispatcherAssetMode.replicate");
         }
-        if (dispatcher.enabled) {
+        // plan 079: the master admin is an account of the local 3A mechanism only - with SSO / IAM there is no password
+        if (dispatcher.enabled && threeALocalEnabled) {
             if (S.b(dispatcher.masterUsername) || S.b(dispatcher.masterPassword)) {
                 throw new GlobalConfigurationException(
                         "if dispatcher.enabled, then mh.dispatcher.master-username, " +
