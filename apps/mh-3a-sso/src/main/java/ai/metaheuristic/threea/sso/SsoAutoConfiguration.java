@@ -26,15 +26,18 @@ import ai.metaheuristic.ai.dispatcher.data.CompanyData;
 import ai.metaheuristic.ai.dispatcher.repositories.AccountRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.SsoGroupMappingRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.SsoProviderRepository;
+import ai.metaheuristic.ai.dispatcher.sso.SsoProviderTxService;
 import ai.metaheuristic.ai.sec.ThreeAAuditService;
 import ai.metaheuristic.api.EnumsApi;
 import org.jspecify.annotations.Nullable;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Profile;
+import org.springframework.core.env.Environment;
 import org.springframework.dao.DataIntegrityViolationException;
 
 import java.time.Clock;
+import java.util.List;
 import java.util.function.LongFunction;
 
 /**
@@ -94,6 +97,28 @@ public class SsoAutoConfiguration {
     @Bean
     public SsoSelectionController ssoSelectionController(SsoSessions ssoSessions) {
         return new SsoSelectionController(ssoSessions);
+    }
+
+    /** plan 079, item 18: an ordinary bean initialization - the bootstrap runs once, at the Dispatcher's start. */
+    @Bean(initMethod = "run")
+    public SsoBootstrap ssoBootstrap(Environment environment, SsoProviderTxService ssoProviderTxService, CompanyService companyService,
+                                     ThreeAAuditService threeAAuditService) {
+        return new SsoBootstrap(
+                () -> SsoBootstrapProperties.bind(environment),
+                new SsoBootstrap.Store() {
+                    @Override
+                    public @Nullable SsoProvider findByEntityId(String entityId) {
+                        return ssoProviderTxService.findByEntityId(entityId);
+                    }
+
+                    @Override
+                    public SsoProvider create(SsoProvider provider, List<SsoGroupMapping> mappings) {
+                        return ssoProviderTxService.createWithMappings(provider, mappings);
+                    }
+                },
+                companyUniqueId -> companyService.getCurrentByUniqueId(companyUniqueId) != null,
+                threeAAuditService::record,
+                Clock.systemUTC());
     }
 
     static LongFunction<@Nullable SsoProvider> enabledProviderById(SsoProviderRepository ssoProviderRepository) {
