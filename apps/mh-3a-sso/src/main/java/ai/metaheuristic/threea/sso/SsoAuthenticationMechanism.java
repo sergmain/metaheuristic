@@ -53,8 +53,11 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.LongFunction;
+import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 /**
  * plan 079: the {@code sso} authentication mechanism - people sign in through a SAML 2.0 identity provider of
@@ -89,12 +92,30 @@ public class SsoAuthenticationMechanism implements MhAuthenticationMechanism {
     private final Saml2WebSsoAuthenticationRequestFilter signInStartFilter;
     private final Saml2MetadataFilter metadataFilter;
     private final Saml2WebSsoAuthenticationFilter assertionConsumerFilter;
+    // plan 079, Phase 10: the UI's return URL kept at the sign-in start; the session token of REST requests
+    private final @Nullable Filter returnUrlCaptureFilter;
+    private final @Nullable Filter bearerTokenFilter;
 
     public SsoAuthenticationMechanism(DbRelyingPartyRegistrationRepository registrations,
                                       LongFunction<@Nullable SsoProvider> enabledProviderById,
                                       AuthenticationSuccessHandler successHandler,
                                       AuthenticationFailureHandler failureHandler) {
+        this(registrations, enabledProviderById, successHandler, failureHandler, null, null);
+    }
+
+    /**
+     * @param returnUrlCaptureFilter before the sign-in start - {@link SsoReturnUrls#captureFilter}
+     * @param bearerTokenFilter after the SAML filters - {@link SsoBearerTokenFilter}
+     */
+    public SsoAuthenticationMechanism(DbRelyingPartyRegistrationRepository registrations,
+                                      LongFunction<@Nullable SsoProvider> enabledProviderById,
+                                      AuthenticationSuccessHandler successHandler,
+                                      AuthenticationFailureHandler failureHandler,
+                                      @Nullable Filter returnUrlCaptureFilter,
+                                      @Nullable Filter bearerTokenFilter) {
         this.registrations = registrations;
+        this.returnUrlCaptureFilter = returnUrlCaptureFilter;
+        this.bearerTokenFilter = bearerTokenFilter;
         final Saml2AuthenticationRequestRepository<AbstractSaml2AuthenticationRequest> requests = new HttpSessionSaml2AuthenticationRequestRepository();
 
         final OpenSaml5AuthenticationRequestResolver requestResolver = new OpenSaml5AuthenticationRequestResolver(registrations);
@@ -160,9 +181,15 @@ public class SsoAuthenticationMechanism implements MhAuthenticationMechanism {
         filters().forEach(f -> http.addFilterBefore(f, UsernamePasswordAuthenticationFilter.class));
     }
 
-    /** The sign-in start, the service provider's metadata and the assertion consumer, in the chain's order. */
+    /**
+     * The sign-in start, the service provider's metadata and the assertion consumer, in the chain's order - with the
+     * return-URL capture before them and the bearer token after them, when given.
+     */
     public List<Filter> filters() {
-        return List.of(signInStartFilter, metadataFilter, assertionConsumerFilter);
+        return Stream.of(returnUrlCaptureFilter, signInStartFilter, metadataFilter, assertionConsumerFilter, bearerTokenFilter)
+                .filter(Objects::nonNull)
+                .map(f -> (Filter) f)
+                .toList();
     }
 
     public DbRelyingPartyRegistrationRepository registrations() {
@@ -174,6 +201,15 @@ public class SsoAuthenticationMechanism implements MhAuthenticationMechanism {
      * outside the allowed domains - is an {@link MhAuditEventType#AUTH_FAILURE} and a 401.
      */
     public static AuthenticationFailureHandler auditingFailureHandler(Consumer<MhAuditEvent> audit) {
+        return auditingFailureHandler(audit, List::of);
+    }
+
+    /**
+     * plan 079, Phase 10: as {@link #auditingFailureHandler(Consumer)}, and when the sign-in started with a return URL
+     * the browser goes back to it with {@code #}{@value SsoReturnUrls#FRAGMENT_ERROR}{@code =<SAML error code>} instead
+     * of the 401.
+     */
+    public static AuthenticationFailureHandler auditingFailureHandler(Consumer<MhAuditEvent> audit, Supplier<List<String>> corsAllowedOrigins) {
         return (request, response, exception) -> {
             final String registrationId = registrationIdOf(request);
             final Map<String, String> details = new LinkedHashMap<>();
@@ -184,6 +220,11 @@ public class SsoAuthenticationMechanism implements MhAuthenticationMechanism {
             final String subject = exception instanceof AllowedDomainsCheck.NameIdDomainNotAllowedException e ? e.nameId : null;
             audit.accept(new MhAuditEvent(MhAuditEventType.AUTH_FAILURE, Instant.now(), CODE, subject, null, null, details));
             log.info("01.793.010 SSO sign-in through provider #{} refused: {}", registrationId, exception.getMessage());
+            final String returnUrl = SsoReturnUrls.takeReturnUrl(request, corsAllowedOrigins.get(), false);
+            if (returnUrl != null) {
+                response.sendRedirect(SsoReturnUrls.withFragment(returnUrl, SsoReturnUrls.FRAGMENT_ERROR, details.get("reason")));
+                return;
+            }
             response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
         };
     }
@@ -192,6 +233,8 @@ public class SsoAuthenticationMechanism implements MhAuthenticationMechanism {
      * plan 079, Phase 9: no group mapping is consulted yet - the account, the choice of the group and the bearer token
      * come with Phase 10 - so a person whose sign-in is accepted is refused as one with no mapped group (item 15):
      * {@link MhAuditEventType#ACCESS_DENIED} and a 403.
+     *
+     * <p>Since Phase 10 the Dispatcher wires {@link SsoSuccessHandler} instead.
      */
     public static AuthenticationSuccessHandler refusingSuccessHandler(Consumer<MhAuditEvent> audit) {
         return (request, response, authentication) -> {

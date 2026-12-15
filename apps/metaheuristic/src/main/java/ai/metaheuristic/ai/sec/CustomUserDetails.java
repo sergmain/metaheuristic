@@ -88,6 +88,11 @@ public class CustomUserDetails implements UserDetailsService {
         if (account == null) {
             throw new UsernameNotFoundException("Username not found");
         }
+        // plan 079: an external account (SSO, IAM) signs in only through its own mechanism - never with a password,
+        // whatever its PASSWORD column holds
+        if (account.extSubject != null) {
+            throw new UsernameNotFoundException("Username not found");
+        }
 
         // TODO 2020-12-24 implement a common way to check roles over ai.metaheuristic.ai.sec.SecConsts.MANAGEMENT_COMPANY_POSSIBLE_ROLES.
         // fix role, the role ROLE_SERVER_REST_ACCESS can't be assigned to any user whose company isn't the management company with id==1

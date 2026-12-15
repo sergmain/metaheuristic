@@ -20,6 +20,7 @@ import ai.metaheuristic.ai.dispatcher.beans.Account;
 import ai.metaheuristic.threea.spi.MhAuditEvent;
 import ai.metaheuristic.threea.spi.MhAuditEventType;
 import ai.metaheuristic.threea.spi.MhAuditSink;
+import ai.metaheuristic.threea.spi.MhMechanismAuthentication;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.ObjectProvider;
@@ -87,6 +88,9 @@ public class ThreeAAuditService {
 
     /** The code of the mechanism an Authentication comes from, when it can be told from its type. */
     public static @Nullable String mechanismOf(@Nullable Authentication authentication) {
+        if (authentication instanceof MhMechanismAuthentication m) {
+            return m.mechanism();
+        }
         return authentication instanceof UsernamePasswordAuthenticationToken ? LocalAuthenticationMechanism.CODE : null;
     }
 }

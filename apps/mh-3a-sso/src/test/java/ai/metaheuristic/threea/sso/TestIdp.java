@@ -24,7 +24,12 @@ import org.jspecify.annotations.Nullable;
 import org.opensaml.core.xml.XMLObject;
 import org.opensaml.core.xml.util.XMLObjectSupport;
 import org.opensaml.saml.common.SAMLVersion;
+import org.opensaml.core.xml.schema.XSString;
+import org.opensaml.core.xml.schema.impl.XSStringBuilder;
 import org.opensaml.saml.saml2.core.Assertion;
+import org.opensaml.saml.saml2.core.Attribute;
+import org.opensaml.saml.saml2.core.AttributeStatement;
+import org.opensaml.saml.saml2.core.AttributeValue;
 import org.opensaml.saml.saml2.core.Audience;
 import org.opensaml.saml.saml2.core.AudienceRestriction;
 import org.opensaml.saml.saml2.core.AuthnContext;
@@ -62,6 +67,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.Date;
+import java.util.List;
 import java.util.UUID;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -131,8 +137,18 @@ final class TestIdp {
         return responseSignedBy(this, assertionConsumer, spEntityId, nameId, inResponseTo);
     }
 
+    /** As {@link #signedResponse(String, String, String, String)}, the assertion carrying the attribute {@code groups}. */
+    String signedResponse(String assertionConsumer, String spEntityId, String nameId, @Nullable String inResponseTo, List<String> groups) {
+        return responseSignedBy(this, assertionConsumer, spEntityId, nameId, inResponseTo, groups);
+    }
+
     /** A response that names this provider as its issuer but whose assertion is signed with the key of {@code signer}. */
     String responseSignedBy(TestIdp signer, String assertionConsumer, String spEntityId, String nameId, @Nullable String inResponseTo) {
+        return responseSignedBy(signer, assertionConsumer, spEntityId, nameId, inResponseTo, List.of());
+    }
+
+    String responseSignedBy(TestIdp signer, String assertionConsumer, String spEntityId, String nameId, @Nullable String inResponseTo,
+                            List<String> groups) {
         try {
             final Instant now = Instant.now();
             final Assertion assertion = build(Assertion.DEFAULT_ELEMENT_NAME);
@@ -176,6 +192,19 @@ final class TestIdp {
             authnStatement.setAuthnInstant(now);
             authnStatement.setAuthnContext(authnContext);
             assertion.getAuthnStatements().add(authnStatement);
+
+            if (!groups.isEmpty()) {
+                final Attribute attribute = build(Attribute.DEFAULT_ELEMENT_NAME);
+                attribute.setName("groups");
+                for (String group : groups) {
+                    final XSString value = new XSStringBuilder().buildObject(AttributeValue.DEFAULT_ELEMENT_NAME, XSString.TYPE_NAME);
+                    value.setValue(group);
+                    attribute.getAttributeValues().add(value);
+                }
+                final AttributeStatement attributes = build(AttributeStatement.DEFAULT_ELEMENT_NAME);
+                attributes.getAttributes().add(attribute);
+                assertion.getAttributeStatements().add(attributes);
+            }
 
             final SignatureSigningParameters signing = new SignatureSigningParameters();
             signing.setSigningCredential(new BasicX509Credential(signer.certificate, signer.keyPair.getPrivate()));
