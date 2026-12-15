@@ -23,6 +23,7 @@ import ai.metaheuristic.ai.processor.DispatcherContextInfoHolder;
 import ai.metaheuristic.ai.processor.ProcessorTaskService;
 import ai.metaheuristic.ai.processor.net.HttpClientExecutor;
 import ai.metaheuristic.ai.processor.tasks.DownloadVariableTask;
+import ai.metaheuristic.ai.sec.DispatcherCredentialService;
 import ai.metaheuristic.ai.utils.RestUtils;
 import ai.metaheuristic.api.data.AssetFile;
 import ai.metaheuristic.ai.utils.asset.AssetUtils;
@@ -36,6 +37,7 @@ import org.apache.hc.client5.http.fluent.Request;
 import org.apache.hc.client5.http.fluent.Response;
 import org.apache.hc.core5.http.ClassicHttpResponse;
 import org.apache.hc.core5.http.Header;
+import org.apache.hc.core5.http.HttpHeaders;
 import org.apache.hc.core5.http.HttpResponse;
 import org.apache.hc.core5.net.URIBuilder;
 import org.apache.hc.core5.util.Timeout;
@@ -63,6 +65,7 @@ public class DownloadVariableService extends AbstractTaskQueue<DownloadVariableT
     private final ProcessorTaskService processorTaskService;
     private final CurrentExecState currentExecState;
     private final ApplicationEventPublisher eventPublisher;
+    private final DispatcherCredentialService dispatcherCredentialService;
 
     @SuppressWarnings("Duplicates")
     public void process() {
@@ -163,9 +166,10 @@ public class DownloadVariableService extends AbstractTaskQueue<DownloadVariableT
 //                            .socketTimeout(20000);
 
                     RestUtils.addHeaders(request);
+                    // plan 079: the credential comes from the MhDispatcherCredentialProvider of the lookup's auth type
+                    request.addHeader(HttpHeaders.AUTHORIZATION, dispatcherCredentialService.authorizationHeader(task.dispatcher));
 
-                    Response response = HttpClientExecutor.getExecutor(
-                            task.core.dispatcherUrl.url, task.dispatcher.restUsername, task.dispatcher.restPassword).execute(request);
+                    Response response = HttpClientExecutor.getExecutor(task.core.dispatcherUrl.url).execute(request);
                     Path partFile = dir.resolve(String.format(mask, idx));
                     final HttpResponse httpResponse = response.returnResponse();
                     if (!(httpResponse instanceof ClassicHttpResponse classicHttpResponse)) {

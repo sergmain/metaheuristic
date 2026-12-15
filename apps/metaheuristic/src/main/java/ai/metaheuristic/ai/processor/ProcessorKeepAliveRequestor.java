@@ -138,7 +138,7 @@ public class ProcessorKeepAliveRequestor implements ProcessorShutdownInterface {
             final String url = dispatcherRestUrl + '/' + R.nextInt(100_000, 1_000_000);
             String yaml = ProcessorCommParamsYamlUtils.BASE_YAML_UTILS.toString(karpy);
 
-            final String result = RestUtils.makeRequest(restTemplate, url, yaml, dispatcher.authHeader, dispatcherRestUrl);
+            final String result = RestUtils.makeRequest(restTemplate, url, yaml, dispatcher.authHeader(), dispatcherRestUrl);
 
             if (result == null) {
                 log.warn("776.050 Dispatcher returned null as a result");

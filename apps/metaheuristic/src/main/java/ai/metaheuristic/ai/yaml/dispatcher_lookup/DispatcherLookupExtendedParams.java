@@ -31,6 +31,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
@@ -49,17 +50,27 @@ public abstract class DispatcherLookupExtendedParams {
         public final ProcessorAndCoreData.DispatcherUrl dispatcherUrl;
         public final DispatcherLookupParamsYaml.DispatcherLookup dispatcherLookup;
         public final DispatcherSchedule schedule;
-        public String authHeader;
+        // plan 079: the Authorization header comes from the MhDispatcherCredentialProvider of the lookup's auth type,
+        // asked for per request - a credential may expire (a signed STS request of the iam provider does)
+        public final Function<DispatcherLookupParamsYaml.DispatcherLookup, String> authHeaderResolver;
 
         public final ThreadUtils.@Nullable CommonThreadLocker<PublicKey> locker;
 
-        public DispatcherLookupExtended(ProcessorAndCoreData.DispatcherUrl dispatcherUrl, DispatcherLookupParamsYaml.DispatcherLookup dispatcherLookup, DispatcherSchedule schedule) {
+        public DispatcherLookupExtended(
+            ProcessorAndCoreData.DispatcherUrl dispatcherUrl, DispatcherLookupParamsYaml.DispatcherLookup dispatcherLookup, DispatcherSchedule schedule,
+            Function<DispatcherLookupParamsYaml.DispatcherLookup, String> authHeaderResolver) {
             this.dispatcherUrl = dispatcherUrl;
             this.dispatcherLookup = dispatcherLookup;
             this.schedule = schedule;
             this.locker = this.dispatcherLookup.publicKey==null ? null : new ThreadUtils.CommonThreadLocker<>(() -> SecUtils.getPublicKey(this.dispatcherLookup.publicKey));
 
-            this.authHeader = "Basic " + HttpHeaders.encodeBasicAuth(dispatcherLookup.restUsername, dispatcherLookup.restPassword, StandardCharsets.US_ASCII);
+            this.authHeaderResolver = authHeaderResolver;
+            // a lookup without a usable credential fails here, at the start, as it did before plan 079
+            authHeader();
+        }
+
+        public String authHeader() {
+            return authHeaderResolver.apply(dispatcherLookup);
         }
 
         @Nullable
@@ -69,14 +80,15 @@ public abstract class DispatcherLookupExtendedParams {
 
     }
 
-    public DispatcherLookupExtendedParams(DispatcherLookupParamsYaml dispatcherLookupConfig) {
+    public DispatcherLookupExtendedParams(
+        DispatcherLookupParamsYaml dispatcherLookupConfig, Function<DispatcherLookupParamsYaml.DispatcherLookup, String> authHeaderResolver) {
         Map<ProcessorAndCoreData.DispatcherUrl, DispatcherLookupExtendedParams.DispatcherLookupExtended> dispatcherLookupExtendedMap = Map.of();
         try {
             final Map<ProcessorAndCoreData.DispatcherUrl, DispatcherLookupExtendedParams.DispatcherLookupExtended> map = new HashMap<>();
             for (DispatcherLookupParamsYaml.DispatcherLookup dispatcher : dispatcherLookupConfig.dispatchers) {
                 ProcessorAndCoreData.DispatcherUrl dispatcherServerUrl = new ProcessorAndCoreData.DispatcherUrl(dispatcher.url);
                 DispatcherLookupExtendedParams.DispatcherLookupExtended lookupExtended =
-                    new DispatcherLookupExtendedParams.DispatcherLookupExtended(dispatcherServerUrl, dispatcher, DispatcherSchedule.createDispatcherSchedule(dispatcher.taskProcessingTime));
+                    new DispatcherLookupExtendedParams.DispatcherLookupExtended(dispatcherServerUrl, dispatcher, DispatcherSchedule.createDispatcherSchedule(dispatcher.taskProcessingTime), authHeaderResolver);
                 map.put(dispatcherServerUrl, lookupExtended);
             }
             dispatcherLookupExtendedMap = Collections.unmodifiableMap(map);

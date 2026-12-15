@@ -230,7 +230,7 @@ public class DispatcherRequestor implements ShutdownInterface {
                 return;
             }
             log.info("Start to request a dispatcher at {}, quotas: {}", url, pcpy.request.currentQuota);
-            final String result = RestUtils.makeRequest(restTemplate, url, yaml, dispatcher.authHeader, dispatcherRestUrl);
+            final String result = RestUtils.makeRequest(restTemplate, url, yaml, dispatcher.authHeader(), dispatcherRestUrl);
             if (isShutdown()) {
                 return;
             }

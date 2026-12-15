@@ -140,7 +140,7 @@ public class FunctionRepositoryRequestor implements ProcessorShutdownInterface {
         final String url = dispatcherRestUrl + '/' + R.nextInt(100_000, 1_000_000);
         String yaml = FunctionRepositoryRequestParamsUtils.UTILS.toString(frrp);
 
-        final String result = RestUtils.makeRequest(restTemplate, url, yaml, dispatcher.authHeader, dispatcherRestUrl);
+        final String result = RestUtils.makeRequest(restTemplate, url, yaml, dispatcher.authHeader(), dispatcherRestUrl);
 
         if (result == null) {
             log.warn("778.090 Dispatcher returned null as a result");

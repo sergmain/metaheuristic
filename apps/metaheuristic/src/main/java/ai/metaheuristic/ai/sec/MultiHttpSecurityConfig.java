@@ -18,7 +18,9 @@ package ai.metaheuristic.ai.sec;
 
 import ai.metaheuristic.ai.Consts;
 import ai.metaheuristic.ai.Globals;
+import ai.metaheuristic.threea.spi.MhAuthenticationMechanism;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -53,6 +55,8 @@ public class MultiHttpSecurityConfig {
 
     private final Globals globals;
 //    private final CorsConfigurationSource corsConfigurationSource;
+    // plan 079: every enabled 3A authentication mechanism - password, SSO, IAM - adds its own authentication to the chain
+    private final ObjectProvider<MhAuthenticationMechanism> authenticationMechanisms;
 
     @SuppressWarnings("MethodMayBeStatic")
     @Bean
@@ -85,7 +89,6 @@ public class MultiHttpSecurityConfig {
     @Bean
     public SecurityFilterChain restFilterChain(HttpSecurity http) {
         http
-            .httpBasic(withDefaults())
             .cors((r)->	r.configurationSource(corsConfigurationSource(globals.corsAllowedOrigins)))
             .sessionManagement((sessionManagement) -> sessionManagement.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests((requests) -> requests
@@ -107,6 +110,9 @@ public class MultiHttpSecurityConfig {
                 .cacheControl(withDefaults())
                 .httpStrictTransportSecurity(withDefaults())
                 .frameOptions(withDefaults()));
+
+        // plan 079: the common part above is the same for every mechanism; each enabled one adds its own authentication
+        authenticationMechanisms.orderedStream().filter(MhAuthenticationMechanism::enabled).forEach(m -> m.configure(http));
 
         if (globals.security.sslRequired) {
             http.redirectToHttps(withDefaults());

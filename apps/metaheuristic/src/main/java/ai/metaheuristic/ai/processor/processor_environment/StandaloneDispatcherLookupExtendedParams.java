@@ -25,13 +25,15 @@ import ai.metaheuristic.ai.yaml.dispatcher_lookup.DispatcherLookupParamsYamlV1;
 import ai.metaheuristic.api.EnumsApi;
 import lombok.extern.slf4j.Slf4j;
 
+import java.util.function.Function;
+
 import static ai.metaheuristic.ai.Consts.STANDALONE_PORT_NUMBER;
 
 @Slf4j
 public class StandaloneDispatcherLookupExtendedParams extends DispatcherLookupExtendedParams {
 
-    public StandaloneDispatcherLookupExtendedParams(String restPassword) {
-        super(getDispatcherLookupExtendedParams(restPassword));
+    public StandaloneDispatcherLookupExtendedParams(String restPassword, Function<DispatcherLookupParamsYaml.DispatcherLookup, String> authHeaderResolver) {
+        super(getDispatcherLookupExtendedParams(restPassword), authHeaderResolver);
     }
 
     private static DispatcherLookupParamsYaml getDispatcherLookupExtendedParams(String restPassword) {

@@ -23,6 +23,7 @@ import ai.metaheuristic.ai.processor.CurrentExecState;
 import ai.metaheuristic.ai.processor.ProcessorTaskService;
 import ai.metaheuristic.ai.processor.net.HttpClientExecutor;
 import ai.metaheuristic.ai.processor.tasks.UploadVariableTask;
+import ai.metaheuristic.ai.sec.DispatcherCredentialService;
 import ai.metaheuristic.ai.utils.HttpUtils;
 import ai.metaheuristic.ai.utils.RestUtils;
 import ai.metaheuristic.ai.yaml.processor_task.ProcessorCoreTask;
@@ -88,6 +89,7 @@ public class UploadVariableService extends AbstractTaskQueue<UploadVariableTask>
 
     private final Globals globals;
     private final ProcessorTaskService processorTaskService;
+    private final DispatcherCredentialService dispatcherCredentialService;
     private static final Random R = new Random();
 
     private static UploadResult fromJson(String json) {
@@ -173,9 +175,11 @@ public class UploadVariableService extends AbstractTaskQueue<UploadVariableTask>
                     }
                     Enums.UploadVariableStatus status = null;
                     try {
-                        final Executor executor = HttpClientExecutor.getExecutor(task.getDispatcherUrl().url, task.dispatcher.restUsername, task.dispatcher.restPassword);
+                        final Executor executor = HttpClientExecutor.getExecutor(task.getDispatcherUrl().url);
+                        // plan 079: the credential comes from the MhDispatcherCredentialProvider of the lookup's auth type
+                        final String authHeader = dispatcherCredentialService.authorizationHeader(task.dispatcher);
 
-                        final Boolean readyForUploading = isVariableReadyForUploading(task.getDispatcherUrl().url, task.variableId, executor);
+                        final Boolean readyForUploading = isVariableReadyForUploading(task.getDispatcherUrl().url, task.variableId, executor, authHeader);
                         if (readyForUploading == null) {
                             log.info("variable #{} in task #{} doesn't exist at dispatcher", task.variableId, task.taskId);
                             processorTaskService.setVariableUploadedAndCompleted(task.core, task.taskId, finalTask.variableId);
@@ -215,6 +219,7 @@ public class UploadVariableService extends AbstractTaskQueue<UploadVariableTask>
                             .responseTimeout(Timeout.ofSeconds(60))
 //                        .socketTimeout(20000)
                             .body(entity);
+                        request.addHeader(HttpHeaders.AUTHORIZATION, authHeader);
 
                         log.info("Start uploading a variable to rest-server, {}", randonPart);
                         Response response;
@@ -314,7 +319,7 @@ public class UploadVariableService extends AbstractTaskQueue<UploadVariableTask>
     }
 
     @Nullable
-    private static Boolean isVariableReadyForUploading(String dispatcherUrl, Long variableId, Executor executor) {
+    private static Boolean isVariableReadyForUploading(String dispatcherUrl, Long variableId, Executor executor, String authHeader) {
         final String variableStatusRestUrl = dispatcherUrl + CommonConsts.REST_V1_URL + Consts.VARIABLE_STATUS_REST_URL;
 
         try {
@@ -325,6 +330,7 @@ public class UploadVariableService extends AbstractTaskQueue<UploadVariableTask>
                     //.socketTimeout(20000);
 
             RestUtils.addHeaders(request);
+            request.addHeader(HttpHeaders.AUTHORIZATION, authHeader);
             Response response = executor.execute(request);
 
             final HttpResponse httpResponse = response.returnResponse();

@@ -19,6 +19,7 @@ package ai.metaheuristic.ai.processor.processor_environment;
 import ai.metaheuristic.ai.Globals;
 import ai.metaheuristic.ai.exceptions.TerminateApplicationException;
 import ai.metaheuristic.ai.sec.AdditionalCustomUserDetails;
+import ai.metaheuristic.ai.sec.DispatcherCredentialService;
 import ai.metaheuristic.ai.yaml.dispatcher_lookup.DispatcherLookupExtendedParams;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
@@ -47,6 +48,7 @@ public class ProcessorEnvironment {
     private final Globals globals;
     private final AdditionalCustomUserDetails additionalCustomUserDetails;
     private final ApplicationContext appCtx;
+    private final DispatcherCredentialService dispatcherCredentialService;
 
     public record ProcessorEnv(EnvParams envParams, DispatcherLookupExtendedParams dispatcherLookupExtendedService, MetadataParams metadataParams) {}
 
@@ -102,8 +104,8 @@ public class ProcessorEnvironment {
 
         envParams.init(globals.processorPath, envYamlProvider, taskConsoleOutputMaxLines, !globals.standalone.active);
         dispatcherLookupExtendedService = globals.standalone.active
-                ? new StandaloneDispatcherLookupExtendedParams(additionalCustomUserDetails.restUserPassword)
-                : new FileDispatcherLookupExtendedParams(globals.processorPath, defaultDispatcherYamlFile);
+                ? new StandaloneDispatcherLookupExtendedParams(additionalCustomUserDetails.restUserPassword, dispatcherCredentialService::authorizationHeader)
+                : new FileDispatcherLookupExtendedParams(globals.processorPath, defaultDispatcherYamlFile, dispatcherCredentialService::authorizationHeader);
         metadataParams = new MetadataParams(globals.processorPath, envParams, dispatcherLookupExtendedService);
 
         return new  ProcessorEnv(envParams, dispatcherLookupExtendedService, metadataParams);

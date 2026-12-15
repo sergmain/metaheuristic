@@ -42,6 +42,8 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.web.authentication.preauth.PreAuthenticatedAuthenticationToken;
+import jakarta.servlet.ServletException;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -310,6 +312,26 @@ public class ThreeACharacterizationTest extends MhSharedItTest {
         assertEquals(List.of(SecConsts.ROLE_ADMIN), authorities);
         final List<String> profiles = JsonPath.read(answer, "$.profiles");
         assertTrue(profiles.contains("dispatcher"), "profiles: " + profiles);
+    }
+
+    /**
+     * Plan 079, Phase 4: an Authentication that is not a password one - an SSO or IAM sign-in - whose principal is an
+     * Account.
+     */
+    @Test
+    public void test_userAnswerForANonPasswordAuthentication() throws Exception {
+        final Account qqq = accountTxService.findByUsername("qqq");
+        assertNotNull(qqq);
+        final PreAuthenticatedAuthenticationToken auth = new PreAuthenticatedAuthenticationToken(
+                qqq, null, List.of(new SimpleGrantedAuthority(SecConsts.ROLE_ADMIN)));
+
+        final String answer = status(get("/rest/v1/user").with(authentication(auth)), 200);
+
+        assertEquals("qqq", JsonPath.read(answer, "$.username"), "PHASE #1: the same answer a password sign-in gets");
+        assertEquals("admin for company #1", JsonPath.read(answer, "$.publicName"));
+        assertEquals(2, ((Number) JsonPath.read(answer, "$.companyId")).intValue());
+        final List<String> authorities = JsonPath.read(answer, "$.authorities[*].authority");
+        assertEquals(List.of(SecConsts.ROLE_ADMIN), authorities, "PHASE #2: the authorities of the Authentication");
     }
 
     // ---------------------------------------------------------------------------------------------------------

@@ -17,9 +17,13 @@
 package ai.metaheuristic.ai.yaml.dispatcher_lookup;
 
 import ai.metaheuristic.ai.processor.processor_environment.StandaloneDispatcherLookupExtendedParams;
+import ai.metaheuristic.ai.sec.DispatcherCredentialService;
+import ai.metaheuristic.ai.sec.PasswordDispatcherCredentialProvider;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
@@ -33,7 +37,8 @@ public class DispatcherLookupExtendedParamsTest {
 
     @Test
     public void test_lookupExtendedMap_not_null() {
-        StandaloneDispatcherLookupExtendedParams p = new StandaloneDispatcherLookupExtendedParams("123");
+        StandaloneDispatcherLookupExtendedParams p = new StandaloneDispatcherLookupExtendedParams("123",
+                new DispatcherCredentialService(List.of(new PasswordDispatcherCredentialProvider()))::authorizationHeader);
         assertNotNull(p.lookupExtendedMap);
     }
 }

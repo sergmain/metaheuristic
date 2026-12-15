@@ -59,6 +59,13 @@
             <version>8.1.1</version>
         </dependency>
 
+        <!-- plan 079: authentication, authorization and audit are reached through this SPI only -->
+        <dependency>
+            <groupId>ai.metaheuristic</groupId>
+            <artifactId>mh-3a-spi</artifactId>
+            <version>8.1.1</version>
+        </dependency>
+
         <dependency>
             <!-- Apache 2.0 -->
             <groupId>org.yaml</groupId>

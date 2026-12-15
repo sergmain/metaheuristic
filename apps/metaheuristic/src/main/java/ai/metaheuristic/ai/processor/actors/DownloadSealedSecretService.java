@@ -22,6 +22,7 @@ import ai.metaheuristic.ai.processor.ProcessorTaskService;
 import ai.metaheuristic.ai.processor.net.HttpClientExecutor;
 import ai.metaheuristic.ai.processor.secret.SealedSecretCache;
 import ai.metaheuristic.ai.processor.tasks.DownloadSealedSecretTask;
+import ai.metaheuristic.ai.sec.DispatcherCredentialService;
 import ai.metaheuristic.ai.utils.RestUtils;
 import ai.metaheuristic.ai.yaml.processor_task.ProcessorCoreTask;
 import ai.metaheuristic.api.EnumsApi;
@@ -37,6 +38,7 @@ import org.apache.hc.client5.http.fluent.Form;
 import org.apache.hc.client5.http.fluent.Request;
 import org.apache.hc.client5.http.fluent.Response;
 import org.apache.hc.core5.http.ClassicHttpResponse;
+import org.apache.hc.core5.http.HttpHeaders;
 import org.apache.hc.core5.http.HttpResponse;
 import org.apache.hc.core5.net.URIBuilder;
 import org.apache.hc.core5.util.Timeout;
@@ -89,6 +91,7 @@ public class DownloadSealedSecretService
     private final ProcessorTaskService processorTaskService;
     private final CurrentExecState currentExecState;
     private final SealedSecretCache sealedSecretCache;
+    private final DispatcherCredentialService dispatcherCredentialService;
 
     @Override
     public void process() {
@@ -143,9 +146,10 @@ public class DownloadSealedSecretService
                     .connectTimeout(Timeout.ofSeconds(5));
 
             RestUtils.addHeaders(request);
+            // plan 079: the credential comes from the MhDispatcherCredentialProvider of the lookup's auth type
+            request.addHeader(HttpHeaders.AUTHORIZATION, dispatcherCredentialService.authorizationHeader(task.dispatcher));
 
-            Response response = HttpClientExecutor.getExecutor(
-                    task.core.dispatcherUrl.url, task.dispatcher.restUsername, task.dispatcher.restPassword).execute(request);
+            Response response = HttpClientExecutor.getExecutor(task.core.dispatcherUrl.url).execute(request);
 
             final HttpResponse httpResponse = response.returnResponse();
             if (!(httpResponse instanceof ClassicHttpResponse classicHttpResponse)) {

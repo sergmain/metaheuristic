@@ -19,6 +19,8 @@ import ai.metaheuristic.ai.processor.ProcessorAndCoreData;
 import ai.metaheuristic.ai.processor.actors.UploadVariableService;
 import ai.metaheuristic.ai.processor.data.ProcessorData;
 import ai.metaheuristic.ai.processor.tasks.UploadVariableTask;
+import ai.metaheuristic.ai.sec.DispatcherCredentialService;
+import ai.metaheuristic.ai.sec.PasswordDispatcherCredentialProvider;
 import ai.metaheuristic.ai.yaml.dispatcher_lookup.DispatcherLookupExtendedParams;
 import ai.metaheuristic.ai.yaml.dispatcher_lookup.DispatcherLookupParamsYaml;
 import ai.metaheuristic.ai.yaml.processor_task.ProcessorCoreTask;
@@ -36,6 +38,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -65,7 +68,7 @@ public class DispatcherVariableProviderTest {
     @SuppressWarnings("DataFlowIssue")
     static Env env() {
         // nothing in processOutputVariable() reaches the services' collaborators
-        final UploadVariableService uploadVariableService = new UploadVariableService(null, null, null);
+        final UploadVariableService uploadVariableService = new UploadVariableService(null, null, null, null);
         return new Env(new DispatcherVariableProvider(null, uploadVariableService), uploadVariableService);
     }
 
@@ -78,7 +81,8 @@ public class DispatcherVariableProviderTest {
         lookup.restUsername = "rest-user";
         lookup.restPassword = "rest-password";
         final DispatcherLookupExtendedParams.DispatcherLookupExtended dispatcher =
-                new DispatcherLookupExtendedParams.DispatcherLookupExtended(core.dispatcherUrl, lookup, null);
+                new DispatcherLookupExtendedParams.DispatcherLookupExtended(core.dispatcherUrl, lookup, null,
+                        new DispatcherCredentialService(List.of(new PasswordDispatcherCredentialProvider()))::authorizationHeader);
 
         final ProcessorCoreTask task = new ProcessorCoreTask();
         task.taskId = TASK_ID;

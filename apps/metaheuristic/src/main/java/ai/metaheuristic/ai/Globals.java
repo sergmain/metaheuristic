@@ -710,6 +710,13 @@ public class Globals {
     @Value("${spring.profiles.active}")
     public Set<String> activeProfilesSet;
 
+    /**
+     * plan 079: the {@code local} 3A mechanism - HTTP Basic against MH's own accounts and the master admin. On by
+     * default; the AWS assembly sets {@code mh.3a.local.enabled=false}, there is no password-based authentication there.
+     */
+    @Value("${mh.3a.local.enabled:true}")
+    public boolean threeALocalEnabled = true;
+
     public final Dispatcher dispatcher = new Dispatcher();
     public final Processor processor = new Processor();
     public final Mhbp mhbp = new Mhbp();
@@ -1048,6 +1055,7 @@ public class Globals {
         log.info("'\tbranding: {}", branding);
         log.info("'\ttesting: {}", testing);
         log.info("'\tsecurity.sslRequired: {}", security.sslRequired);
+        log.info("'\tmh.3a.local.enabled: {}", threeALocalEnabled);
         log.info("'\tdispatcher.enabled: {}", dispatcher.enabled);
         log.info("'\tdispatcher.dir: {}", dispatcherPath.toAbsolutePath().normalize());
         log.info("'\tdispatcher.functionSignatureRequired: {}", dispatcher.functionSignatureRequired);
