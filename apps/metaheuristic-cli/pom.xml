@@ -48,6 +48,12 @@
             <artifactId>srv</artifactId>
             <version>8.1.1</version>
         </dependency>
+        <!-- plan 079: SSO is in the self-hosted jar - switched on by enabled rows of MH_SSO_PROVIDER, not by a rebuild -->
+        <dependency>
+            <groupId>ai.metaheuristic</groupId>
+            <artifactId>mh-3a-sso</artifactId>
+            <version>8.1.1</version>
+        </dependency>
     </dependencies>
 
     <build>
@@ -119,6 +125,15 @@
             <id>spring-milestones</id>
             <name>Spring Milestones</name>
             <url>https://repo.spring.io/milestone</url>
+            <snapshots>
+                <enabled>false</enabled>
+            </snapshots>
+        </repository>
+        <!-- plan 079: OpenSAML, which mh-3a-sso's Spring Security SAML 2.0 depends on, is not published to Maven Central -->
+        <repository>
+            <id>shibboleth-releases</id>
+            <name>Shibboleth Releases Repository</name>
+            <url>https://build.shibboleth.net/maven/releases</url>
             <snapshots>
                 <enabled>false</enabled>
             </snapshots>

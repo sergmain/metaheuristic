@@ -35,6 +35,7 @@
         <module>apps/commons</module>
         <module>apps/mh-3a-spi</module>
         <module>apps/metaheuristic</module>
+        <module>apps/mh-3a-sso</module>
     </modules>
 
 </project>
