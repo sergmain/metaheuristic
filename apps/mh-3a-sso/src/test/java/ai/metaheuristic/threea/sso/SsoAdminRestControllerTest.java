@@ -21,6 +21,7 @@ import ai.metaheuristic.ai.dispatcher.beans.SsoGroupMapping;
 import ai.metaheuristic.ai.dispatcher.beans.SsoProvider;
 import ai.metaheuristic.threea.spi.MhAuditEvent;
 import ai.metaheuristic.threea.spi.MhAuditEventType;
+import ai.metaheuristic.threea.sso.rest.SsoAdminRestController;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;

@@ -28,6 +28,7 @@ import ai.metaheuristic.ai.dispatcher.repositories.SsoGroupMappingRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.SsoProviderRepository;
 import ai.metaheuristic.ai.dispatcher.sso.SsoProviderTxService;
 import ai.metaheuristic.ai.sec.ThreeAAuditService;
+import ai.metaheuristic.threea.sso.rest.SsoAdminRestController;
 import ai.metaheuristic.api.EnumsApi;
 import org.jspecify.annotations.Nullable;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
