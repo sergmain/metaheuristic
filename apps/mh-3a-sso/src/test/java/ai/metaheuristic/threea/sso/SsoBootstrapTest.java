@@ -64,6 +64,8 @@ public class SsoBootstrapTest {
 
     private static final TestIdp KEYCLOAK = new TestIdp("https://keycloak.079-boot.test/realms/mh");
     private static final TestIdp IDENTITY_CENTER = new TestIdp("https://portal.sso.079-boot.test/saml/assertion/xyz");
+    private static final TestIdp ROLES_A = new TestIdp("https://idp-roles-a.079-boot.test");
+    private static final TestIdp ROLES_B = new TestIdp("https://idp-roles-b.079-boot.test");
 
     /** MH_SSO_PROVIDER and MH_SSO_GROUP_MAPPING of one Dispatcher, and its companies 1 and 2. */
     private static class Database implements SsoBootstrap.Store {
@@ -199,6 +201,26 @@ public class SsoBootstrapTest {
         assertEquals(7, outcomes.size());
         assertEquals(Set.of(IDENTITY_CENTER.entityId), db.providers.keySet(), "PHASE #11: nothing stored for an invalid provider");
         assertEquals(7, log.stream().filter(l -> l.startsWith("01.797.010 ")).count(), () -> String.join("\n", log));
+    }
+
+    /** Phase 12: the roles of a mapping are checked per company, as the management API checks them. */
+    @Test
+    public void test_mappingRolesAreValidatedPerCompany() {
+        final Database db = new Database();
+        final StandardEnvironment env = json("""
+                {"mh":{"3a":{"bootstrap":{"sso":{"providers":{
+                  "a-management-role-in-company-2":{"metadata":"%s","display-name":"A","allowed-domains":"079-boot.test","groups":[{"value":"g","company":"2","roles":"ROLE_DATA, ROLE_MAIN_OPERATOR"}]},
+                  "b-company-role-in-management-company":{"metadata":"%s","display-name":"B","allowed-domains":"079-boot.test","groups":[{"value":"g","company":"1","roles":"ROLE_ADMIN"}]},
+                  "z-main-admin":{"metadata":"%s","display-name":"Z","allowed-domains":"079-boot.test","groups":[{"value":"mh-admins","company":"1","roles":"ROLE_MAIN_ADMIN"}]}
+                }}}}}}
+                """.formatted(base64(ROLES_A.metadataXml()), base64(ROLES_B.metadataXml()), base64(IDENTITY_CENTER.metadataXml())));
+
+        final Map<String, SsoBootstrap.Outcome> outcomes = db.start(env);
+
+        assertEquals(Map.of("a-management-role-in-company-2", SsoBootstrap.Outcome.INVALID,
+                "b-company-role-in-management-company", SsoBootstrap.Outcome.INVALID,
+                "z-main-admin", SsoBootstrap.Outcome.CREATED), outcomes);
+        assertEquals(Set.of(IDENTITY_CENTER.entityId), db.providers.keySet());
     }
 
     @Test

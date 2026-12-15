@@ -202,6 +202,9 @@ public class SsoBootstrap {
             m.groupValue = required(g.value(), "groups[].value", GROUP_VALUE_LENGTH);
             m.companyId = companyOf(g.company());
             m.roles = rolesOf(g.roles());
+            // plan 079, Phase 12: the same roles per company as the management API allows
+            final List<String> refused = SsoAdminService.refusedRoles(m.companyId, m.roles);
+            check(refused.isEmpty(), "groups[].roles: " + SsoAdminService.refusedRolesMessage(m.companyId, refused));
             mappings.add(m);
         }
         return mappings;
@@ -219,7 +222,7 @@ public class SsoBootstrap {
         return id;
     }
 
-    private static String rolesOf(@Nullable String roles) {
+    static String rolesOf(@Nullable String roles) {
         final String normalized = Arrays.stream(required(roles, "groups[].roles", ROLES_LENGTH).split(","))
                 .map(String::strip)
                 .filter(r -> !r.isEmpty())
@@ -262,14 +265,14 @@ public class SsoBootstrap {
                 .collect(Collectors.toSet());
     }
 
-    private static String required(@Nullable String value, String name, int maxLength) {
+    static String required(@Nullable String value, String name, int maxLength) {
         check(value != null && !value.isBlank(), "no " + name);
         final String stripped = value.strip();
         check(stripped.length() <= maxLength, name + " is longer than " + maxLength);
         return stripped;
     }
 
-    private static void check(boolean condition, String message) {
+    static void check(boolean condition, String message) {
         if (!condition) {
             throw new IllegalArgumentException(message);
         }

@@ -99,6 +99,75 @@ public class SsoAutoConfiguration {
         return new SsoSelectionController(ssoSessions);
     }
 
+    /** plan 079, item 14: an audit sink - it sees the refused sign-ins' group values. */
+    @Bean
+    public UnmappedGroups ssoUnmappedGroups() {
+        return new UnmappedGroups();
+    }
+
+    @Bean
+    public SsoAdminService ssoAdminService(SsoProviderRepository ssoProviderRepository, SsoGroupMappingRepository ssoGroupMappingRepository,
+                                           SsoProviderTxService ssoProviderTxService, CompanyService companyService,
+                                           UnmappedGroups ssoUnmappedGroups, SsoAuthenticationMechanism ssoAuthenticationMechanism, Globals globals) {
+        return new SsoAdminService(
+                new SsoAdminService.Store() {
+                    @Override
+                    public List<SsoProvider> providers() {
+                        return ssoProviderRepository.findAllOrdered();
+                    }
+
+                    @Override
+                    public @Nullable SsoProvider provider(long id) {
+                        return ssoProviderRepository.findById(id).orElse(null);
+                    }
+
+                    @Override
+                    public @Nullable SsoProvider providerByEntityId(String entityId) {
+                        return ssoProviderTxService.findByEntityId(entityId);
+                    }
+
+                    @Override
+                    public SsoProvider createProvider(SsoProvider provider) {
+                        return ssoProviderTxService.createWithMappings(provider, List.of());
+                    }
+
+                    @Override
+                    public SsoProvider saveProvider(SsoProvider provider) {
+                        return ssoProviderRepository.save(provider);
+                    }
+
+                    @Override
+                    public List<SsoGroupMapping> mappings(long providerId) {
+                        return ssoGroupMappingRepository.findByProviderId(providerId);
+                    }
+
+                    @Override
+                    public @Nullable SsoGroupMapping mapping(long id) {
+                        return ssoGroupMappingRepository.findById(id).orElse(null);
+                    }
+
+                    @Override
+                    public SsoGroupMapping createMapping(SsoGroupMapping mapping) {
+                        return ssoGroupMappingRepository.save(mapping);
+                    }
+
+                    @Override
+                    public void deleteMapping(long id) {
+                        ssoGroupMappingRepository.deleteById(id);
+                    }
+                },
+                companyUniqueId -> companyService.getCurrentByUniqueId(companyUniqueId) != null,
+                ssoUnmappedGroups,
+                ssoAuthenticationMechanism.registrations()::invalidate,
+                () -> globals.threeALocalEnabled,
+                Clock.systemUTC());
+    }
+
+    @Bean
+    public SsoAdminRestController ssoAdminRestController(SsoAdminService ssoAdminService) {
+        return new SsoAdminRestController(ssoAdminService);
+    }
+
     /** plan 079, item 18: an ordinary bean initialization - the bootstrap runs once, at the Dispatcher's start. */
     @Bean(initMethod = "run")
     public SsoBootstrap ssoBootstrap(Environment environment, SsoProviderTxService ssoProviderTxService, CompanyService companyService,
