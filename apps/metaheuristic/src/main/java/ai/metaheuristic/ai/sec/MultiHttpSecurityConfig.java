@@ -31,8 +31,11 @@ import org.springframework.security.config.annotation.web.configuration.EnableWe
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.AccessDeniedHandler;
+import org.springframework.security.web.access.AccessDeniedHandlerImpl;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
@@ -57,6 +60,7 @@ public class MultiHttpSecurityConfig {
 //    private final CorsConfigurationSource corsConfigurationSource;
     // plan 079: every enabled 3A authentication mechanism - password, SSO, IAM - adds its own authentication to the chain
     private final ObjectProvider<MhAuthenticationMechanism> authenticationMechanisms;
+    private final ThreeAAuditService threeAAuditService;
 
     @SuppressWarnings("MethodMayBeStatic")
     @Bean
@@ -104,6 +108,8 @@ public class MultiHttpSecurityConfig {
                     .anyRequest().denyAll()
             )
             .csrf(AbstractHttpConfigurer::disable)
+            // plan 079: an authenticated caller refused is a 3A event (ACCESS_DENIED); the answer stays the default 403
+            .exceptionHandling((exceptions) -> exceptions.accessDeniedHandler(auditingAccessDeniedHandler(threeAAuditService)))
             .headers((headers) -> headers
                 .contentTypeOptions(withDefaults())
                 .xssProtection(withDefaults())
@@ -118,6 +124,14 @@ public class MultiHttpSecurityConfig {
             http.redirectToHttps(withDefaults());
         }
         return http.build();
+    }
+
+    private static AccessDeniedHandler auditingAccessDeniedHandler(ThreeAAuditService audit) {
+        final AccessDeniedHandler delegate = new AccessDeniedHandlerImpl();
+        return (request, response, accessDeniedException) -> {
+            audit.accessDenied(SecurityContextHolder.getContext().getAuthentication(), request.getMethod(), request.getRequestURI());
+            delegate.handle(request, response, accessDeniedException);
+        };
     }
 
 }

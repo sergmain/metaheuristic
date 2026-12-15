@@ -39,4 +39,10 @@ public class ThreeAConfig {
     public PasswordDispatcherCredentialProvider passwordDispatcherCredentialProvider() {
         return new PasswordDispatcherCredentialProvider();
     }
+
+    /** The audit sink of the local and sso implementations - the log category {@code mh.audit}. */
+    @Bean
+    public LogAuditSink logAuditSink() {
+        return new LogAuditSink();
+    }
 }

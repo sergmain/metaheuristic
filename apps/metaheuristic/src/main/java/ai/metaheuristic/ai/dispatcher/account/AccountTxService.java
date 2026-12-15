@@ -25,6 +25,7 @@ import ai.metaheuristic.ai.dispatcher.repositories.AccountRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.AccountRevisionRepository;
 import ai.metaheuristic.ai.sec.RoleService;
 import ai.metaheuristic.ai.sec.SecConsts;
+import ai.metaheuristic.ai.sec.ThreeAAuditService;
 import ai.metaheuristic.ai.yaml.account.AccountParamsYaml;
 import ai.metaheuristic.ai.yaml.account.AccountParamsYamlUtils;
 import ai.metaheuristic.api.EnumsApi;
@@ -44,6 +45,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
@@ -65,6 +67,7 @@ public class AccountTxService {
     private final AccountRevisionWriter accountRevisionWriter;
     private final PasswordEncoder passwordEncoder;
     private final RoleService roleService;
+    private final ThreeAAuditService threeAAuditService;
 
     @Nullable
     @Transactional(readOnly = true)
@@ -177,7 +180,10 @@ public class AccountTxService {
 
         AccountRevisionWriter.ProfilePayload profile = new AccountRevisionWriter.ProfilePayload(
                 acc.publicName, null, null, null, null, false, null);
-        accountRevisionWriter.create(envelopeDraft, profile);
+        Account created = accountRevisionWriter.create(envelopeDraft, profile);
+        // plan 079: 3A audit
+        threeAAuditService.accountChanged(created.username, created.companyId, created.id, "created",
+                Map.of("roles", roles==null ? "" : roles, "managedBy", manager.name()));
         return OperationStatusRest.OPERATION_STATUS_OK;
     }
 
@@ -214,8 +220,14 @@ public class AccountTxService {
         if (a == null || !Objects.equals(a.companyId, companyUniqueId)) {
             return new OperationStatusRest(EnumsApi.OperationStatus.ERROR,"235.060 account wasn't found, accountId: " + accountId);
         }
+        // plan 079: read before the write - the write may change this very managed entity
+        final boolean wasEnabled = a.enabled;
         // IS_ENABLED lives on the envelope (Spring-Security primitive) — envelope-only write.
         accountRevisionWriter.updateEnabled(accountId, enabled);
+        if (wasEnabled != enabled) {
+            // plan 079: 3A audit - the form changes the public name too, which is not a 3A event
+            threeAAuditService.accountChanged(a.username, a.companyId, a.id, enabled ? "enabled" : "disabled", Map.of());
+        }
         // PUBLIC_NAME lives on the satellite — new revision carrying current fields with new publicName.
         AccountRevision currentHead = a.headRevisionId == null
                 ? null
@@ -239,6 +251,8 @@ public class AccountTxService {
         }
         // PASSWORD is an envelope-resident Spring-Security primitive.
         accountRevisionWriter.updatePassword(accountId, passwordEncoder.encode(password));
+        // plan 079: 3A audit
+        threeAAuditService.accountChanged(a.username, a.companyId, a.id, "password", Map.of());
 
         return new OperationStatusRest(EnumsApi.OperationStatus.OK,"The password was changed successfully", "");
     }
@@ -270,6 +284,8 @@ public class AccountTxService {
 
         // ROLES lives on the envelope.
         accountRevisionWriter.updateRoles(accountId, str);
+        // plan 079: 3A audit
+        threeAAuditService.accountChanged(account.username, account.companyId, account.id, "roles", Map.of("roles", str));
         return new OperationStatusRest(EnumsApi.OperationStatus.OK,"The data of account was changed successfully", "");
     }
 
@@ -304,6 +320,8 @@ public class AccountTxService {
 
         // ROLES lives on the envelope.
         accountRevisionWriter.updateRoles(accountId, String.join(", ", newRoles));
+        // plan 079: 3A audit
+        threeAAuditService.accountChanged(account.username, account.companyId, account.id, "roles", Map.of("roles", String.join(", ", newRoles)));
         return new OperationStatusRest(EnumsApi.OperationStatus.OK, "Role " + role + " was changed successfully", "");
     }
 
@@ -358,6 +376,8 @@ public class AccountTxService {
 
         // accountRoles mutations write through to the envelope's `roles` field via the AccountRoles setter lambda.
         accountRevisionWriter.updateRoles(accountId, account.accountRoles.asString());
+        // plan 079: 3A audit
+        threeAAuditService.accountChanged(account.username, account.companyId, account.id, "roles", Map.of("roles", account.accountRoles.asString()));
         return new OperationStatusRest(EnumsApi.OperationStatus.OK, "Role "+role+" was changed successfully", "");
     }
 
@@ -374,6 +394,8 @@ public class AccountTxService {
 
         // PASSWORD is an envelope-resident Spring-Security primitive.
         accountRevisionWriter.updatePassword(a.id, passwordEncoder.encode(newPassword));
+        // plan 079: 3A audit
+        threeAAuditService.accountChanged(a.username, a.companyId, a.id, "password", Map.of());
 
         return new OperationStatusRest(EnumsApi.OperationStatus.OK,"The password was changed successfully", "");
     }
