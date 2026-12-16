@@ -140,6 +140,18 @@
                     </annotationProcessorPaths>
                 </configuration>
             </plugin>
+            <!-- plan 079, Phase 19: the test helpers (TestIdp, TestDispatcherData) for mh-aws's Identity Center test -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>test-jar</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
         </plugins>
     </build>
 

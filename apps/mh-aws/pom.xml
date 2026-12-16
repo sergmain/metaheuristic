@@ -138,6 +138,27 @@
             <scope>provided</scope>
         </dependency>
 
+        <!-- plan 079, Phase 19: people sign in through mh-3a-sso unchanged, Identity Center being one SAML 2.0 provider;
+             the test proves it with an Identity Center style assertion, using mh-3a-sso's test helpers -->
+        <dependency>
+            <groupId>ai.metaheuristic</groupId>
+            <artifactId>mh-3a-sso</artifactId>
+            <version>8.1.1</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>ai.metaheuristic</groupId>
+            <artifactId>mh-3a-sso</artifactId>
+            <version>8.1.1</version>
+            <type>test-jar</type>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+
         <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>
@@ -171,5 +192,17 @@
             </plugin>
         </plugins>
     </build>
+
+    <repositories>
+        <!-- OpenSAML, which mh-3a-sso's Spring Security SAML 2.0 support depends on, is not published to Maven Central -->
+        <repository>
+            <id>shibboleth-releases</id>
+            <name>Shibboleth Releases Repository</name>
+            <url>https://build.shibboleth.net/maven/releases</url>
+            <snapshots>
+                <enabled>false</enabled>
+            </snapshots>
+        </repository>
+    </repositories>
 
 </project>
