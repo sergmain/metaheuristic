@@ -80,6 +80,15 @@
         <dependency>
             <groupId>software.amazon.awssdk</groupId>
             <artifactId>licensemanager</artifactId>
+            <exclusions>
+                <!-- plan 079, Phase 23: LicenseManagerClient is the synchronous client - the asynchronous one's Netty is
+                     unused, and netty-handler embeds a PEM private key (its TLS probe) that the AWS jar's no-secret
+                     check would carry; the same exclusion as s3's -->
+                <exclusion>
+                    <groupId>software.amazon.awssdk</groupId>
+                    <artifactId>netty-nio-client</artifactId>
+                </exclusion>
+            </exclusions>
         </dependency>
 
         <!-- AWS SDK v2 - S3 client only (no extra modules) -->

@@ -60,6 +60,17 @@
             <artifactId>mh-aws</artifactId>
             <version>8.1.1</version>
         </dependency>
+
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.junit.platform</groupId>
+            <artifactId>junit-platform-launcher</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>
@@ -110,6 +121,37 @@
                 <configuration>
                     <mainClass>ai.metaheuristic.ai.MetaheuristicAwsApplication</mainClass>
                 </configuration>
+            </plugin>
+
+            <!-- plan 079, Phase 23: the no-secret check scans the built jar, so it runs at verify, after the repackaging -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <excludes>
+                        <exclude>**/AwsJarNoSecretTest.java</exclude>
+                    </excludes>
+                </configuration>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-failsafe-plugin</artifactId>
+                <configuration>
+                    <includes>
+                        <include>**/AwsJarNoSecretTest.java</include>
+                    </includes>
+                    <systemPropertyVariables>
+                        <mh.aws.jar>${project.build.directory}/${project.build.finalName}.jar</mh.aws.jar>
+                    </systemPropertyVariables>
+                </configuration>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>integration-test</goal>
+                            <goal>verify</goal>
+                        </goals>
+                    </execution>
+                </executions>
             </plugin>
         </plugins>
     </build>
