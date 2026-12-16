@@ -17,6 +17,7 @@
 package ai.metaheuristic.ai.sec;
 
 import ai.metaheuristic.ai.Globals;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -30,6 +31,15 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 public class ThreeAConfig {
 
+    /**
+     * plan 079, Phase 21: the audit sink of an assembly - {@value #AUDIT_SINK_LOG} (the default: the log category
+     * {@code mh.audit}) or {@value #AUDIT_SINK_JSON_STDOUT} (one JSON line per event on stdout, {@code mh-aws}; the AWS
+     * assembly's). One sink, so an event is never recorded twice.
+     */
+    public static final String AUDIT_SINK = "mh.3a.audit.sink";
+    public static final String AUDIT_SINK_LOG = "log";
+    public static final String AUDIT_SINK_JSON_STDOUT = "json-stdout";
+
     @Bean
     public LocalAuthenticationMechanism localAuthenticationMechanism(Globals globals) {
         return new LocalAuthenticationMechanism(globals);
@@ -42,6 +52,7 @@ public class ThreeAConfig {
 
     /** The audit sink of the local and sso implementations - the log category {@code mh.audit}. */
     @Bean
+    @ConditionalOnProperty(name = AUDIT_SINK, havingValue = AUDIT_SINK_LOG, matchIfMissing = true)
     public LogAuditSink logAuditSink() {
         return new LogAuditSink();
     }
