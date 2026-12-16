@@ -21,8 +21,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
-import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
-import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider;
 import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
@@ -63,11 +62,11 @@ public class S3StorageConfig {
         log.info("Building S3Client: region={}, bucket={}, endpointOverride='{}', pathStyle={}",
                 props.getRegion(), props.getBucket(), props.getEndpointOverride(), props.isPathStyleAccess());
 
-        var credentials = AwsBasicCredentials.create(props.getAccessKey(), props.getSecretKey());
-
+        // plan 079, Phase 17: no key in MH's configuration - the AWS default credentials chain (the ECS task role on AWS;
+        // the environment or the AWS profile elsewhere, MinIO / LocalStack included)
         var builder = S3Client.builder()
                 .region(Region.of(props.getRegion()))
-                .credentialsProvider(StaticCredentialsProvider.create(credentials))
+                .credentialsProvider(DefaultCredentialsProvider.create())
                 .httpClient(UrlConnectionHttpClient.builder().build())
                 .serviceConfiguration(S3Configuration.builder()
                         .pathStyleAccessEnabled(props.isPathStyleAccess())

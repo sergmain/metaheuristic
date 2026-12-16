@@ -41,8 +41,7 @@ public class S3StorageProperties {
     private String region = "us-east-1";
 
     /** Static creds for MVP. In real deployment switch to DefaultCredentialsProvider chain. */
-    private String accessKey = "FAKE_ACCESS_KEY";
-    private String secretKey = "FAKE_SECRET_KEY";
+    // plan 079, Phase 17: switched - the credentials come from the AWS default credentials chain, never from here
 
     /**
      * Optional endpoint override - lets the same code talk to MinIO/LocalStack in dev
