@@ -149,6 +149,22 @@ public class SsoSamlSignInTest {
         assertNotNull(storedRequest(request.getSession(false)), "PHASE #9: the sent AuthnRequest waits in the browser's session");
     }
 
+    /** Phase 13: Keycloak's realm metadata says WantAuthnRequestsSigned="true"; MH holds no signing key of its own. */
+    @Test
+    public void test_signInStartWhenTheProviderAsksForSignedRequests() throws Exception {
+        final Dispatcher d = new Dispatcher().provider(13, IDP_ONE, "079.test", true);
+        d.rows.get(13L).metadataXml = IDP_ONE.metadataXml(true);
+        final MockHttpServletRequest request = request("GET", "/saml2/authenticate/13");
+        final MockHttpServletResponse response = new MockHttpServletResponse();
+
+        assertFalse(d.run(request, response), "PHASE #13: the sign-in start answers itself");
+        assertEquals(302, response.getStatus());
+        final String location = response.getRedirectedUrl();
+        assertNotNull(location);
+        assertTrue(location.startsWith(IDP_ONE.ssoServiceLocation() + "?SAMLRequest="), location);
+        assertFalse(location.contains("Signature="), () -> "PHASE #13: MH has no signing key - the request goes unsigned: " + location);
+    }
+
     @Test
     public void test_signInStartOfADisabledOrUnknownProviderIsLeftToTheChain() throws Exception {
         final Dispatcher d = new Dispatcher().provider(12, IDP_ONE, "079.test", false);

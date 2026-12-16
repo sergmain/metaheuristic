@@ -42,6 +42,11 @@ import static java.nio.charset.StandardCharsets.UTF_8;
  * <p>A row whose metadata can't be parsed, or names another entity than the row's ENTITY_ID, has no registration:
  * its sign-in is refused and an error line says why.
  *
+ * <p>plan 079, Phase 13: MH holds no signing key of a service provider, so its AuthnRequests go unsigned even when the
+ * provider's metadata says {@code WantAuthnRequestsSigned="true"} (Keycloak's realm metadata always does, whatever its
+ * clients require) - a warning line says so; the provider must accept unsigned requests from MH. The assertions MH
+ * accepts are signed by the provider all the same.
+ *
  * <p>Error code prefix: {@code 01.792.} (unique to this class).
  */
 @Slf4j
@@ -120,6 +125,14 @@ public class DbRelyingPartyRegistrationRepository implements RelyingPartyRegistr
                     provider.id, metadataEntityId, provider.entityId);
             return null;
         }
-        return registration;
+        if (!registration.getAssertingPartyMetadata().getWantAuthnRequestsSigned()) {
+            return registration;
+        }
+        log.warn("01.792.030 the metadata of SSO provider #{} ({}) asks for signed AuthnRequests; MH holds no signing key of a "
+                 + "service provider and sends them unsigned - the provider must accept unsigned requests from MH "
+                 + "(Keycloak: the client's 'Client signature required' off)", provider.id, provider.entityId);
+        return registration.mutate()
+                .assertingPartyMetadata(a -> a.wantAuthnRequestsSigned(false))
+                .build();
     }
 }

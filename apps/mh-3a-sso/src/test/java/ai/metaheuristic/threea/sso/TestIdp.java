@@ -112,10 +112,15 @@ final class TestIdp {
     }
 
     String metadataXml() {
+        return metadataXml(false);
+    }
+
+    /** Phase 13: Keycloak's realm metadata says WantAuthnRequestsSigned="true", whatever its clients require. */
+    String metadataXml(boolean wantAuthnRequestsSigned) {
         try {
             return """
                     <md:EntityDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata" entityID="%s">
-                      <md:IDPSSODescriptor WantAuthnRequestsSigned="false" protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol">
+                      <md:IDPSSODescriptor WantAuthnRequestsSigned="%s" protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol">
                         <md:KeyDescriptor use="signing">
                           <ds:KeyInfo xmlns:ds="http://www.w3.org/2000/09/xmldsig#">
                             <ds:X509Data><ds:X509Certificate>%s</ds:X509Certificate></ds:X509Data>
@@ -125,7 +130,7 @@ final class TestIdp {
                         <md:SingleSignOnService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect" Location="%s"/>
                       </md:IDPSSODescriptor>
                     </md:EntityDescriptor>
-                    """.formatted(entityId, Base64.getEncoder().encodeToString(certificate.getEncoded()), ssoServiceLocation());
+                    """.formatted(entityId, wantAuthnRequestsSigned, Base64.getEncoder().encodeToString(certificate.getEncoded()), ssoServiceLocation());
         }
         catch (Exception e) {
             throw new IllegalStateException(e);
