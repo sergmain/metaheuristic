@@ -19,9 +19,11 @@ package ai.metaheuristic.ai.sec;
 import ai.metaheuristic.ai.MhComplexTestConfig;
 import ai.metaheuristic.ai.MhSharedItTest;
 import ai.metaheuristic.ai.dispatcher.beans.Account;
+import ai.metaheuristic.ai.dispatcher.beans.IamRoleMapping;
 import ai.metaheuristic.ai.dispatcher.beans.SsoGroupMapping;
 import ai.metaheuristic.ai.dispatcher.beans.SsoProvider;
 import ai.metaheuristic.ai.dispatcher.repositories.AccountRepository;
+import ai.metaheuristic.ai.dispatcher.repositories.IamRoleMappingRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.SsoGroupMappingRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.SsoProviderRepository;
 import ai.metaheuristic.api.EnumsApi;
@@ -66,6 +68,7 @@ public class ThreeASchemaTest extends MhSharedItTest {
     @Autowired private AccountRepository accountRepository;
     @Autowired private SsoProviderRepository ssoProviderRepository;
     @Autowired private SsoGroupMappingRepository ssoGroupMappingRepository;
+    @Autowired private IamRoleMappingRepository iamRoleMappingRepository;
     @Autowired private JdbcTemplate jdbcTemplate;
 
     // ---------------------------------------------------------------------------------------------------------
@@ -301,8 +304,58 @@ public class ThreeASchemaTest extends MhSharedItTest {
     }
 
     // ---------------------------------------------------------------------------------------------------------
+    // MH_IAM_ROLE_MAPPING (Phase 20)
+    // ---------------------------------------------------------------------------------------------------------
+
+    @Test
+    public void test_iamRoleMappingRoundTripAndLookupByRoleArn() {
+        final List<Long> ids = new ArrayList<>();
+        try {
+            final String processors = "arn:aws:iam::079000000020:role/mh-processor-20";
+            final IamRoleMapping m1 = iamRoleMappingRepository.save(iamMapping(processors, 79_020_001L, "ROLE_SERVER_REST_ACCESS, ROLE_ASSET_REST_ACCESS"));
+            ids.add(m1.id);
+            final IamRoleMapping m2 = iamRoleMappingRepository.save(iamMapping(processors, 79_020_002L, "ROLE_DATA"));
+            ids.add(m2.id);
+            ids.add(iamRoleMappingRepository.save(iamMapping("arn:aws:iam::079000000020:role/mh-admin-20", 79_020_001L, "ROLE_MAIN_ADMIN")).id);
+
+            final List<IamRoleMapping> found = iamRoleMappingRepository.findByRoleArn(processors);
+            assertEquals(List.of(m1.id, m2.id), found.stream().map(m -> m.id).toList(), "PHASE #20: every company of the role, in id order");
+            assertEquals("ROLE_SERVER_REST_ACCESS, ROLE_ASSET_REST_ACCESS", found.getFirst().roles);
+            assertEquals(79_020_001L, found.getFirst().companyId);
+            assertTrue(iamRoleMappingRepository.findByRoleArn("arn:aws:iam::079000000020:role/unknown").isEmpty());
+        }
+        finally {
+            ids.forEach(iamRoleMappingRepository::deleteById);
+        }
+    }
+
+    @Test
+    public void test_iamRoleMappingIsUniquePerRoleAndCompany() {
+        final List<Long> ids = new ArrayList<>();
+        try {
+            ids.add(iamRoleMappingRepository.save(iamMapping("arn:aws:iam::079000000021:role/r-21", 79_021_001L, "ROLE_DATA")).id);
+
+            assertThrows(DataIntegrityViolationException.class,
+                    () -> iamRoleMappingRepository.save(iamMapping("arn:aws:iam::079000000021:role/r-21", 79_021_001L, "ROLE_ADMIN")),
+                    "PHASE #20: one mapping per (role ARN, company)");
+        }
+        finally {
+            ids.forEach(iamRoleMappingRepository::deleteById);
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------------------
     // helpers
     // ---------------------------------------------------------------------------------------------------------
+
+    private static IamRoleMapping iamMapping(String roleArn, long companyUniqueId, String roles) {
+        final IamRoleMapping m = new IamRoleMapping();
+        m.roleArn = roleArn;
+        m.companyId = companyUniqueId;
+        m.roles = roles;
+        m.createdOn = 1_765_000_000_000L;
+        return m;
+    }
 
     private static Account account(String username, @Nullable String password, long companyUniqueId,
                                    @Nullable String extSubject, @Nullable Long extProviderId, EnumsApi.@Nullable RoleManager managedBy) {

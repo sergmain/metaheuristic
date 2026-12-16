@@ -22,6 +22,9 @@
 -- EXT_SUBJECT + COMPANY_ID) and the SSO tables MH_SSO_PROVIDER, MH_SSO_GROUP_MAPPING. Additive; a PostgreSQL database is
 -- brought here once by java/legal/sql/update-postgresql/sql-026-26-12-15.sql (doc-processing-angular).
 
+-- Plan 079, Phase 20: MH_IAM_ROLE_MAPPING - an IAM role -> (company, roles) for machines on AWS. Additive; a PostgreSQL
+-- database is brought here once by java/legal/sql/update-postgresql/sql-027-26-12-15.sql (doc-processing-angular).
+
 
 -- !!!!! names of tables must be in lower case !!!!!!
 
@@ -251,6 +254,18 @@ create table mh_sso_group_mapping
     CREATED_ON          bigint         NOT NULL
 );
 CREATE UNIQUE INDEX mh_sso_group_mapping_unq_idx ON mh_sso_group_mapping (PROVIDER_ID, GROUP_VALUE, COMPANY_ID);
+
+-- plan 079: an IAM role, as STS's GetCallerIdentity names it once normalized -> (MH company UNIQUE_ID, roles)
+create table mh_iam_role_mapping
+(
+    ID                  INT UNSIGNED   NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    VERSION             INT UNSIGNED   NOT NULL,
+    ROLE_ARN            varchar(512)   NOT NULL,   -- arn:aws:iam::<account>:role/<name>
+    COMPANY_ID          INT UNSIGNED   NOT NULL,   -- mh_company.UNIQUE_ID
+    ROLES               varchar(250)   NOT NULL,
+    CREATED_ON          bigint         NOT NULL
+);
+CREATE UNIQUE INDEX mh_iam_role_mapping_unq_idx ON mh_iam_role_mapping (ROLE_ARN, COMPANY_ID);
 
 CREATE TABLE mh_processor
 (

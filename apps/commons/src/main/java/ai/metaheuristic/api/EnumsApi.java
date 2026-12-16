@@ -636,7 +636,8 @@ public class EnumsApi {
         }
     }
 
-    public enum AuthType { basic, token }
+    // plan 079, item 20: iam - a Processor on AWS signs in with its task's IAM role, no secret in its configuration
+    public enum AuthType { basic, token, iam }
 
     public enum HttpMethodType { get, post }
 

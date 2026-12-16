@@ -241,18 +241,13 @@ public class SsoAdminService {
 
     /** The roles a mapping may give in a company - see the class comment. */
     public static List<String> allowedRoles(long companyUniqueId) {
-        return Consts.MANAGEMENT_COMPANY_ID.equals(companyUniqueId)
-                ? Stream.concat(Stream.of(SecConsts.ROLE_MAIN_ADMIN), SecConsts.MANAGEMENT_COMPANY_POSSIBLE_ROLES.stream()).toList()
-                : SecConsts.POSSIBLE_ROLES;
+        // plan 079, Phase 20: the rule moved to srv, the IAM role mapping of mh-aws follows it too
+        return SecConsts.mappableRoles(companyUniqueId);
     }
 
     /** The roles of a comma-separated list a mapping may not give in the company - empty when all are allowed. */
     static List<String> refusedRoles(long companyUniqueId, String roles) {
-        final List<String> allowed = allowedRoles(companyUniqueId);
-        return Arrays.stream(roles.split(","))
-                .map(String::strip)
-                .filter(r -> !r.isEmpty() && !allowed.contains(r))
-                .toList();
+        return SecConsts.refusedMappableRoles(companyUniqueId, roles);
     }
 
     static String refusedRolesMessage(long companyUniqueId, List<String> refused) {

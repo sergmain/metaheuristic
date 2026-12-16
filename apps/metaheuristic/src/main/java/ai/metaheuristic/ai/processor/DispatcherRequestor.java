@@ -115,6 +115,7 @@ public class DispatcherRequestor implements ShutdownInterface {
                 dispatcherWsUrl,
                 dispatcher.dispatcherLookup.getRestUsername(),
                 dispatcher.dispatcherLookup.getRestPassword(),
+                dispatcher::authHeader,
                 this::consumeDispatcherEvent);
             wsInfra.runInfra();
         }

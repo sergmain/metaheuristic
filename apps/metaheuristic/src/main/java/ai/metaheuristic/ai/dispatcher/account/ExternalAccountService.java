@@ -16,8 +16,10 @@
 
 package ai.metaheuristic.ai.dispatcher.account;
 
+import ai.metaheuristic.ai.Consts;
 import ai.metaheuristic.ai.dispatcher.beans.Account;
 import ai.metaheuristic.ai.dispatcher.repositories.AccountRepository;
+import ai.metaheuristic.ai.sec.SecConsts;
 import ai.metaheuristic.ai.sec.ThreeAAuditService;
 import ai.metaheuristic.api.EnumsApi;
 import ai.metaheuristic.threea.spi.MhAuditEvent;
@@ -124,6 +126,35 @@ public class ExternalAccountService {
         threeAAuditService.record(new MhAuditEvent(MhAuditEventType.ACCOUNT_PROVISIONED, Instant.now(), mechanism.name(), subject,
                 companyUniqueId, created.id, Map.of("username", created.username, "roles", roles)));
         return created;
+    }
+
+    /**
+     * The principal of a request an external mechanism authenticated: a copy of the account row - never the cached
+     * entity - holding the roles of the mapping the subject signed in through (an SSO group's, an IAM role's), under the
+     * rule a password account follows too: {@code ROLE_SERVER_REST_ACCESS} only in the management company.
+     */
+    public static Account principalOf(Account row, String roles) {
+        final Account p = new Account();
+        p.id = row.id;
+        p.version = row.version;
+        p.companyId = row.companyId;
+        p.username = row.username;
+        p.password = null;
+        p.accountNonExpired = row.accountNonExpired;
+        p.accountNonLocked = row.accountNonLocked;
+        p.credentialsNonExpired = row.credentialsNonExpired;
+        p.enabled = row.enabled;
+        p.createdOn = row.createdOn;
+        p.roles = roles;
+        p.managedBy = row.managedBy;
+        p.extSubject = row.extSubject;
+        p.extProviderId = row.extProviderId;
+        p.deleted = row.deleted;
+        p.headRevisionId = row.headRevisionId;
+        if (!Consts.MANAGEMENT_COMPANY_ID.equals(p.companyId) && p.accountRoles.hasRole(SecConsts.ROLE_SERVER_REST_ACCESS)) {
+            p.accountRoles.removeRole(SecConsts.ROLE_SERVER_REST_ACCESS);
+        }
+        return p;
     }
 
     /** The subject as the account's public name - shortened to fit PUBLIC_NAME, the full subject being EXT_SUBJECT's. */
