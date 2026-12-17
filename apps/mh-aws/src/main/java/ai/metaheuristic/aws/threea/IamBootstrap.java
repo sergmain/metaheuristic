@@ -27,9 +27,11 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.TreeMap;
 import java.util.function.Consumer;
 import java.util.function.LongPredicate;
 import java.util.function.Supplier;
@@ -82,17 +84,15 @@ public class IamBootstrap {
         runWith(properties.get());
     }
 
-    /** Every role of the bootstrap values, in their order. */
-    public List<Outcome> runWith(IamBootstrapProperties values) {
-        final List<IamBootstrapProperties.Role> roles = values.roles() == null ? List.of() : values.roles();
-        final List<Outcome> outcomes = new ArrayList<>();
-        for (int i = 0; i < roles.size(); i++) {
-            outcomes.add(bootstrap(i, roles.get(i)));
-        }
+    /** Every role of the bootstrap values, in the order of their names - 2026-12-17: named entries, see {@link IamBootstrapProperties}. */
+    public Map<String, Outcome> runWith(IamBootstrapProperties values) {
+        final Map<String, Outcome> outcomes = new LinkedHashMap<>();
+        new TreeMap<>(values.roles() == null ? Map.<String, IamBootstrapProperties.Role>of() : values.roles())
+                .forEach((name, role) -> outcomes.put(name, bootstrap(name, role)));
         return outcomes;
     }
 
-    Outcome bootstrap(int index, IamBootstrapProperties.@Nullable Role spec) {
+    Outcome bootstrap(String name, IamBootstrapProperties.@Nullable Role spec) {
         try {
             if (spec == null) {
                 throw new IllegalArgumentException("no values");
@@ -105,8 +105,8 @@ public class IamBootstrap {
                     .filter(m -> Objects.equals(m.companyId, mapping.companyId)).findFirst().orElse(null);
             if (existing != null) {
                 if (!Objects.equals(existing.roles, mapping.roles)) {
-                    log.warn("05.103.030 IAM role mapping #{} ({} -> company {}) in the database has the roles '{}', the bootstrap's roles[{}] '{}' - the database is kept",
-                            existing.id, existing.roleArn, existing.companyId, existing.roles, index, mapping.roles);
+                    log.warn("05.103.030 IAM role mapping #{} ({} -> company {}) in the database has the roles '{}', the bootstrap's roles.{} '{}' - the database is kept",
+                            existing.id, existing.roleArn, existing.companyId, existing.roles, name, mapping.roles);
                 }
                 log.info("05.103.040 IAM role {} -> company {} is in the database as #{} - left as it is", mapping.roleArn, mapping.companyId, existing.id);
                 return Outcome.EXISTS;
@@ -114,16 +114,16 @@ public class IamBootstrap {
             mapping.createdOn = clock.millis();
             final IamRoleMapping created = store.create(mapping);
             audit.accept(new MhAuditEvent(MhAuditEventType.SSO_BOOTSTRAPPED, Instant.now(clock), IamAuthenticationMechanism.CODE, created.roleArn,
-                    created.companyId, null, Map.of("index", String.valueOf(index), "mapping", String.valueOf(created.id), "roles", created.roles)));
+                    created.companyId, null, Map.of("key", name, "mapping", String.valueOf(created.id), "roles", created.roles)));
             log.info("05.103.050 IAM role {} bootstrapped as #{}: company {}, roles {}", created.roleArn, created.id, created.companyId, created.roles);
             return Outcome.CREATED;
         }
         catch (IllegalArgumentException e) {
-            log.error("05.103.010 the bootstrap's IAM role roles[{}] isn't valid, nothing is stored for it: {}", index, e.getMessage());
+            log.error("05.103.010 the bootstrap's IAM role roles.{} isn't valid, nothing is stored for it: {}", name, e.getMessage());
             return Outcome.INVALID;
         }
         catch (RuntimeException e) {
-            log.error("05.103.020 the bootstrap's IAM role roles[{}] couldn't be stored: {}", index, e.toString());
+            log.error("05.103.020 the bootstrap's IAM role roles.{} couldn't be stored: {}", name, e.toString());
             return Outcome.FAILED;
         }
     }

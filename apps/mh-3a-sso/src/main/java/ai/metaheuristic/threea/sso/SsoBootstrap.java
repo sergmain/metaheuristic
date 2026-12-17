@@ -194,10 +194,12 @@ public class SsoBootstrap {
         }
     }
 
-    private List<SsoGroupMapping> mappingsOf(@Nullable List<SsoBootstrapProperties.Group> groups) {
+    /** The groups in the order of their names - 2026-12-17: named entries, see {@link SsoBootstrapProperties}. */
+    private List<SsoGroupMapping> mappingsOf(@Nullable Map<String, SsoBootstrapProperties.Group> groups) {
         final List<SsoGroupMapping> mappings = new ArrayList<>();
-        for (SsoBootstrapProperties.@Nullable Group g : groups == null ? List.<SsoBootstrapProperties.Group>of() : groups) {
-            check(g != null, "a group without values");
+        for (Map.Entry<String, SsoBootstrapProperties.Group> entry : new TreeMap<>(groups == null ? Map.<String, SsoBootstrapProperties.Group>of() : groups).entrySet()) {
+            final SsoBootstrapProperties.@Nullable Group g = entry.getValue();
+            check(g != null, "the group '" + entry.getKey() + "' has no values");
             final SsoGroupMapping m = new SsoGroupMapping();
             m.groupValue = required(g.value(), "groups[].value", GROUP_VALUE_LENGTH);
             m.companyId = companyOf(g.company());

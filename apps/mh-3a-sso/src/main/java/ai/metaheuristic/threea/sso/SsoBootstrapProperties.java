@@ -30,7 +30,12 @@ import java.util.Map;
  * mh.3a.bootstrap.sso.providers.&lt;key&gt;.display-name
  * mh.3a.bootstrap.sso.providers.&lt;key&gt;.allowed-domains   comma-separated
  * mh.3a.bootstrap.sso.providers.&lt;key&gt;.groups[i].value / .company / .roles
+ * mh.3a.bootstrap.sso.providers.&lt;key&gt;.groups.&lt;name&gt;.value / .company / .roles
  * </pre>
+ * Since 2026-12-17 the groups are named entries, as the providers are ({@code ..._GROUPS_ADMINS_VALUE}): a deployment
+ * template may leave any of them out. A list with a gap stopped the Dispatcher's start, and a group under a name was
+ * dropped without a word. An index is still read - as the name {@code "0"}, {@code "1"}, ... - so a JSON array of
+ * groups binds as before.
  * from wherever Spring reads properties: environment variables
  * ({@code MH_3A_BOOTSTRAP_SSO_PROVIDERS_<KEY>_METADATA}, ...), {@code SPRING_APPLICATION_JSON}, a configuration tree.
  * Every value is bound as text, so a value of the wrong kind never stops the binding: {@link SsoBootstrap} checks each
@@ -41,7 +46,7 @@ public record SsoBootstrapProperties(@Nullable Map<String, Provider> providers) 
     public static final String PREFIX = "mh.3a.bootstrap.sso";
 
     public record Provider(@Nullable String metadata, @Nullable String displayName, @Nullable String allowedDomains,
-                           @Nullable List<Group> groups) {}
+                           @Nullable Map<String, Group> groups) {}
 
     public record Group(@Nullable String value, @Nullable String company, @Nullable String roles) {}
 

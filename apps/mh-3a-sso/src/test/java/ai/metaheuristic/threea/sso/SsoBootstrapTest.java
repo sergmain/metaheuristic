@@ -29,6 +29,7 @@ import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.SpringApplication;
+import org.springframework.boot.context.properties.bind.BindException;
 import org.springframework.boot.support.SpringApplicationJsonEnvironmentPostProcessor;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.StandardEnvironment;
@@ -241,6 +242,28 @@ public class SsoBootstrapTest {
 
         assertEquals("mh-admins", db.mappings.getFirst().groupValue);
         assertEquals(KEYCLOAK.metadataXml().strip(), db.providers.get(KEYCLOAK.entityId).metadataXml, "PHASE #11: XML given inline");
+    }
+
+    /**
+     * plan 079, 2026-12-17 - a provider's groups are named entries, as the providers themselves are: a deployment template
+     * may leave any of them out without leaving a gap. A list with a gap, or an entry under a name, stopped the binding
+     * and with it the Dispatcher's start (the template 13 redeploy of 2026-12-17 rolled back on it).
+     */
+    @Test
+    public void test_aNamedGroupFromEnvironmentVariablesIsBootstrapped() {
+        final StandardEnvironment env = new StandardEnvironment();
+        env.getPropertySources().addFirst(new SystemEnvironmentPropertySource("test-systemEnvironment", Map.of(
+                "MH_3A_BOOTSTRAP_SSO_PROVIDERS_KEYCLOAK_METADATA", KEYCLOAK.metadataXml(),
+                "MH_3A_BOOTSTRAP_SSO_PROVIDERS_KEYCLOAK_DISPLAYNAME", "Keycloak",
+                "MH_3A_BOOTSTRAP_SSO_PROVIDERS_KEYCLOAK_ALLOWEDDOMAINS", "079-boot.test",
+                "MH_3A_BOOTSTRAP_SSO_PROVIDERS_KEYCLOAK_GROUPS_ADMINS_VALUE", "mh-admins",
+                "MH_3A_BOOTSTRAP_SSO_PROVIDERS_KEYCLOAK_GROUPS_ADMINS_COMPANY", "1",
+                "MH_3A_BOOTSTRAP_SSO_PROVIDERS_KEYCLOAK_GROUPS_ADMINS_ROLES", "ROLE_MAIN_ADMIN")));
+
+        final Database db = new Database();
+        assertEquals(Map.of("keycloak", SsoBootstrap.Outcome.CREATED), db.start(env));
+        assertEquals(List.of("mh-admins|1|ROLE_MAIN_ADMIN"), db.mappings.stream().map(m -> m.groupValue + "|" + m.companyId + "|" + m.roles).toList(),
+                "a group under a name is bootstrapped (CT Green-1 pinned that it was dropped without a word)");
     }
 
     @Test
