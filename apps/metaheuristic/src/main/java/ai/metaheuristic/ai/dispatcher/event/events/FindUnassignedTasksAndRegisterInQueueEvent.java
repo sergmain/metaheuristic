@@ -25,6 +25,19 @@ import ai.metaheuristic.commons.utils.threads.EventWithId;
  */
 public class FindUnassignedTasksAndRegisterInQueueEvent implements EventWithId<Long> {
 
+    // true - the scan registers only Tasks with an internal Function; an external Task isn't registered, it waits for
+    // a Processor. Set by ExecContextTaskAssigningTopLevelService.handleEvaluateProviderEvent while no Processor has
+    // sent a keep-alive since the Dispatcher's start
+    public final boolean internalOnly;
+
+    public FindUnassignedTasksAndRegisterInQueueEvent() {
+        this(false);
+    }
+
+    public FindUnassignedTasksAndRegisterInQueueEvent(boolean internalOnly) {
+        this.internalOnly = internalOnly;
+    }
+
     @Override
     public Long getId() {
         return 1L;
