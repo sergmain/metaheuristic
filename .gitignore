@@ -38,6 +38,8 @@ aiai-home
 config
 # plan 079: the self-hosted assembly's defaults - classpath:/config/application.properties - are source, not local config
 !apps/metaheuristic-cli/src/main/resources/config
+# plan 079, 2026-12-17: the evaluation assembly's defaults, likewise
+!apps/metaheuristic-aws-eval/src/main/resources/config
 work
 aa
 aa?

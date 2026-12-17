@@ -36,8 +36,10 @@
         <module>apps/metaheuristic</module>
         <module>apps/mh-3a-sso</module>
         <module>apps/mh-aws</module>
+        <module>apps/mh-3a-sso-emulator</module>
         <module>apps/metaheuristic-cli</module>
         <module>apps/metaheuristic-aws</module>
+        <module>apps/metaheuristic-aws-eval</module>
         <module>apps/package-bundle</module>
         <module>apps/gen-keys</module>
         <module>apps/encrypt-password</module>

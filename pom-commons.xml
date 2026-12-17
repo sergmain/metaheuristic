@@ -37,6 +37,7 @@
         <module>apps/metaheuristic</module>
         <module>apps/mh-3a-sso</module>
         <module>apps/mh-aws</module>
+        <module>apps/mh-3a-sso-emulator</module>
     </modules>
 
 </project>
