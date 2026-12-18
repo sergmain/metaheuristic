@@ -124,13 +124,6 @@ public class MultiTenantedQueue<T, P extends EventWithId<T>> {
         try {
             for (Map.Entry<T, QueueWithThread<P>> entry : queue.entrySet()) {
                 final QueueWithThread<P> twe = entry.getValue();
-                if (twe.thread != null) {
-                    try {
-                        twe.thread.interrupt();
-                    } catch (Throwable th) {
-                        //
-                    }
-                }
                 twe.clear();
             }
             queue.clear();
