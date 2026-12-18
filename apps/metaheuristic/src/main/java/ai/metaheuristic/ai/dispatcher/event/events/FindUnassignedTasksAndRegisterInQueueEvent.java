@@ -42,4 +42,21 @@ public class FindUnassignedTasksAndRegisterInQueueEvent implements EventWithId<L
     public Long getId() {
         return 1L;
     }
+
+    // the allocator's queue is built with checkForDouble=true and drops a request equal to one already waiting. A scan
+    // reads every STARTED ExecContext, so two waiting requests of the same kind do the same work; without equals()
+    // each request stayed in the queue and a burst became a backlog drained one scan per second, with a new request
+    // waiting behind it. An internal-only scan doesn't register an external Task, so the two kinds aren't equal
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) {
+            return true;
+        }
+        return o instanceof FindUnassignedTasksAndRegisterInQueueEvent that && internalOnly == that.internalOnly;
+    }
+
+    @Override
+    public int hashCode() {
+        return Boolean.hashCode(internalOnly);
+    }
 }
