@@ -74,7 +74,7 @@ public class DispatcherRequestor implements ShutdownInterface {
 
     private static final HttpComponentsClientHttpRequestFactory REQUEST_FACTORY = DispatcherUtils.getHttpRequestFactory();
 
-    private final RestTemplate restTemplate;
+    private final RestClient restClient;
     private final DispatcherLookupExtendedParams.DispatcherLookupExtended dispatcher;
     private final String dispatcherRestUrl;
     private final String dispatcherWsUrl;
@@ -99,10 +99,9 @@ public class DispatcherRequestor implements ShutdownInterface {
         this.currentExecState = currentExecState;
         this.processorCommandProcessor = processorCommandProcessor;
 
-        this.restTemplate = new RestTemplate(REQUEST_FACTORY);
+        this.restClient = RestUtils.createRestClient(REQUEST_FACTORY);
         // in Spring Boot 2.2.4 it should be working without this call
         // in some cases it isn't working even with 2.2.4 without this call
-        this.restTemplate.getMessageConverters().add(0, new StringHttpMessageConverter(StandardCharsets.UTF_8));
         this.dispatcher = dispatcherLookupExtendedService.lookupExtendedMap.get(dispatcherUrl);
         if (dispatcher == null) {
             throw new IllegalStateException("777.030 Can't find dispatcher config for url " + dispatcherUrl);
@@ -231,7 +230,7 @@ public class DispatcherRequestor implements ShutdownInterface {
                 return;
             }
             log.info("Start to request a dispatcher at {}, quotas: {}", url, pcpy.request.currentQuota);
-            final String result = RestUtils.makeRequest(restTemplate, url, yaml, dispatcher.authHeader(), dispatcherRestUrl);
+            final String result = RestUtils.makeRequest(restClient, url, yaml, dispatcher.authHeader(), dispatcherRestUrl);
             if (isShutdown()) {
                 return;
             }
