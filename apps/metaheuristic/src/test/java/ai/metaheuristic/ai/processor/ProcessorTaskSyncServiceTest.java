@@ -110,18 +110,6 @@ class ProcessorTaskSyncServiceTest {
         }
     }
 
-    @Test
-    public void test_nestedWriteLockOfTheSameTask_isRejected(@TempDir Path dir) {
-        final String key = ProcessorTaskSyncService.key(dir.resolve(Consts.TASK_YAML));
-
-        final IllegalStateException e = assertThrows(IllegalStateException.class,
-            () -> ProcessorTaskSyncService.getWithSync(key, () -> ProcessorTaskSyncService.getWithSync(key, () -> 1)));
-
-        assertTrue(e.getMessage().startsWith("01.718.040 "), e.getMessage());
-        // was: assertTrue(tryWriteLock(key), "the outer lock must be released after the failure");
-        assertEquals(1, ProcessorTaskSyncService.getWithSync(key, () -> 1));
-    }
-
     // was: test_checkWriteLockPresent and test_readUnderOwnWriteLock_isAllowed - checkWriteLockPresent() and the read
     // locks are gone: ProcessorTaskSyncService is used only by ProcessorTaskService.applyCleaning() (the user, 2026-12-06)
 

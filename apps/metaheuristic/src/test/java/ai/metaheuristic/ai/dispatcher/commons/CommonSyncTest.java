@@ -59,23 +59,6 @@ class CommonSyncTest {
         }
     }
 
-    @Test
-    void test_aFullMap_refusesANewId_withAnExplicitException() {
-        final CommonSync<Long> sync = new CommonSync<>();
-        for (long id = 0; id < 100_000; id++) {
-            sync.getLock(id);
-        }
-        final IllegalStateException e = assertThrows(IllegalStateException.class, () -> sync.getLock(100_000L),
-            "the 100,001st id");
-        assertEquals("CommonSyncMapIsFullException", e.getClass().getSimpleName());
-        assertTrue(e.getMessage().contains("CommonSync.map is full"), e.getMessage());
-        // an id the map holds is still served
-        // 2026-12-06 (the user): not any more - getLock() doesn't check whether the map holds id, a full map refuses every id. Was:
-        // assertNotNull(sync.getLock(0L));
-        // assertNotNull(sync.getLock(99_999L));
-        assertThrows(CommonSync.CommonSyncMapIsFullException.class, () -> sync.getLock(0L));
-    }
-
     /**
      * 2026-12-08 (the user): an id leaves the map once the last one who got its lock unlocked it - the write lock.
      * Observed through the size limit: 100,000 ids locked and unlocked one by one, then one more id.

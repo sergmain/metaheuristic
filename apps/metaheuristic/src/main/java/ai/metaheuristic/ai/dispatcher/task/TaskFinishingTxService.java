@@ -16,12 +16,13 @@
 
 package ai.metaheuristic.ai.dispatcher.task;
 
+import ai.metaheuristic.ai.Enums;
+import ai.metaheuristic.ai.dispatcher.beans.ExecContextImpl;
 import ai.metaheuristic.ai.dispatcher.beans.TaskImpl;
 import ai.metaheuristic.ai.dispatcher.cache.CacheTxService;
 import ai.metaheuristic.ai.dispatcher.event.DispatcherEventService;
 import ai.metaheuristic.ai.dispatcher.event.EventPublisherService;
-import ai.metaheuristic.ai.dispatcher.event.events.ChangeTaskStateToInitForChildrenTasksTxEvent;
-import ai.metaheuristic.ai.dispatcher.event.events.UpdateTaskExecStatesInExecContextTxEvent;
+import ai.metaheuristic.ai.dispatcher.event.events.*;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
 import ai.metaheuristic.ai.utils.TxUtils;
 import ai.metaheuristic.ai.yaml.function_exec.FunctionExecUtils;
@@ -175,7 +176,23 @@ public class TaskFinishingTxService {
         eventPublisherService.publishUpdateTaskExecStatesInGraphTxEvent(new UpdateTaskExecStatesInExecContextTxEvent(task.execContextId, List.of(task.id)));
         eventPublisher.publishEvent(new ChangeTaskStateToInitForChildrenTasksTxEvent(task.id));
 
-        taskProviderTopLevelService.setTaskExecStateInQueue(task.execContextId, task.id, targetState);
+        setTaskExecStateInQueue(task.execContextId, task.id, targetState);
+    }
+
+    private void setTaskExecStateInQueue(Long execContextId, Long taskId, EnumsApi.TaskExecState state) {
+        log.debug("01.319.360 set task #{} as {}", taskId, state);
+        TaskQueueSyncStaticService.getWithSyncVoid(()-> {
+            boolean b = TaskQueueService.setTaskExecState(execContextId, taskId, state);
+            // inform Processors that they can request a new task
+            eventPublisher.publishEvent(new NewWebsocketTxEvent(Enums.WebsocketEventType.task));
+
+            log.debug("01.319.400 task #{}, state: {}, result: {}", taskId, state, b);
+            if (b) {
+                // event will land at ai.metaheuristic.ai.dispatcher.exec_context_task_state.ExecContextTaskStateService#handleEvent
+                // logic behind this event doesn't do anything to other Tasks in DAG
+                eventPublisher.publishEvent(new TransferStateFromTaskQueueToExecContextEvent(execContextId));
+            }
+        });
     }
 
 
