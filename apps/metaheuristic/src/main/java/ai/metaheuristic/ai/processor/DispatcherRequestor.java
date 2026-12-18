@@ -100,8 +100,6 @@ public class DispatcherRequestor implements ShutdownInterface {
         this.processorCommandProcessor = processorCommandProcessor;
 
         this.restClient = RestUtils.createRestClient(REQUEST_FACTORY);
-        // in Spring Boot 2.2.4 it should be working without this call
-        // in some cases it isn't working even with 2.2.4 without this call
         this.dispatcher = dispatcherLookupExtendedService.lookupExtendedMap.get(dispatcherUrl);
         if (dispatcher == null) {
             throw new IllegalStateException("777.030 Can't find dispatcher config for url " + dispatcherUrl);
