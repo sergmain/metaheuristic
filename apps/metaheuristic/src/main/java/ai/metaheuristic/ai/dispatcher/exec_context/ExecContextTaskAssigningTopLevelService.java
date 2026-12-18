@@ -211,11 +211,11 @@ public class ExecContextTaskAssigningTopLevelService implements ShutdownInterfac
         }
 
         // rate-limited safety re-notify: if assignable tasks sit unclaimed, re-wake processors
-        long newRenotify = ai.metaheuristic.ai.dispatcher.task.TaskProviderUtils.decideRenotifyMills(
+        long newRenotify = TaskProviderUtils.decideRenotifyMills(
                 hasUnclaimedAssignable, System.currentTimeMillis(), unclaimedRenotifyMills, 5_000L);
         if (newRenotify != unclaimedRenotifyMills) {
             unclaimedRenotifyMills = newRenotify;
-            eventPublisher.publishEvent(new ai.metaheuristic.ai.dispatcher.event.events.NewWebsocketEvent(ai.metaheuristic.ai.Enums.WebsocketEventType.task));
+            eventPublisher.publishEvent(new NewWebsocketEvent(Enums.WebsocketEventType.task));
         }
 
         if (stat.found>0 && filteredVertices.isEmpty() && log.isInfoEnabled()) {

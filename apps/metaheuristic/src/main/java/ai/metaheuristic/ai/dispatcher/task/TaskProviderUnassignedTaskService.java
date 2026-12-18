@@ -146,7 +146,7 @@ public class TaskProviderUnassignedTaskService {
 
                 final EnumsApi.ExecContextState execContextState = execContextStatusService.getExecContextState(queuedTask.execContextId);
                 if ((execContextState == EnumsApi.ExecContextState.STOPPED || execContextState == EnumsApi.ExecContextState.FINISHED)) {
-                    log.warn("317.036 task #{} in execContext #{} has a status as {}", queuedTask.taskId, queuedTask.execContextId, execContextState);
+                    log.info("317.036 task #{} in execContext #{} has a status as {}", queuedTask.taskId, queuedTask.execContextId, execContextState);
                     forRemoving.add(queuedTask);
                     reject(searching, queuedTask, processorAndCoreParams, exec_context_stopped_or_finished, null);
                     continue;
