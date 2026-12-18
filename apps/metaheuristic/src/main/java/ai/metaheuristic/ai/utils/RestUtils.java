@@ -22,6 +22,8 @@ import org.apache.hc.client5.http.ConnectTimeoutException;
 import org.apache.hc.client5.http.fluent.Request;
 import org.apache.hc.core5.http.NoHttpResponseException;
 import org.springframework.http.*;
+import org.springframework.http.client.ClientHttpRequestFactory;
+import org.springframework.http.converter.StringHttpMessageConverter;
 import org.jspecify.annotations.Nullable;
 import org.springframework.web.client.*;
 
@@ -30,6 +32,7 @@ import javax.net.ssl.SSLPeerUnverifiedException;
 import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
+import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
@@ -67,8 +70,24 @@ public class RestUtils {
         return header;
     }
 
+    /**
+     * The client of every Processor-to-Dispatcher request - DispatcherRequestor, ProcessorKeepAliveRequestor,
+     * FunctionRepositoryRequestor. RestClient replaces RestTemplate, deprecated for removal since Spring Framework 7.1.
+     * The default converters are registered explicitly, as new RestTemplate(requestFactory) had them, and a UTF-8
+     * StringHttpMessageConverter is put ahead of them, as the RestTemplate-based requestors did with
+     * getMessageConverters().add(0, ...): a text response without a charset is read as UTF-8.
+     */
+    public static RestClient createRestClient(ClientHttpRequestFactory requestFactory) {
+        return RestClient.builder()
+            .requestFactory(requestFactory)
+            .configureMessageConverters(converters -> converters
+                .registerDefaults()
+                .addCustomConverter(new StringHttpMessageConverter(StandardCharsets.UTF_8)))
+            .build();
+    }
+
     @Nullable
-    public static String makeRequest(RestTemplate restTemplate, String url, String requestContent, String authHeader, String serverRestUrl) throws InterruptedException {
+    public static String makeRequest(RestClient restClient, String url, String requestContent, String authHeader, String serverRestUrl) throws InterruptedException {
         String result = null;
         try {
             HttpHeaders headers = new HttpHeaders();
@@ -76,12 +95,15 @@ public class RestUtils {
             headers.setContentType(MediaType.APPLICATION_JSON);
             headers.set(HttpHeaders.AUTHORIZATION, authHeader);
 
-            HttpEntity<String> request = new HttpEntity<>(requestContent, headers);
-
             log.debug("ExchangeData:\n{}", requestContent);
             ThreadUtils.checkInterrupted();
             Thread.sleep(0);
-            ResponseEntity<String> response = restTemplate.exchange(url, HttpMethod.POST, request, String.class);
+            ResponseEntity<String> response = restClient.post()
+                .uri(url)
+                .headers(h -> h.addAll(headers))
+                .body(requestContent)
+                .retrieve()
+                .toEntity(String.class);
             result = response.getBody();
             log.debug("ExchangeData from dispatcher:\n{}", result);
         } catch (HttpClientErrorException e) {

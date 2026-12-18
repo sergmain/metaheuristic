@@ -37,7 +37,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.client.HttpComponentsClientHttpRequestFactory;
 import org.springframework.http.converter.StringHttpMessageConverter;
 import org.jspecify.annotations.Nullable;
-import org.springframework.web.client.RestTemplate;
+import org.springframework.web.client.RestClient;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Random;
@@ -58,7 +58,7 @@ public class FunctionRepositoryRequestor implements ProcessorShutdownInterface {
     private final ProcessorEnvironment processorEnvironment;
     // TODO p5 2023-11-16 do we need to move this to Utils class?
     private static final HttpComponentsClientHttpRequestFactory REQUEST_FACTORY = DispatcherUtils.getHttpRequestFactory();
-    private final RestTemplate restTemplate;
+    private final RestClient restClient;
     private final DispatcherLookupExtendedParams.DispatcherLookupExtended dispatcher;
     private final String dispatcherRestUrl;
 
@@ -72,8 +72,7 @@ public class FunctionRepositoryRequestor implements ProcessorShutdownInterface {
         this.globals = globals;
         this.processorEnvironment = processorEnvironment;
         this.functionRepositoryProcessorService = functionRepositoryProcessorService;
-        this.restTemplate = new RestTemplate(REQUEST_FACTORY);
-        this.restTemplate.getMessageConverters().add(0, new StringHttpMessageConverter(StandardCharsets.UTF_8));
+        this.restClient = RestUtils.createRestClient(REQUEST_FACTORY);
         this.dispatcher = this.processorEnvironment.getProcessorEnv().dispatcherLookupExtendedService().lookupExtendedMap.get(dispatcherUrl);
         if (this.dispatcher == null) {
             throw new IllegalStateException("778.030 Can't find dispatcher config for url " + dispatcherUrl);
@@ -140,7 +139,7 @@ public class FunctionRepositoryRequestor implements ProcessorShutdownInterface {
         final String url = dispatcherRestUrl + '/' + R.nextInt(100_000, 1_000_000);
         String yaml = FunctionRepositoryRequestParamsUtils.UTILS.toString(frrp);
 
-        final String result = RestUtils.makeRequest(restTemplate, url, yaml, dispatcher.authHeader(), dispatcherRestUrl);
+        final String result = RestUtils.makeRequest(restClient, url, yaml, dispatcher.authHeader(), dispatcherRestUrl);
 
         if (result == null) {
             log.warn("778.090 Dispatcher returned null as a result");
