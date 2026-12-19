@@ -475,11 +475,24 @@ public class FunctionService {
     }
 
     public String getFunctionConfig(HttpServletResponse response, String functionCode) throws IOException {
+        final String yaml = getFunctionConfigYaml(functionCode);
+        if (yaml==null) {
+            response.sendError(HttpServletResponse.SC_GONE);
+            return "";
+        }
+        return yaml;
+    }
+
+    /**
+     * plan 081: the servlet-free entry, comm-jvm calls it directly
+     *
+     * @return the Function's config as YAML, null - the Function wasn't found
+     */
+    public @Nullable String getFunctionConfigYaml(String functionCode) {
         Function function = findByCode(functionCode);
         if (function ==null) {
             log.warn("295.460 Function {} wasn't found", functionCode);
-            response.sendError(HttpServletResponse.SC_GONE);
-            return "";
+            return null;
         }
         FunctionConfigYaml sc = function.getFunctionConfigYaml();
         log.info("Send config of function {}", sc.function.getCode());
