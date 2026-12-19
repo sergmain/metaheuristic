@@ -631,8 +631,11 @@ public class Globals implements EnvironmentAware {
         @Nullable
         public Path defaultDispatcherYamlFile = null;
 
+        /**
+         * plan 081: a location - classpath:..., file:..., or a file path without a prefix
+         */
         @Nullable
-        public Path defaultEnvYamlFile = null;
+        public String defaultEnvYamlFile = null;
 
         public int taskConsoleOutputMaxLines = 1000;
 
