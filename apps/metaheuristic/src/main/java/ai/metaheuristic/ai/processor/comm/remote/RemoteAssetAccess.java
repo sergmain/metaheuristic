@@ -57,7 +57,7 @@ import java.util.UUID;
  */
 @Service
 @Slf4j
-@Profile("processor & !comm-jvm")
+@Profile("processor & comm-remote")
 @RequiredArgsConstructor(onConstructor_={@Autowired})
 public class RemoteAssetAccess implements AssetAccess {
 

@@ -84,6 +84,15 @@ public class TestProcessorProfile {
      * proxies the class (an @Async method on it makes it do so) the injected bean is the proxy, whose own copy of the
      * field is never initialized.
      */
+    /**
+     * plan 081, Phase 14 - a Processor launched without the Dispatcher and without a comm profile gets comm-remote.
+     */
+    @Test
+    public void test_commRemoteDerived() {
+        assertTrue(globals.activeProfilesSet.contains(Consts.COMM_REMOTE_PROFILE), "" + globals.activeProfilesSet);
+        assertFalse(globals.activeProfilesSet.contains(Consts.COMM_JVM_PROFILE), "" + globals.activeProfilesSet);
+    }
+
     @Test
     public void test_dispatcherRequestorMap_readableThroughInjectedBean() {
         assertNotNull(dispatcherRequestorHolderService.dispatcherRequestorMap);

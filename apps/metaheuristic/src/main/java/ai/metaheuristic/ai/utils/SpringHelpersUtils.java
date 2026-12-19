@@ -142,4 +142,18 @@ public class SpringHelpersUtils {
         return errors;
     }
 
+    /**
+     * The comm profile a launch gets when it names none (plan 081): a Processor with the Dispatcher in its JVM -
+     * comm-jvm, a Processor alone - comm-remote.
+     *
+     * @param activeProfiles the active profiles
+     * @return the profile to add; null - nothing to add (no processor, or a comm profile already given)
+     */
+    public static @Nullable String deriveCommProfile(Set<String> activeProfiles) {
+        if (!activeProfiles.contains("processor") || activeProfiles.contains(COMM_REMOTE_PROFILE) || activeProfiles.contains(COMM_JVM_PROFILE)) {
+            return null;
+        }
+        return activeProfiles.contains("dispatcher") ? COMM_JVM_PROFILE : COMM_REMOTE_PROFILE;
+    }
+
 }

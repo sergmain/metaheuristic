@@ -45,7 +45,7 @@ import java.util.Random;
  */
 @Service
 @Slf4j
-@Profile("processor & !comm-jvm")
+@Profile("processor & comm-remote")
 @RequiredArgsConstructor(onConstructor_={@Autowired})
 public class RemoteDispatcherExchange implements DispatcherExchange {
 

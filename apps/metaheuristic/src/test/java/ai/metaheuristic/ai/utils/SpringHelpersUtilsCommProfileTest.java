@@ -103,4 +103,31 @@ public class SpringHelpersUtilsCommProfileTest {
         List<String> errors = SpringHelpersUtils.checkCommProfiles(Set.of("processor"));
         assertTrue(errors.isEmpty(), "processor without a comm profile: " + errors);
     }
+
+    // plan 081, Phase 14 - the comm profile derived at startup
+
+    @Test
+    public void test_deriveCommProfile_dispatcherAndProcessor() {
+        assertEquals(COMM_JVM_PROFILE, SpringHelpersUtils.deriveCommProfile(Set.of("dispatcher", "processor")));
+    }
+
+    @Test
+    public void test_deriveCommProfile_processorOnly() {
+        assertEquals(COMM_REMOTE_PROFILE, SpringHelpersUtils.deriveCommProfile(Set.of("processor")));
+    }
+
+    @Test
+    public void test_deriveCommProfile_processorCommRemoteGiven() {
+        assertNull(SpringHelpersUtils.deriveCommProfile(Set.of("processor", COMM_REMOTE_PROFILE)));
+    }
+
+    @Test
+    public void test_deriveCommProfile_dispatcherProcessorCommJvmGiven() {
+        assertNull(SpringHelpersUtils.deriveCommProfile(Set.of("dispatcher", "processor", COMM_JVM_PROFILE)));
+    }
+
+    @Test
+    public void test_deriveCommProfile_dispatcherOnly() {
+        assertNull(SpringHelpersUtils.deriveCommProfile(Set.of("dispatcher")));
+    }
 }
