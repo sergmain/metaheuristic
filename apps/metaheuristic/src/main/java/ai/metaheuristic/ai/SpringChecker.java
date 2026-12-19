@@ -24,6 +24,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.SpringApplication;
 import org.springframework.context.ApplicationContext;
+import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
 import java.util.Arrays;
@@ -60,15 +61,13 @@ public class SpringChecker {
 
     private final ApplicationContext appCtx;
     private final Globals globals;
+    private final Environment environment;
 
     @Value("${server.address:#{null}}")
     public String serverHost;
 
     @Value("${server.port:#{-1}}")
     public Integer serverPort;
-
-    @Value("${spring.profiles.active}")
-    private String activeProfiles;
 
     @Value("${spring.threads.virtual.enabled}")
     private boolean virtualThreads;
@@ -86,7 +85,9 @@ public class SpringChecker {
     }
 
     private void checkProfiles() {
-        List<String> profiles = SpringHelpersUtils.getProfiles(activeProfiles);
+        // plan 081: from the Environment - ${spring.profiles.active} doesn't show a profile added by Environment.addActiveProfile()
+        final String[] activeProfiles = environment.getActiveProfiles();
+        List<String> profiles = SpringHelpersUtils.getProfiles(String.join(",", activeProfiles));
 
         if (!profiles.isEmpty()) {
             globals.state.shutdownInProgress = true;
@@ -95,7 +96,7 @@ public class SpringChecker {
             System.exit(SpringApplication.exit(appCtx, () -> -501));
         }
 
-        Set<String> activeProfilesSet = Arrays.stream(org.apache.commons.lang3.StringUtils.split(activeProfiles, ", ")).collect(Collectors.toSet());
+        Set<String> activeProfilesSet = Arrays.stream(activeProfiles).collect(Collectors.toSet());
         List<String> commErrors = SpringHelpersUtils.checkCommProfiles(activeProfilesSet);
         if (!commErrors.isEmpty()) {
             globals.state.shutdownInProgress = true;

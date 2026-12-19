@@ -40,7 +40,9 @@ import org.springframework.boot.context.properties.DeprecatedConfigurationProper
 import org.springframework.boot.convert.DataSizeUnit;
 import org.springframework.boot.convert.DurationUnit;
 import org.springframework.boot.convert.PeriodUnit;
+import org.springframework.context.EnvironmentAware;
 import org.springframework.core.convert.converter.Converter;
+import org.springframework.core.env.Environment;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
 import org.springframework.util.unit.DataSize;
@@ -68,7 +70,7 @@ import static ai.metaheuristic.ai.MetaheuristicStatus.APP_UUID;
 @Getter
 @Setter
 @Slf4j
-public class Globals {
+public class Globals implements EnvironmentAware {
 
     // Error code prefix: 01.264. (unique to this class).
 
@@ -704,11 +706,17 @@ public class Globals {
         public Duration cacheTtl = Duration.ofSeconds(60);
     }
 
-    @Value("${spring.profiles.active}")
+    // plan 081: filled from Environment.getActiveProfiles() in setEnvironment(), which runs before postConstruct().
+    // ${spring.profiles.active} doesn't show a profile added by Environment.addActiveProfile() (an EnvironmentPostProcessor)
     public String[] activeProfiles;
 
-    @Value("${spring.profiles.active}")
     public Set<String> activeProfilesSet;
+
+    @Override
+    public void setEnvironment(Environment environment) {
+        this.activeProfiles = environment.getActiveProfiles();
+        this.activeProfilesSet = Set.copyOf(Arrays.asList(this.activeProfiles));
+    }
 
     /**
      * plan 079: the {@code local} 3A mechanism - HTTP Basic against MH's own accounts and the master admin. On by
