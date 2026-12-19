@@ -54,6 +54,12 @@ public class RestUtilsTest {
 
     private static final RestClient CLIENT = dispatcherClient();
 
+    // what /reply answers, in UTF-8, with a Content-Type that carries no charset
+    private static final String REPLY = "Привет, processor";
+
+    // the bytes of REPLY decoded as ISO-8859-1 - StringHttpMessageConverter's own default charset
+    private static final String REPLY_READ_AS_ISO_8859_1 = new String(REPLY.getBytes(StandardCharsets.UTF_8), StandardCharsets.ISO_8859_1);
+
     private static HttpServer server;
     private static ExecutorService executor;
     private static String baseUrl;
@@ -63,12 +69,31 @@ public class RestUtilsTest {
         return RestUtils.createRestClient(DispatcherUtils.getHttpRequestFactory());
     }
 
+    // the dispatcher client without the UTF-8 StringHttpMessageConverter - Spring's default converters only
+    private static RestClient defaultConvertersClient() {
+        return RestClient.builder()
+            .requestFactory(DispatcherUtils.getHttpRequestFactory())
+            .configureMessageConverters(converters -> converters.registerDefaults())
+            .build();
+    }
+
+    // the dispatcher client with the UTF-8 StringHttpMessageConverter appended after the default converters, not ahead of them
+    private static RestClient utf8ConverterLastClient() {
+        return RestClient.builder()
+            .requestFactory(DispatcherUtils.getHttpRequestFactory())
+            .configureMessageConverters(converters -> converters
+                .registerDefaults()
+                .configureMessageConvertersList(list -> list.add(new StringHttpMessageConverter(StandardCharsets.UTF_8))))
+            .build();
+    }
+
     @BeforeAll
     static void startServer() throws IOException {
         executor = Executors.newVirtualThreadPerTaskExecutor();
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/echo", RestUtilsTest::echo);
         server.createContext("/status", RestUtilsTest::status);
+        server.createContext("/reply", RestUtilsTest::reply);
         server.setExecutor(executor);
         server.start();
         baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
@@ -93,7 +118,7 @@ public class RestUtilsTest {
             "\nauthorization=" + h.getFirst("Authorization") +
             "\ncontent-length=" + h.getFirst("Content-Length") +
             "\nbody=" + body;
-        respond(exchange, 200, answer);
+        respond(exchange, 200, "text/plain", answer);
     }
 
     // /status/{code}/{random}
@@ -102,16 +127,34 @@ public class RestUtilsTest {
             is.readAllBytes();
         }
         final int code = Integer.parseInt(exchange.getRequestURI().getPath().split("/")[2]);
-        respond(exchange, code, "status " + code);
+        respond(exchange, code, "text/plain", "status " + code);
     }
 
-    private static void respond(HttpExchange exchange, int code, String text) throws IOException {
+    // /reply/{text|json}/{random} - answers REPLY in UTF-8; the Content-Type carries no charset
+    private static void reply(HttpExchange exchange) throws IOException {
+        try (InputStream is = exchange.getRequestBody()) {
+            is.readAllBytes();
+        }
+        final String kind = exchange.getRequestURI().getPath().split("/")[2];
+        final String contentType = switch (kind) {
+            case "text" -> "text/plain";
+            case "json" -> "application/json";
+            default -> throw new IllegalStateException("unknown kind: " + kind);
+        };
+        respond(exchange, 200, contentType, REPLY);
+    }
+
+    private static void respond(HttpExchange exchange, int code, String contentType, String text) throws IOException {
         final byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
-        exchange.getResponseHeaders().set("Content-Type", "text/plain");
+        exchange.getResponseHeaders().set("Content-Type", contentType);
         exchange.sendResponseHeaders(code, bytes.length);
         try (OutputStream os = exchange.getResponseBody()) {
             os.write(bytes);
         }
+    }
+
+    private static String requestReply(RestClient client, String kind) throws InterruptedException {
+        return RestUtils.makeRequest(client, baseUrl + "/reply/" + kind + "/123456", "request", AUTH_HEADER, baseUrl + "/reply");
     }
 
     private static String requestWithStatus(int code) throws InterruptedException {
@@ -175,5 +218,34 @@ public class RestUtilsTest {
         }
         final String url = "http://127.0.0.1:" + port + "/rest/v1/srv-v2";
         assertNull(RestUtils.makeRequest(CLIENT, url + "/123456", "request", AUTH_HEADER, url));
+    }
+
+    @Test
+    public void test_utf8StringConverter_readsTextPlainWithoutCharsetAsUtf8() throws InterruptedException {
+        assertEquals(REPLY, requestReply(CLIENT, "text"));
+    }
+
+    @Test
+    public void test_withoutUtf8StringConverter_readsTextPlainWithoutCharsetAsIso88591() throws InterruptedException {
+        final String result = requestReply(defaultConvertersClient(), "text");
+        assertNotEquals(REPLY, result);
+        assertEquals(REPLY_READ_AS_ISO_8859_1, result);
+    }
+
+    @Test
+    public void test_utf8StringConverterAfterDefaults_isNotUsed() throws InterruptedException {
+        final String result = requestReply(utf8ConverterLastClient(), "text");
+        assertNotEquals(REPLY, result);
+        assertEquals(REPLY_READ_AS_ISO_8859_1, result);
+    }
+
+    @Test
+    public void test_withoutUtf8StringConverter_readsApplicationJsonWithoutCharsetAsUtf8() throws InterruptedException {
+        assertEquals(REPLY, requestReply(defaultConvertersClient(), "json"));
+    }
+
+    @Test
+    public void test_utf8StringConverter_readsApplicationJsonWithoutCharsetAsUtf8() throws InterruptedException {
+        assertEquals(REPLY, requestReply(CLIENT, "json"));
     }
 }
