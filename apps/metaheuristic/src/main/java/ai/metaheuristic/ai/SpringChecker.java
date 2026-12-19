@@ -26,7 +26,10 @@ import org.springframework.boot.SpringApplication;
 import org.springframework.context.ApplicationContext;
 import org.springframework.stereotype.Component;
 
+import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * Validates the active profile set and logs the Spring wiring.
@@ -89,6 +92,15 @@ public class SpringChecker {
             globals.state.shutdownInProgress = true;
             log.error("\nUnknown profile(s) was encountered in property spring.profiles.active.\nNeed to be fixed.\n" +
                     "Allowed profiles are: " + SpringHelpersUtils.getPossibleProfiles());
+            System.exit(SpringApplication.exit(appCtx, () -> -501));
+        }
+
+        Set<String> activeProfilesSet = Arrays.stream(org.apache.commons.lang3.StringUtils.split(activeProfiles, ", ")).collect(Collectors.toSet());
+        List<String> commErrors = SpringHelpersUtils.checkCommProfiles(activeProfilesSet);
+        if (!commErrors.isEmpty()) {
+            globals.state.shutdownInProgress = true;
+            log.error("\nWrong combination of profiles in property spring.profiles.active.\nNeed to be fixed.\n" +
+                    String.join("\n", commErrors));
             System.exit(SpringApplication.exit(appCtx, () -> -501));
         }
     }
