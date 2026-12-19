@@ -31,6 +31,7 @@ import ai.metaheuristic.ai.yaml.communication.processor.ProcessorCommParamsYamlU
 import ai.metaheuristic.ai.yaml.dispatcher_lookup.DispatcherLookupExtendedParams;
 import ai.metaheuristic.ai.yaml.metadata.MetadataParamsYaml;
 import ai.metaheuristic.commons.CommonConsts;
+import ai.metaheuristic.commons.comm.DispatcherExchange;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.client.HttpComponentsClientHttpRequestFactory;
 import org.springframework.http.converter.StringHttpMessageConverter;
@@ -58,26 +59,25 @@ public class ProcessorKeepAliveRequestor implements ProcessorShutdownInterface {
     private final ProcessorService processorService;
     private final ProcessorKeepAliveProcessor processorKeepAliveProcessor;
     private final ProcessorEnvironment processorEnvironment;
+    // plan 081: the transport of the keep-alive channel
+    private final DispatcherExchange dispatcherExchange;
 
     // TODO p5 2023-11-16 do we need to move this to Utils class?
-    private static final HttpComponentsClientHttpRequestFactory REQUEST_FACTORY = DispatcherUtils.getHttpRequestFactory();
 
-    private final RestClient restClient;
     private final DispatcherLookupExtendedParams.DispatcherLookupExtended dispatcher;
     private final String dispatcherRestUrl;
 
-    private static final Random R = new Random();
-
     public ProcessorKeepAliveRequestor(
             DispatcherUrl dispatcherUrl, Globals globals,
-            ProcessorService processorService, ProcessorKeepAliveProcessor processorKeepAliveProcessor, ProcessorEnvironment processorEnvironment) {
+            ProcessorService processorService, ProcessorKeepAliveProcessor processorKeepAliveProcessor, ProcessorEnvironment processorEnvironment,
+            DispatcherExchange dispatcherExchange) {
         this.dispatcherUrl = dispatcherUrl;
         this.globals = globals;
         this.processorService = processorService;
         this.processorKeepAliveProcessor = processorKeepAliveProcessor;
         this.processorEnvironment = processorEnvironment;
+        this.dispatcherExchange = dispatcherExchange;
 
-        this.restClient = RestUtils.createRestClient(REQUEST_FACTORY);
         this.dispatcher = this.processorEnvironment.getProcessorEnv().dispatcherLookupExtendedService().lookupExtendedMap.get(dispatcherUrl);
         if (this.dispatcher == null) {
             throw new IllegalStateException("776.010 Can't find dispatcher config for url " + dispatcherUrl);
@@ -131,13 +131,9 @@ public class ProcessorKeepAliveRequestor implements ProcessorShutdownInterface {
                 karpy.cores.add(new KeepAliveRequestParamYaml.Core(coreDir, coreId, coreCode, tags));
             }
 
-            final DispatcherLookupExtendedParams.DispatcherLookupExtended dispatcher =
-                    processorEnvironment.getProcessorEnv().dispatcherLookupExtendedService().lookupExtendedMap.get(dispatcherUrl);
-
-            final String url = dispatcherRestUrl + '/' + R.nextInt(100_000, 1_000_000);
             String yaml = ProcessorCommParamsYamlUtils.BASE_YAML_UTILS.toString(karpy);
 
-            final String result = RestUtils.makeRequest(restClient, url, yaml, dispatcher.authHeader(), dispatcherRestUrl);
+            final String result = dispatcherExchange.keepAlive(dispatcherUrl.url, yaml).value();
 
             if (result == null) {
                 log.warn("776.050 Dispatcher returned null as a result");

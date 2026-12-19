@@ -23,6 +23,7 @@ import ai.metaheuristic.ai.functions.FunctionRepositoryRequestor;
 import ai.metaheuristic.ai.processor.processor_environment.ProcessorEnvironment;
 import ai.metaheuristic.ai.shutdown.ProcessorShutdownInterface;
 import ai.metaheuristic.ai.yaml.dispatcher_lookup.DispatcherLookupExtendedParams;
+import ai.metaheuristic.commons.comm.DispatcherExchange;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Profile;
@@ -77,7 +78,8 @@ public class DispatcherRequestorHolderService implements ProcessorShutdownInterf
         ProcessorCommandProcessor processorCommandProcessor,
         ProcessorKeepAliveProcessor processorKeepAliveProcessor,
         ProcessorEnvironment processorEnvironment,
-        FunctionRepositoryProcessorService functionRepositoryProcessorService
+        FunctionRepositoryProcessorService functionRepositoryProcessorService,
+        DispatcherExchange dispatcherExchange
     ) {
 
         for (Map.Entry<DispatcherUrl, DispatcherLookupExtendedParams.DispatcherLookupExtended> entry : processorEnvironment.getProcessorEnv().dispatcherLookupExtendedService().lookupExtendedMap.entrySet()) {
@@ -85,13 +87,13 @@ public class DispatcherRequestorHolderService implements ProcessorShutdownInterf
             final DispatcherRequestor dispatcherRequestor = new DispatcherRequestor(dispatcher.getDispatcherUrl(), globals,
                 processorTaskService, processorService, processorEnvironment.getProcessorEnv().metadataParams(), currentExecState,
                 processorEnvironment.getProcessorEnv().dispatcherLookupExtendedService(), processorCommandProcessor,
-                globals.activeProfilesSet.contains(Consts.WEBSOCKET_PROFILE)
+                dispatcherExchange, globals.activeProfilesSet.contains(Consts.WEBSOCKET_PROFILE)
             );
 
             final ProcessorKeepAliveRequestor keepAliveRequestor = new ProcessorKeepAliveRequestor(
-                    dispatcher.dispatcherUrl, globals, processorService, processorKeepAliveProcessor, processorEnvironment);
+                    dispatcher.dispatcherUrl, globals, processorService, processorKeepAliveProcessor, processorEnvironment, dispatcherExchange);
 
-            final FunctionRepositoryRequestor functionRepositoryRequestor = new FunctionRepositoryRequestor(dispatcher.dispatcherUrl, globals, processorEnvironment, functionRepositoryProcessorService);
+            final FunctionRepositoryRequestor functionRepositoryRequestor = new FunctionRepositoryRequestor(dispatcher.dispatcherUrl, globals, processorEnvironment, functionRepositoryProcessorService, dispatcherExchange);
 
             dispatcherRequestorMap.put(dispatcher.dispatcherUrl, new Requesters(dispatcherRequestor, keepAliveRequestor, functionRepositoryRequestor));
         }
