@@ -21,6 +21,7 @@ import ai.metaheuristic.ai.dispatcher.beans.TaskImpl;
 import ai.metaheuristic.ai.dispatcher.data.ExecContextData;
 import ai.metaheuristic.ai.dispatcher.event.EventPublisherService;
 import ai.metaheuristic.ai.dispatcher.event.events.FindUnassignedTasksAndRegisterInQueueTxEvent;
+import ai.metaheuristic.ai.dispatcher.event.events.InternalFunctionQueueCleanByTaskIdsEvent;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextCache;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextSyncService;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextTaskResettingService;
@@ -38,6 +39,7 @@ import ai.metaheuristic.commons.yaml.task.TaskParamsYaml;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -69,6 +71,7 @@ public class TaskResetTxService {
     private final ExecContextSegmentTxService segmentTxService;
     private final ExecContextSegmentStateTxService segmentStateTxService;
     private final ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextMaterializeTxService materializeTxService;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Transactional
     public void resetTaskAndExecContextTx(Long execContextId, Long taskId) {
@@ -216,6 +219,14 @@ public class TaskResetTxService {
                 execContextTaskResettingService.resetTask(ec, descendant.taskId, EnumsApi.TaskExecState.PRE_INIT));
             log.info("801.215 Reset descendant task #{}", descendant.taskId);
         }
+
+        // a hand-out of a reset Task is stale - waiting in the internal-function queue, it would be refused and the Task
+        // would stay registered in TaskQueue, so nothing would run it once it is NONE again; it is taken back here, the
+        // deleted sub-process Tasks' included. Lands at TaskWithInternalContextEventService.handleInternalFunctionQueueCleanByTaskIdsEvent
+        final Set<Long> resetTaskIds = new LinkedHashSet<>();
+        resetTaskIds.add(taskId);
+        descendants.forEach(v -> resetTaskIds.add(v.taskId));
+        eventPublisher.publishEvent(new InternalFunctionQueueCleanByTaskIdsEvent(execContextId, resetTaskIds));
 
         int _=0;
 

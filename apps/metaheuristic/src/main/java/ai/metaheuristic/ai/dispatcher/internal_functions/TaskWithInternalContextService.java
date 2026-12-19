@@ -63,15 +63,19 @@ public class TaskWithInternalContextService {
     private final TaskExecStateService taskExecStateService;
     private final EventPublisherService eventPublisherService;
 
+    /**
+     * @return true when the Task was taken - it is IN_PROGRESS now and its Function is to run; false when the Function
+     * must not run: the Task doesn't exist, or another dispatch has already taken it or finished it
+     */
     @Transactional
-    public void preProcessing(ExecContextApiData.SimpleExecContext simpleExecContext, Long taskId) {
+    public boolean preProcessing(ExecContextApiData.SimpleExecContext simpleExecContext, Long taskId) {
 
         TaskImpl task = taskRepository.findById(taskId).orElse(null);
         if (task==null) {
             log.warn("707.030 Task #{} with internal context doesn't exist", taskId);
-            return;
+            return false;
         }
-        preProcessInternalFunction(simpleExecContext, task);
+        return preProcessInternalFunction(simpleExecContext, task);
     }
 
     @Transactional
@@ -130,18 +134,18 @@ public class TaskWithInternalContextService {
         return Enums.UploadVariableStatus.OK;
     }
 
-    private void preProcessInternalFunction(ExecContextApiData.SimpleExecContext simpleExecContext, TaskImpl task) {
+    private boolean preProcessInternalFunction(ExecContextApiData.SimpleExecContext simpleExecContext, TaskImpl task) {
         if (task.execState == EnumsApi.TaskExecState.IN_PROGRESS.value) {
             log.error("707.250 Task #"+task.id+" already in progress.");
-            return;
+            return false;
         }
         if (task.execState!= EnumsApi.TaskExecState.NONE.value) {
             log.info("707.280 Task #"+task.id+" was already processed with state " + EnumsApi.TaskExecState.from(task.execState));
-            return;
+            return false;
         }
         if (EnumsApi.TaskExecState.isFinishedState(task.execState)) {
             log.error("707.310 Task #"+task.id+" already was finished");
-            return;
+            return false;
         }
 
         task.setAssignedOn(System.currentTimeMillis());
@@ -165,6 +169,7 @@ public class TaskWithInternalContextService {
             }
         }
         variableTxService.initOutputVariables(simpleExecContext.execContextId, task, p, taskParamsYaml);
+        return true;
     }
 
 }
