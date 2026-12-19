@@ -16,6 +16,7 @@
 
 package ai.metaheuristic.ai.processor.processor_environment;
 
+import ai.metaheuristic.ai.Consts;
 import ai.metaheuristic.ai.Globals;
 import ai.metaheuristic.ai.exceptions.TerminateApplicationException;
 import ai.metaheuristic.ai.sec.AdditionalCustomUserDetails;
@@ -103,9 +104,12 @@ public class ProcessorEnvironment {
 
 
         envParams.init(globals.processorPath, envYamlProvider, taskConsoleOutputMaxLines, !globals.standalone.active);
-        dispatcherLookupExtendedService = globals.standalone.active
-                ? new StandaloneDispatcherLookupExtendedParams(additionalCustomUserDetails.restUserPassword, dispatcherCredentialService::authorizationHeader)
-                : new FileDispatcherLookupExtendedParams(globals.processorPath, defaultDispatcherYamlFile, dispatcherCredentialService::authorizationHeader);
+        // plan 081: a comm-jvm Processor serves only the Dispatcher in its own JVM
+        dispatcherLookupExtendedService = globals.activeProfilesSet.contains(Consts.COMM_JVM_PROFILE)
+                ? new JvmDispatcherLookupExtendedParams()
+                : globals.standalone.active
+                    ? new StandaloneDispatcherLookupExtendedParams(additionalCustomUserDetails.restUserPassword, dispatcherCredentialService::authorizationHeader)
+                    : new FileDispatcherLookupExtendedParams(globals.processorPath, defaultDispatcherYamlFile, dispatcherCredentialService::authorizationHeader);
         metadataParams = new MetadataParams(globals.processorPath, envParams, dispatcherLookupExtendedService);
 
         return new  ProcessorEnv(envParams, dispatcherLookupExtendedService, metadataParams);
