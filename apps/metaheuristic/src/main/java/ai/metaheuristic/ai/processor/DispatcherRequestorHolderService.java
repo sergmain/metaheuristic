@@ -81,9 +81,10 @@ public class DispatcherRequestorHolderService implements ProcessorShutdownInterf
     }
     public final Map<DispatcherUrl, Requesters> dispatcherRequestorMap = new HashMap<>();
 
-    // plan 081: comm-jvm - the Dispatcher's push arrives as NewWebsocketEvent, not over STOMP
+    // plan 081: comm-jvm - the Dispatcher's push arrives as NewWebsocketEvent (JvmDispatcherEventListener), not over STOMP.
+    // ! No @Async (or other proxied) method in this class: Schedulers and ProcessorEventBusService read
+    // dispatcherRequestorMap straight off the injected bean, and a proxy's copy of that field is never initialized.
     private final boolean commJvm;
-    private final AtomicLong jvmEventId = new AtomicLong();
 
     @Autowired
     public DispatcherRequestorHolderService(
@@ -118,33 +119,10 @@ public class DispatcherRequestorHolderService implements ProcessorShutdownInterf
     }
 
     /**
-     * plan 081: comm-jvm - the Dispatcher in this JVM publishes NewWebsocketEvent for new Tasks, the same event
-     * DispatcherWebsocketService turns into a STOMP frame for remote Processors. It goes to the DispatcherRequestor of
-     * the in-JVM Dispatcher, as the STOMP client hands that requestor a frame. Under comm-remote nothing is done here.
-     */
-    @Async
-    @EventListener
-    public void handleNewWebsocketEvent(NewWebsocketEvent event) {
-        if (!commJvm || shutdown) {
-            return;
-        }
-        try {
-            routeNewWebsocketEvent(event, JvmDispatcherLookupExtendedParams.JVM_DISPATCHER,
-                url -> {
-                    final Requesters requesters = dispatcherRequestorMap.get(url);
-                    return requesters==null ? null : requesters.dispatcherRequestor()::consumeDispatcherEvent;
-                },
-                jvmEventId::incrementAndGet);
-        } catch (Throwable th) {
-            log.error("01.869.010 Error while routing NewWebsocketEvent", th);
-        }
-    }
-
-    /**
      * Hands the requestor of dispatcherUrl a WebsocketEventParams with the event's type and a new id; nothing is called
-     * when that url has no requestor.
+     * when that url has no requestor. Called by JvmDispatcherEventListener under comm-jvm.
      */
-    static void routeNewWebsocketEvent(NewWebsocketEvent event, DispatcherUrl dispatcherUrl,
+    public static void routeNewWebsocketEvent(NewWebsocketEvent event, DispatcherUrl dispatcherUrl,
             Function<DispatcherUrl, @Nullable Consumer<WebsocketEventParams>> consumerByUrl, LongSupplier eventId) {
         final Consumer<WebsocketEventParams> consumer = consumerByUrl.apply(dispatcherUrl);
         if (consumer==null) {
