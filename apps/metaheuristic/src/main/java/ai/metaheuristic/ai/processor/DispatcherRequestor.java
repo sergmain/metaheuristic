@@ -168,6 +168,14 @@ public class DispatcherRequestor implements ShutdownInterface {
 
     private void consumeDispatcherEvent(String event) {
         WebsocketEventParams params = WebsocketEventParamsUtils.BASE_UTILS.to(event);
+        consumeDispatcherEvent(params);
+    }
+
+    /**
+     * plan 081: an event from the Dispatcher - a STOMP frame after parsing (comm-remote), or the in-JVM @Async event
+     * routed by DispatcherRequestorHolderService (comm-jvm)
+     */
+    public void consumeDispatcherEvent(WebsocketEventParams params) {
         DISPATCHER_REQUESTOR_MTQ.putToQueue(new RequestDispatcherForNewTaskEvent(params, messageId++));
     }
 
