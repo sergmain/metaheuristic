@@ -21,6 +21,9 @@ import ai.metaheuristic.ai.processor.net.HttpClientExecutor;
 import ai.metaheuristic.ai.utils.RestUtils;
 import ai.metaheuristic.ai.yaml.dispatcher_lookup.DispatcherLookupParamsYaml;
 import ai.metaheuristic.commons.S;
+import ai.metaheuristic.commons.comm.AssetAccess;
+import ai.metaheuristic.commons.comm.CommResult;
+import ai.metaheuristic.commons.comm.CommStatus;
 import ai.metaheuristic.commons.utils.TaskParamsUtils;
 import ai.metaheuristic.commons.yaml.function.FunctionConfigYaml;
 import ai.metaheuristic.commons.yaml.function.FunctionConfigYamlUtils;
@@ -49,6 +52,8 @@ import static ai.metaheuristic.ai.functions.FunctionRepositoryData.*;
  * @author Serge
  * Date: 10/6/2019
  * Time: 4:45 PM
+ *
+ * <p>Error code prefix: {@code 01.813.} (unique to this class).
  */
 @Slf4j
 public class ProcessorFunctionUtils {
@@ -69,7 +74,7 @@ public class ProcessorFunctionUtils {
     private static final ReentrantReadWriteLock.ReadLock readLock = lock.readLock();
     private static final ReentrantReadWriteLock.WriteLock writeLock = lock.writeLock();
 
-    public static DownloadedFunctionConfigStatus downloadFunctionConfig(DispatcherLookupParamsYaml.AssetManager assetManager, String functionCode) {
+    public static DownloadedFunctionConfigStatus downloadFunctionConfig(AssetAccess assetAccess, DispatcherLookupParamsYaml.AssetManager assetManager, String functionCode) {
         final AssetManagerUrlAndFunctionCode key = new AssetManagerUrlAndFunctionCode(assetManager.url, functionCode);
         readLock.lock();
         try {
@@ -81,7 +86,7 @@ public class ProcessorFunctionUtils {
             readLock.unlock();
         }
 
-        final DownloadedFunctionConfigStatus downloadedFunctionConfigStatus = downloadFunctionConfigInternal(assetManager, functionCode);
+        final DownloadedFunctionConfigStatus downloadedFunctionConfigStatus = downloadFunctionConfigInternal(assetAccess, assetManager, functionCode);
 
         writeLock.lock();
         try {
@@ -96,7 +101,7 @@ public class ProcessorFunctionUtils {
         }
     }
 
-    private static DownloadedFunctionConfigStatus downloadFunctionConfigInternal(DispatcherLookupParamsYaml.AssetManager assetManager, String functionCode) {
+    private static DownloadedFunctionConfigStatus downloadFunctionConfigInternal(AssetAccess assetAccess, DispatcherLookupParamsYaml.AssetManager assetManager, String functionCode) {
 
         // 99999 - fake processorId for backward compatibility
         final String functionConfigUrl = assetManager.url + Consts.REST_ASSET_URL + "/function-config";
@@ -106,43 +111,30 @@ public class ProcessorFunctionUtils {
         final DownloadedFunctionConfigStatus functionConfigStatus = new DownloadedFunctionConfigStatus();
         functionConfigStatus.status = ConfigStatus.error;
         try {
-            final URI uri = new URIBuilder(functionConfigUrl + randomPartUri)
-                    .setCharset(StandardCharsets.UTF_8)
-                    .addParameter("code", functionCode).build();
-
-            final Request request = Request.get(uri).connectTimeout(Timeout.ofSeconds(5));//.socketTimeout(20000);
-
-            RestUtils.addHeaders(request);
-
-            Response response = HttpClientExecutor.getExecutor(assetManager.url, assetManager.username, assetManager.password).execute(request);
-            String yaml = response.returnContent().asString(StandardCharsets.UTF_8);
-
-            final FunctionConfigYaml functionConfigYaml = FunctionConfigYamlUtils.UTILS.to(yaml);
-            functionConfigStatus.functionConfig = TaskParamsUtils.toFunctionConfig(functionConfigYaml);
-            functionConfigStatus.status = ConfigStatus.ok;
-
-        } catch (HttpResponseException e) {
-            if (e.getStatusCode()== HttpServletResponse.SC_FORBIDDEN) {
-                log.warn("813.200 Access denied to url {}", functionConfigUrl);
-            }
-            else if (e.getStatusCode()== HttpServletResponse.SC_NOT_FOUND) {
-                functionConfigStatus.status = ConfigStatus.not_found;
-                log.warn("813.220 Url {} wasn't found. Need to check the dispatcher.yaml config file", assetManager.url);
-            }
-            else if (e.getStatusCode()== HttpServletResponse.SC_GONE) {
-                functionConfigStatus.status = ConfigStatus.not_found;
-                log.warn("813.240 Function with code {} wasn't found", functionCode);
-            }
-            else if (e.getStatusCode()== HttpServletResponse.SC_CONFLICT) {
-                log.warn("813.260 Function with id {} is broken and need to be recreated", functionCode);
+            // plan 081: the transport is AssetAccess's
+            final CommResult<String> result = assetAccess.functionConfig(assetManager.url, functionCode);
+            final String yaml = result.value();
+            if (result.status()==CommStatus.OK && yaml!=null) {
+                final FunctionConfigYaml functionConfigYaml = FunctionConfigYamlUtils.UTILS.to(yaml);
+                functionConfigStatus.functionConfig = TaskParamsUtils.toFunctionConfig(functionConfigYaml);
+                functionConfigStatus.status = ConfigStatus.ok;
             }
             else {
-                log.error("813.280 HttpResponseException", e);
+                switch (result.status()) {
+                    case FORBIDDEN -> log.warn("813.200 Access denied to url {}", functionConfigUrl);
+                    case NOT_FOUND -> {
+                        functionConfigStatus.status = ConfigStatus.not_found;
+                        log.warn("813.220 Url {} wasn't found. Need to check the dispatcher.yaml config file", assetManager.url);
+                    }
+                    case GONE -> {
+                        functionConfigStatus.status = ConfigStatus.not_found;
+                        log.warn("813.240 Function with code {} wasn't found", functionCode);
+                    }
+                    case CONFLICT -> log.warn("813.260 Function with id {} is broken and need to be recreated", functionCode);
+                    case UNREACHABLE -> log.error("01.813.300 {}, function: {}, assetManagerUrl: {}", result.detail(), functionCode, assetManager.url);
+                    default -> log.error("01.813.280 status: {}, detail: {}, function: {}, assetManagerUrl: {}", result.status(), result.detail(), functionCode, assetManager.url);
+                }
             }
-        } catch (SocketTimeoutException e) {
-            log.error("813.300 SocketTimeoutException: {}, function: {}, assetManagerUrl: {}", e.getMessage(), functionCode, assetManager.url);
-        } catch (IOException e) {
-            log.error(S.f("813.320 IOException, function: %s, assetManagerUrl: %s",functionCode, assetManager.url), e);
         } catch (Throwable th) {
             log.error(S.f("813.340 Throwable, function: %s, assetManagerUrl: %s",functionCode, assetManager.url), th);
         }

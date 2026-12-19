@@ -19,6 +19,7 @@ package ai.metaheuristic.ai.processor.comm.remote;
 import ai.metaheuristic.ai.processor.actors.DownloadUtils;
 import ai.metaheuristic.commons.comm.CommResult;
 import ai.metaheuristic.commons.comm.CommStatus;
+import org.apache.hc.client5.http.HttpResponseException;
 import org.apache.hc.client5.http.fluent.Request;
 import org.apache.hc.client5.http.fluent.Response;
 import org.apache.hc.core5.http.ClassicHttpResponse;
@@ -63,6 +64,14 @@ public class RemoteCommUtils {
     public static <T> CommResult<T> resultOf(int code) {
         final CommStatus status = fromHttpStatus(code);
         return new CommResult<>(status, null, status==CommStatus.OTHER ? Integer.toString(code) : null);
+    }
+
+    /**
+     * A status reached through the fluent client's HttpResponseException. detail - the exception's class name and the code,
+     * so an actor that logs this path under its own codes can tell it from a status read off the response.
+     */
+    public static <T> CommResult<T> resultOf(HttpResponseException e) {
+        return new CommResult<>(fromHttpStatus(e.getStatusCode()), null, e.getClass().getName() + ' ' + e.getStatusCode());
     }
 
     @FunctionalInterface
