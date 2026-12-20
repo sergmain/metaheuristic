@@ -172,6 +172,11 @@ public class LongRunningTestSupport {
         pipelineRunner.runTreeToCompletion(rootExecContextId, multiply(), maxIterations);
     }
 
+    /** As {@link #runTree} for a tree that may not end; true when the root ended FINISHED or ERROR. */
+    public boolean runTreeAtMost(Long rootExecContextId, int maxIterations) {
+        return pipelineRunner.runTree(rootExecContextId, multiply(), maxIterations);
+    }
+
     public List<Long> treeOf(Long rootExecContextId) {
         return pipelineRunner.treeOf(rootExecContextId);
     }

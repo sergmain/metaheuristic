@@ -260,13 +260,24 @@ public class MhInternalTaskPipelineRunner {
      * states it expects. Only a root that is still running after {@code maxIterations} passes fails.
      */
     public void runTreeToCompletion(Long rootExecContextId, SyntheticDataProvider syntheticDataProvider, int maxIterations) {
+        if (!runTree(rootExecContextId, syntheticDataProvider, maxIterations)) {
+            fail("Tree of ExecContext #" + rootExecContextId + " did not end within " + maxIterations + " iterations");
+        }
+    }
+
+    /**
+     * Plan 078 Phase 0: {@link #runTreeToCompletion} for a tree that may not end - a test that characterizes a hang.
+     *
+     * @return true when the root ended FINISHED or ERROR within {@code maxIterations} passes
+     */
+    public boolean runTree(Long rootExecContextId, SyntheticDataProvider syntheticDataProvider, int maxIterations) {
         TxUtils.checkTxNotExists();
         for (int iteration = 0; iteration < maxIterations; iteration++) {
             longRunningTopLevelService.updateStateForLongRunning();
             processScheduledTasks();
             if (isTerminal(rootExecContextId)) {
                 log.info("Tree of #{} ended after {} iterations", rootExecContextId, iteration);
-                return;
+                return true;
             }
             boolean progressed = false;
             for (Long ecId : treeOf(rootExecContextId)) {
@@ -277,29 +288,40 @@ public class MhInternalTaskPipelineRunner {
                 progressed |= runReadyTasks(ec, syntheticDataProvider);
             }
             if (!progressed) {
-                await().atMost(Duration.ofSeconds(10))
-                        .pollInterval(Duration.ofMillis(200))
-                        .until(() -> {
-                            longRunningTopLevelService.updateStateForLongRunning();
-                            processScheduledTasks();
-                            if (isTerminal(rootExecContextId)) {
-                                return true;
-                            }
-                            for (Long ecId : treeOf(rootExecContextId)) {
-                                enqueueCheckCacheTasks(ecId);
-                                taskCheckCachingService.checkCaching();
-                                for (Object[] r : taskRepositoryForTest.findAllExecStateAndParamsByExecContextId(ecId)) {
-                                    TaskImpl t = taskRepository.findByIdReadOnly((Long) r[0]);
-                                    if (t != null && t.execState == EnumsApi.TaskExecState.NONE.value) {
-                                        return true;
-                                    }
-                                }
-                            }
-                            return false;
-                        });
+                try {
+                    awaitTreeReady(rootExecContextId);
+                }
+                catch (org.awaitility.core.ConditionTimeoutException e) {
+                    log.info("Tree of #{}: nothing to run for 10 s after {} iterations", rootExecContextId, iteration);
+                    return false;
+                }
             }
         }
-        fail("Tree of ExecContext #" + rootExecContextId + " did not end within " + maxIterations + " iterations");
+        return false;
+    }
+
+    /** Waits until the root ended or a Task of the tree is NONE again - a Task left to run. */
+    private void awaitTreeReady(Long rootExecContextId) {
+        await().atMost(Duration.ofSeconds(10))
+                .pollInterval(Duration.ofMillis(200))
+                .until(() -> {
+                    longRunningTopLevelService.updateStateForLongRunning();
+                    processScheduledTasks();
+                    if (isTerminal(rootExecContextId)) {
+                        return true;
+                    }
+                    for (Long ecId : treeOf(rootExecContextId)) {
+                        enqueueCheckCacheTasks(ecId);
+                        taskCheckCachingService.checkCaching();
+                        for (Object[] r : taskRepositoryForTest.findAllExecStateAndParamsByExecContextId(ecId)) {
+                            TaskImpl t = taskRepository.findByIdReadOnly((Long) r[0]);
+                            if (t != null && t.execState == EnumsApi.TaskExecState.NONE.value) {
+                                return true;
+                            }
+                        }
+                    }
+                    return false;
+                });
     }
 
     /**

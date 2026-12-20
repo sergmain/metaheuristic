@@ -22,11 +22,14 @@ import ai.metaheuristic.ai.dispatcher.beans.TaskImpl;
 import ai.metaheuristic.ai.dispatcher.data.ExecContextData;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextSyncService;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextTxService;
+import ai.metaheuristic.ai.dispatcher.repositories.SourceCodeRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
+import ai.metaheuristic.ai.dispatcher.source_code.SourceCodeTxService;
 import ai.metaheuristic.ai.preparing.MhInternalTaskPipelineRunner;
 import ai.metaheuristic.ai.preparing.PreparingData;
 import ai.metaheuristic.ai.preparing.PreparingSourceCode;
 import ai.metaheuristic.api.EnumsApi;
+import ai.metaheuristic.api.data.OperationStatusRest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
@@ -60,6 +63,8 @@ public class LongRunningLifecycleTest extends PreparingSourceCode {
     @Autowired private LongRunningTopLevelService longRunningTopLevelService;
     @Autowired private ExecContextTxService execContextTxService;
     @Autowired private TaskRepository taskRepository;
+    @Autowired private SourceCodeTxService sourceCodeTxService;
+    @Autowired private SourceCodeRepository sourceCodeRepository;
 
     /** The pair whose child declares var-output-1 and never writes it - its only process is mh.nop. */
     private static final String CORRECT_PAIR_MAIN = "source_code/yaml/for-testing-exec-source-code-correct.yaml";
@@ -86,10 +91,79 @@ public class LongRunningLifecycleTest extends PreparingSourceCode {
                     -> out1
                 }
                 copy := internal mh.evaluation {
+                    <- in1
+                    -> out1
                     meta expression = "out1 = in1"
                 }
             }
             """;
+
+    /** A second child of the same shape - the test deletes it after the parent was created. */
+    private static final String COPY_CHILD_B = """
+            source "test-078-lr-copy-child-b-1.0" {
+                variables {
+                    <- in1
+                    -> out1
+                }
+                copy := internal mh.evaluation {
+                    <- in1
+                    -> out1
+                    meta expression = "out1 = in1"
+                }
+            }
+            """;
+
+    /**
+     * A parent calling two children, one after the other. In yaml: only the yaml validation checks that the SourceCode of
+     * an mh.exec-source-code exists (178.260) - the mhsc one doesn't.
+     */
+    private static final String TWO_CALLS_PARENT = """
+            version: 3
+            source:
+              uid: test-078-lr-two-calls-parent-yaml-1.0
+              variables:
+                inputs:
+                  - name: x
+              processes:
+                - code: call
+                  name: call
+                  function:
+                    code: mh.exec-source-code
+                    context: internal
+                  inputs:
+                    - name: x
+                  outputs:
+                    - name: y
+                  metas:
+                    - source-code-uid: test-078-lr-copy-child-1.0
+                - code: call2
+                  name: call2
+                  function:
+                    code: mh.exec-source-code
+                    context: internal
+                  inputs:
+                    - name: y
+                  outputs:
+                    - name: w
+                  metas:
+                    - source-code-uid: test-078-lr-copy-child-b-1.0
+            """;
+
+    /**
+     * Defect 3: the second child's SourceCode is gone, so the PARENT's SourceCode no longer validates. The first child's
+     * Tasks are produced from the child's own SourceCode - it runs - and only the second call fails, on 508.040. Was: the
+     * parent's SourceCode was validated for the first child, which got no Task, was started anyway, and the parent's Task
+     * waited for it for ever.
+     */
+    private static final String PARENT_INCONSISTENT = """
+            ec0 FINISHED root=- parent=-
+              call2@1=ERROR w=<none>
+              call@1=OK y=7
+              mh.finish@1=OK
+            ec1 FINISHED root=ec0 parent=ec0
+              copy@1=OK out1=7
+              mh.finish@1=OK
+            registrations=0""";
 
     /** A parent passing an `array` input - mh.exec-source-code can't copy it (508.075), after it created the child. */
     private static final String ARRAY_INPUT_PARENT = """
@@ -160,6 +234,28 @@ public class LongRunningLifecycleTest extends PreparingSourceCode {
         System.out.println("=== arrayInput ===\n" + actual + "\n=== console\n" + console(task) + "\n===");
         assertEquals(ARRAY_INPUT, actual, "an array input of mh.exec-source-code");
         assertTrue(console(task).contains("508.075"), console(task));
+    }
+
+    /** Defect 3: the parent's SourceCode no longer validates when its first child is created. */
+    @Test
+    public void test_parentSourceCodeInconsistent() {
+        support.sourceCode(COPY_CHILD, EnumsApi.SourceCodeLang.mhsc);
+        final PreparingData.PreparingSourceCodeData childB = support.sourceCode(COPY_CHILD_B, EnumsApi.SourceCodeLang.mhsc);
+        final PreparingData.PreparingSourceCodeData main = support.sourceCode(TWO_CALLS_PARENT, EnumsApi.SourceCodeLang.yaml);
+        final ExecContextImpl root = support.createAndStart(main, Map.of("x", new ExecContextData.VariableValue("7")));
+        setExecContextForTest(root);
+        final Long childBId = Objects.requireNonNull(childB.sourceCode).id;
+        final OperationStatusRest deleted = sourceCodeTxService.deleteSourceCodeById(childBId, false);
+        assertEquals(EnumsApi.OperationStatus.OK, deleted.status, "the second child's SourceCode must be deleted: " + deleted.getErrorMessagesAsStr());
+        assertNull(sourceCodeRepository.findIdByUid("test-078-lr-copy-child-b-1.0"), "the second child's SourceCode is gone");
+
+        final boolean ended = support.runTreeAtMost(root.id, 12);
+        final String actual = support.describeTree(root.id);
+        System.out.println("=== parentInconsistent === ended " + ended + "\n" + actual + "\n=== console call2\n"
+                + console(support.task(root.id, "call2", "1")) + "\n===");
+        assertTrue(ended, "the tree ends");
+        assertEquals(PARENT_INCONSISTENT, actual, "the parent's SourceCode no longer validates");
+        assertTrue(console(support.task(root.id, "call2", "1")).contains("508.040"), "the second call fails on its missing SourceCode");
     }
 
     /** Defect 2: the child is deleted while the parent's Task waits for it. */

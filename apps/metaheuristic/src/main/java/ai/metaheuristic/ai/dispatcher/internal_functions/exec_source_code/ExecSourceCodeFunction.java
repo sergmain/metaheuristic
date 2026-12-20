@@ -148,7 +148,7 @@ public class ExecSourceCodeFunction implements InternalFunction {
 
         final Long childId = execContextResultRest.execContext.id;
         try {
-            initAndStartChild(simpleExecContext, taskId, taskParamsYaml, scUid, sourceCode, execContextResultRest);
+            initAndStartChild(simpleExecContext, taskId, taskParamsYaml, scUid, subSc, execContextResultRest);
         }
         catch (Throwable th) {
             // plan 078 Phase 0, defect 4: the child exists already - it ends ERROR instead of staying behind
@@ -172,7 +172,7 @@ public class ExecSourceCodeFunction implements InternalFunction {
 
     private void initAndStartChild(
             ExecContextApiData.SimpleExecContext simpleExecContext, Long taskId, TaskParamsYaml taskParamsYaml, String scUid,
-            SourceCodeImpl sourceCode, ExecContextCreatorService.ExecContextCreationResult execContextResultRest) {
+            SourceCodeImpl subSc, ExecContextCreatorService.ExecContextCreationResult execContextResultRest) {
 
         final ExecContextParams execContextParamsYaml = execContextResultRest.execContext.getExecContextParamsYaml();
 
@@ -210,11 +210,14 @@ public class ExecSourceCodeFunction implements InternalFunction {
             DirUtils.deletePathAsync(tempDir);
         }
 
-        execContextCreatorService.produceTasksForExecContext(sourceCode, execContextResultRest.execContext.id);
-        if (execContextResultRest.isErrorMessages()) {
+        // plan 078 Phase 0, defect 3: the child's Tasks come from the child's own SourceCode, and the errors of that
+        // production stop the start - the parent's SourceCode was validated here, and its result was dropped
+        final ExecContextCreatorService.ExecContextCreationResult producing =
+                execContextCreatorService.produceTasksForExecContext(subSc, execContextResultRest.execContext.id);
+        if (producing.isErrorMessages()) {
             throw new InternalFunctionException(exec_context_starting_error,
                             S.f("508.077 tasks for execContext #%d, sourceCode '%s' can't be produced, error: %s",
-                                    execContextResultRest.execContext.id, scUid, execContextResultRest.getErrorMessagesAsStr()));
+                                    execContextResultRest.execContext.id, scUid, producing.getErrorMessagesAsStr()));
         }
 
         dispatcherParamsTopLevelService.registerLongRunningExecContext(taskId, execContextResultRest.execContext.id);
