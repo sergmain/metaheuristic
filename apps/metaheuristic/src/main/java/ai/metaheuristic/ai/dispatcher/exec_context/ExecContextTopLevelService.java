@@ -242,12 +242,66 @@ public class ExecContextTopLevelService implements ShutdownInterface {
                 return status;
             }
         }
+        // plan 078 Phase 4 (decision 8): a root's descendants share its rootExecContextId and were changed above; those of an
+        // ExecContext that isn't a root are reached through the long-running registrations
+        if (ec.rootExecContextId != null) {
+            return passToLongRunningChildren(execContextId, execState, context.getCompanyId());
+        }
         return OperationStatusRest.OPERATION_STATUS_OK;
     }
 
     public OperationStatusRest execContextTargetState(Long execContextId, EnumsApi.ExecContextState execState, Long companyUniqueId) {
-        return ExecContextSyncService.getWithSync(execContextId,
+        final OperationStatusRest status = ExecContextSyncService.getWithSync(execContextId,
                 () -> execContextFSM.changeExecContextStateWithTx(execState, execContextId, companyUniqueId));
+        if (status.status != EnumsApi.OperationStatus.OK) {
+            return status;
+        }
+        return passToLongRunningChildren(execContextId, execState, companyUniqueId);
+    }
+
+    /**
+     * Plan 078 Phase 4 (decision 8): STOPPED or STARTED of a parent passes to every child ExecContext registered as
+     * long-running for a Task of the parent ({@code mh.exec-source-code}), down the tree. Only a child that is STARTED or
+     * STOPPED changes - read under its own lock, so a child that has finished is never started again. One ExecContext's
+     * lock at a time, never nested: the parent's lock is released before its children are changed.
+     */
+    private OperationStatusRest passToLongRunningChildren(Long parentId, EnumsApi.ExecContextState execState, Long companyUniqueId) {
+        if (execState != EnumsApi.ExecContextState.STARTED && execState != EnumsApi.ExecContextState.STOPPED) {
+            return OperationStatusRest.OPERATION_STATUS_OK;
+        }
+        for (Long childId : longRunningChildrenOf(parentId)) {
+            final OperationStatusRest status = ExecContextSyncService.getWithSync(childId, () -> {
+                final ExecContextImpl child = execContextCache.findById(childId, true);
+                if (child == null) {
+                    return OperationStatusRest.OPERATION_STATUS_OK;
+                }
+                final EnumsApi.ExecContextState state = EnumsApi.ExecContextState.fromCode(child.state);
+                if (state != EnumsApi.ExecContextState.STARTED && state != EnumsApi.ExecContextState.STOPPED) {
+                    return OperationStatusRest.OPERATION_STATUS_OK;
+                }
+                log.info("01.210.410 ExecContext #{}, a long-running child of #{}, is set to {}", childId, parentId, execState);
+                return execContextFSM.changeExecContextStateWithTx(execState, childId, companyUniqueId);
+            });
+            if (status.status == EnumsApi.OperationStatus.ERROR) {
+                return status;
+            }
+            final OperationStatusRest below = passToLongRunningChildren(childId, execState, companyUniqueId);
+            if (below.status == EnumsApi.OperationStatus.ERROR) {
+                return below;
+            }
+        }
+        return OperationStatusRest.OPERATION_STATUS_OK;
+    }
+
+    /** The child ExecContexts registered as long-running for a Task of {@code parentId}. */
+    private List<Long> longRunningChildrenOf(Long parentId) {
+        return dispatcherParamsTopLevelService.getLongRunningExecContexts().stream()
+                .filter(r -> {
+                    final TaskImpl task = taskRepository.findByIdReadOnly(r.taskId);
+                    return task != null && parentId.equals(task.execContextId);
+                })
+                .map(r -> r.execContextId)
+                .toList();
     }
 
     @Async

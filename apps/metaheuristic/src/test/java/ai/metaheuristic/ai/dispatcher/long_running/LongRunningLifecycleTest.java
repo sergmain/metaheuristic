@@ -213,8 +213,9 @@ public class LongRunningLifecycleTest extends PreparingSourceCode {
             registrations=0""";
 
     /**
-     * Characterization (plan 078 Phase 4 changes it): a parent STOPPED while its child runs doesn't stop the child; the
-     * child finishes and its result is stored in the parent's Task.
+     * Characterization: a parent STOPPED through {@code ExecContextFSM} directly while its child runs doesn't stop the
+     * child; the child finishes and its result is stored in the parent's Task. Plan 078 Phase 4 passes STOPPED / STARTED
+     * to the children in {@code ExecContextTopLevelService} - {@code ExecContextStopPropagatesTest}.
      */
     private static final String PARENT_STOPPED_OBSERVED = """
             ec0 STOPPED root=- parent=-
