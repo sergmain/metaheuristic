@@ -1,0 +1,21 @@
+version: 3
+function:
+  # bedrock-converse: a Python script, standard library only, that makes one Amazon Bedrock Converse call (input
+  # Variables model, region, prompt) and writes the model's text into the output Variable answer. Env python-3 - on
+  # AWS (CF 13) python3.13, which the mh container installs at start.
+  code: mh.bedrock-converse-1.0
+  type: mh.bedrock-converse
+  env: python-3
+  targets:
+    mh-default:
+      src: src
+      file: bedrock_converse.py
+  # An Amazon Bedrock API key, sent as a bearer token. Handed to the Function over the Processor's loopback secret
+  # channel - never argv, env or disk. A key in the management company's Vault takes priority over the same key in the
+  # Vault of the ExecContext's company.
+  api:
+    keyCode: AWS_BEARER_TOKEN_BEDROCK
+  metas:
+    # 2: task.checkCode and task.secretPort exist only in params version 2.
+    - mh.task-params-version: 2
+  sourcing: dispatcher

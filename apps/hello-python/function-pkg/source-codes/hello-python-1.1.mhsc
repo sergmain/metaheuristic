@@ -1,0 +1,17 @@
+// One external Function, mh.hello-python-1.1 on env python-3: a Python script that writes "Hello, world at <date/time>"
+// into the output Variable greeting and the value of the Vault key TEST_KEY into the output Variable testKey. No input
+// Variable - launched with POST /rest/v1/dispatcher/source-code/exec-context-with-variables-add-commit and an empty
+// variables map.
+source "mh-hello-python-1.1" {
+
+    variables {
+        -> greeting
+        -> testKey
+    }
+
+    hello := mh.hello-python-1.1 {
+        -> greeting: ext=".txt",
+           testKey: ext=".txt"
+        timeout 300
+    }
+}

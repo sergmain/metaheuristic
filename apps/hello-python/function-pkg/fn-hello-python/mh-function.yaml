@@ -1,0 +1,20 @@
+version: 3
+function:
+  # hello-python: a Python script, standard library only, that writes "Hello, world at <date/time>" into the output
+  # Variable greeting and the value of the Vault key TEST_KEY into the output Variable testKey. Env python-3 - on AWS
+  # (CF 13) python3.13, which the mh container installs at start.
+  code: mh.hello-python-1.1
+  type: mh.hello-python
+  env: python-3
+  targets:
+    mh-default:
+      src: src
+      file: hello.py
+  # The Vault key handed to the Function over the Processor's loopback secret channel - never argv, env or disk. A key
+  # in the management company's Vault takes priority over the same key in the Vault of the ExecContext's company.
+  api:
+    keyCode: TEST_KEY
+  metas:
+    # 2: task.checkCode and task.secretPort exist only in params version 2.
+    - mh.task-params-version: 2
+  sourcing: dispatcher

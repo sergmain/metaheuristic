@@ -1,0 +1,10 @@
+# hello-python (2026-12-19): an external Function on env python-3 and a one-process SourceCode using it - the check that
+# a Processor runs Python Functions, e.g. the in-JVM Processor of the CF 13 AWS deployment (python3.13), and hands a
+# Vault key (TEST_KEY) to one over its loopback secret channel.
+# Zipped by MH's package-bundle (apps/package-bundle): run java -jar package-bundle.jar in a copy of this directory;
+# the bundle is written to bundles/bundle-<date>.zip there.
+bundleConfig:
+  - path: fn-hello-python
+    type: function
+  - path: source-codes
+    type: sourceCode

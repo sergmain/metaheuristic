@@ -50,10 +50,12 @@ public class MhAwsProcessorEnvYamlTest {
     }
 
     @Test
-    public void test_onlyJava25() throws IOException {
+    public void test_java25AndPython3() throws IOException {
         final EnvParamsYaml envYaml = envYaml();
-        assertEquals(List.of("java-25"), envYaml.envs.stream().map(o -> o.code).toList());
+        assertEquals(List.of("java-25", "python-3"), envYaml.envs.stream().map(o -> o.code).toList());
         // amazoncorretto:25 has no other runtime; the Function's JVM fits the CF 13 task beside the Dispatcher
         assertEquals("java -Xms128m -Xmx256m -Dfile.encoding=UTF-8 -jar", envYaml.envs.getFirst().exec);
+        // 2026-12-19: CF 13's mh container installs python3.13 (dnf, Amazon Linux 2023) before it starts MH
+        assertEquals("python3.13", envYaml.envs.get(1).exec);
     }
 }
