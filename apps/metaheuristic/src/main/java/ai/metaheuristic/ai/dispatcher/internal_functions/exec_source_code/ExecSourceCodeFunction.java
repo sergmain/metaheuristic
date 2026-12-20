@@ -24,6 +24,8 @@ import ai.metaheuristic.ai.dispatcher.data.ExecContextData;
 import ai.metaheuristic.ai.dispatcher.dispatcher_params.DispatcherParamsTopLevelService;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextCreatorService;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextCreatorTopLevelService;
+import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextFSM;
+import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextSyncService;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextTopLevelService;
 import ai.metaheuristic.ai.dispatcher.source_code.SourceCodeCache;
 import ai.metaheuristic.api.dispatcher.InternalFunction;
@@ -78,6 +80,7 @@ public class ExecSourceCodeFunction implements InternalFunction {
     private final ExecContextCreatorService execContextCreatorService;
     private final DispatcherParamsTopLevelService dispatcherParamsTopLevelService;
     private final VariableRepository variableRepository;
+    private final ExecContextFSM execContextFSM;
 
     @Override
     public String getCode() {
@@ -143,8 +146,35 @@ public class ExecSourceCodeFunction implements InternalFunction {
                             "508.060 execContext for sourceCode '"+scUid+"' wasn't created, error: " + execContextResultRest.getErrorMessagesAsStr());
         }
 
-        final ExecContextParams execContextParamsYaml = execContextResultRest.execContext.getExecContextParamsYaml();
+        final Long childId = execContextResultRest.execContext.id;
+        try {
+            initAndStartChild(simpleExecContext, taskId, taskParamsYaml, scUid, sourceCode, execContextResultRest);
+        }
+        catch (Throwable th) {
+            // plan 078 Phase 0, defect 4: the child exists already - it ends ERROR instead of staying behind
+            endChildWithError(taskId, childId, simpleExecContext.companyId);
+            throw th;
+        }
+    }
 
+    private void endChildWithError(Long taskId, Long childId, Long companyId) {
+        try {
+            if (dispatcherParamsTopLevelService.isLongRunning(taskId)) {
+                dispatcherParamsTopLevelService.deRegisterLongRunningExecContext(taskId);
+            }
+            ExecContextSyncService.getWithSync(childId,
+                    () -> execContextFSM.changeExecContextStateWithTx(EnumsApi.ExecContextState.ERROR, childId, companyId));
+        }
+        catch (Throwable e) {
+            log.error("508.090 execContext #" + childId + " of Task #" + taskId + " can't be ended with ERROR", e);
+        }
+    }
+
+    private void initAndStartChild(
+            ExecContextApiData.SimpleExecContext simpleExecContext, Long taskId, TaskParamsYaml taskParamsYaml, String scUid,
+            SourceCodeImpl sourceCode, ExecContextCreatorService.ExecContextCreationResult execContextResultRest) {
+
+        final ExecContextParams execContextParamsYaml = execContextResultRest.execContext.getExecContextParamsYaml();
 
         Path tempDir=null;
         try {

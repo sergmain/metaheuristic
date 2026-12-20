@@ -78,6 +78,44 @@ public class LongRunningLifecycleTest extends PreparingSourceCode {
               mh.nop@1=OK
             registrations=0""";
 
+    /** A child that copies its one input to its one output. */
+    private static final String COPY_CHILD = """
+            source "test-078-lr-copy-child-1.0" {
+                variables {
+                    <- in1
+                    -> out1
+                }
+                copy := internal mh.evaluation {
+                    meta expression = "out1 = in1"
+                }
+            }
+            """;
+
+    /** A parent passing an `array` input - mh.exec-source-code can't copy it (508.075), after it created the child. */
+    private static final String ARRAY_INPUT_PARENT = """
+            source "test-078-lr-array-parent-1.0" {
+                variables {
+                    <- x
+                }
+                call := internal mh.exec-source-code {
+                    <- x: array
+                    -> y
+                    meta source-code-uid = "test-078-lr-copy-child-1.0"
+                }
+            }
+            """;
+
+    /**
+     * Defect 4: the input fails to copy after the child was created - the parent's Task ends ERROR (508.075, kept), and the
+     * child, which got no Task, ends ERROR instead of staying behind.
+     */
+    private static final String ARRAY_INPUT = """
+            ec0 FINISHED root=- parent=-
+              call@1=ERROR y=<none>
+              mh.finish@1=OK
+            ec1 ERROR root=ec0 parent=ec0
+            registrations=0""";
+
     @Override
     public SourceCodeUriAndLang getSourceCodeAndLang() {
         return new SourceCodeUriAndLang("/" + CORRECT_PAIR_CHILD, EnumsApi.SourceCodeLang.yaml, null);
@@ -107,6 +145,21 @@ public class LongRunningLifecycleTest extends PreparingSourceCode {
         System.out.println("=== missingOutput console ===\n" + console(task) + "\n===");
         assertEquals(MISSING_OUTPUT, actual, "the correct pair: the child never writes var-output-1");
         assertTrue(console(task).contains("035.020"), console(task));
+    }
+
+    /** Defect 4: an `array` input fails after the child exists. */
+    @Test
+    public void test_arrayInput() {
+        support.sourceCode(COPY_CHILD, EnumsApi.SourceCodeLang.mhsc);
+        final PreparingData.PreparingSourceCodeData main = support.sourceCode(ARRAY_INPUT_PARENT, EnumsApi.SourceCodeLang.mhsc);
+        final ExecContextImpl root = support.createAndStart(main, Map.of("x", new ExecContextData.VariableValue("7")));
+        setExecContextForTest(root);
+        support.runTree(root.id, 100);
+        final String actual = support.describeTree(root.id);
+        final TaskImpl task = support.task(root.id, "call", "1");
+        System.out.println("=== arrayInput ===\n" + actual + "\n=== console\n" + console(task) + "\n===");
+        assertEquals(ARRAY_INPUT, actual, "an array input of mh.exec-source-code");
+        assertTrue(console(task).contains("508.075"), console(task));
     }
 
     /** Defect 2: the child is deleted while the parent's Task waits for it. */
