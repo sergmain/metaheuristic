@@ -62,6 +62,7 @@ public class TaskWithInternalContextService {
     private final ExecContextFSM execContextFSM;
     private final TaskExecStateService taskExecStateService;
     private final EventPublisherService eventPublisherService;
+    private final ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentStateTxService segmentStateTxService;
 
     /**
      * @return true when the Task was taken - it is IN_PROGRESS now and its Function is to run; false when the Function
@@ -78,6 +79,10 @@ public class TaskWithInternalContextService {
         return preProcessInternalFunction(simpleExecContext, task);
     }
 
+    /**
+     * The Task is SKIPPED by its own {@code when}. Plan 078 Phase 0 (decision 2.2.5): its segment's task-state record says
+     * so, written in this transaction - the caller holds the lock of that record.
+     */
     @Transactional
     public void skipTask(Long taskId) {
         TaskImpl task = taskRepository.findById(taskId).orElse(null);
@@ -85,6 +90,7 @@ public class TaskWithInternalContextService {
             log.warn("707.060 Task #{} with internal context doesn't exist", taskId);
             return;
         }
+        segmentStateTxService.markSkippedByCondition(task.execContextId, task.id);
         // TODO 2021-10-15 investigate the possibility to mark as completed such tasks
         task.setCompleted(1);
         task.setCompletedOn(System.currentTimeMillis());

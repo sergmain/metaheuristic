@@ -18,6 +18,9 @@ package ai.metaheuristic.ai.preparing;
 
 import ai.metaheuristic.ai.dispatcher.beans.ExecContextImpl;
 import ai.metaheuristic.ai.dispatcher.beans.TaskImpl;
+import ai.metaheuristic.ai.dispatcher.dispatcher_params.DispatcherParamsTopLevelService;
+import ai.metaheuristic.ai.dispatcher.long_running.LongRunningTopLevelService;
+import ai.metaheuristic.ai.dispatcher.repositories.ExecContextRepository;
 import ai.metaheuristic.ai.dispatcher.event.events.RegisterTaskForCheckCachingEvent;
 import ai.metaheuristic.ai.dispatcher.event.events.TaskWithInternalContextEvent;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextCache;
@@ -113,6 +116,9 @@ public class MhInternalTaskPipelineRunner {
     private final TxSupportForTestingService txSupportForTestingService;
     private final ExecContextFSM execContextFSM;
     private final ExecContextTaskResettingTopLevelService execContextTaskResettingTopLevelService;
+    private final LongRunningTopLevelService longRunningTopLevelService;
+    private final DispatcherParamsTopLevelService dispatcherParamsTopLevelService;
+    private final ExecContextRepository execContextRepository;
 
     /**
      * Callback to provide synthetic data for an external function task.
@@ -168,34 +174,7 @@ public class MhInternalTaskPipelineRunner {
                 fail("ExecContext entered ERROR state at iteration " + iteration);
             }
 
-            enqueueCheckCacheTasks(execContextId);
-            taskCheckCachingService.checkCaching();
-
-            // Find tasks that are ready to execute (NONE-state).
-            List<Object[]> taskRows = taskRepositoryForTest.findAllExecStateAndParamsByExecContextId(execContextId);
-            boolean progressed = false;
-
-            for (Object[] row : taskRows) {
-                Long taskId = (Long) row[0];
-                TaskImpl task = taskRepository.findByIdReadOnly(taskId);
-                if (task == null) {
-                    continue;
-                }
-                if (task.execState != EnumsApi.TaskExecState.NONE.value) {
-                    continue;
-                }
-
-                TaskParamsYaml tpy = task.getTaskParamsYaml();
-                if (tpy.task.context == EnumsApi.FunctionExecContext.internal) {
-                    log.info("Enqueuing internal function: {} (task #{})", tpy.task.function.code, taskId);
-                    enqueueInternalFunction(ec, task);
-                }
-                else {
-                    log.info("Simulating external function: {} (task #{})", tpy.task.function.code, taskId);
-                    simulateExternalFunction(ec, task, syntheticDataProvider);
-                }
-                progressed = true;
-            }
+            boolean progressed = runReadyTasks(ec, syntheticDataProvider);
 
             if (!progressed) {
                 // No NONE-state tasks; wait briefly for async transitions to surface
@@ -233,6 +212,117 @@ public class MhInternalTaskPipelineRunner {
     }
 
     /**
+     * One pass over an ExecContext: the CHECK_CACHE Tasks are resolved, then every NONE Task is run - an internal one
+     * through {@link TaskWithInternalContextEventService}, an external one simulated with the provider.
+     *
+     * @return true when at least one Task was run
+     */
+    private boolean runReadyTasks(ExecContextImpl ec, SyntheticDataProvider syntheticDataProvider) {
+        final Long execContextId = ec.id;
+        enqueueCheckCacheTasks(execContextId);
+        taskCheckCachingService.checkCaching();
+
+        // Find tasks that are ready to execute (NONE-state).
+        List<Object[]> taskRows = taskRepositoryForTest.findAllExecStateAndParamsByExecContextId(execContextId);
+        boolean progressed = false;
+
+        for (Object[] row : taskRows) {
+            Long taskId = (Long) row[0];
+            TaskImpl task = taskRepository.findByIdReadOnly(taskId);
+            if (task == null) {
+                continue;
+            }
+            if (task.execState != EnumsApi.TaskExecState.NONE.value) {
+                continue;
+            }
+
+            TaskParamsYaml tpy = task.getTaskParamsYaml();
+            if (tpy.task.context == EnumsApi.FunctionExecContext.internal) {
+                log.info("Enqueuing internal function: {} (task #{})", tpy.task.function.code, taskId);
+                enqueueInternalFunction(ec, task);
+            }
+            else {
+                log.info("Simulating external function: {} (task #{})", tpy.task.function.code, taskId);
+                simulateExternalFunction(ec, task, syntheticDataProvider);
+            }
+            progressed = true;
+        }
+        return progressed;
+    }
+
+    /**
+     * Plan 078 Phase 0: runs every ExecContext of the tree of {@code rootExecContextId} - the root and each ExecContext whose
+     * {@code rootExecContextId} is the root, as {@code mh.exec-source-code} creates them - until the root is FINISHED or
+     * ERROR. Between passes it runs {@link LongRunningTopLevelService#updateStateForLongRunning()}, the pass the scheduler
+     * runs in production: the scheduler is off under {@code globals.testing}.
+     *
+     * <p>Unlike {@link #runPipelineToCompletion}, a root ending ERROR is a result, not a failure: the caller asserts the
+     * states it expects. Only a root that is still running after {@code maxIterations} passes fails.
+     */
+    public void runTreeToCompletion(Long rootExecContextId, SyntheticDataProvider syntheticDataProvider, int maxIterations) {
+        TxUtils.checkTxNotExists();
+        for (int iteration = 0; iteration < maxIterations; iteration++) {
+            longRunningTopLevelService.updateStateForLongRunning();
+            processScheduledTasks();
+            if (isTerminal(rootExecContextId)) {
+                log.info("Tree of #{} ended after {} iterations", rootExecContextId, iteration);
+                return;
+            }
+            boolean progressed = false;
+            for (Long ecId : treeOf(rootExecContextId)) {
+                ExecContextImpl ec = execContextCache.findById(ecId, true);
+                if (ec == null || ec.state != EnumsApi.ExecContextState.STARTED.code) {
+                    continue;
+                }
+                progressed |= runReadyTasks(ec, syntheticDataProvider);
+            }
+            if (!progressed) {
+                await().atMost(Duration.ofSeconds(10))
+                        .pollInterval(Duration.ofMillis(200))
+                        .until(() -> {
+                            longRunningTopLevelService.updateStateForLongRunning();
+                            processScheduledTasks();
+                            if (isTerminal(rootExecContextId)) {
+                                return true;
+                            }
+                            for (Long ecId : treeOf(rootExecContextId)) {
+                                enqueueCheckCacheTasks(ecId);
+                                taskCheckCachingService.checkCaching();
+                                for (Object[] r : taskRepositoryForTest.findAllExecStateAndParamsByExecContextId(ecId)) {
+                                    TaskImpl t = taskRepository.findByIdReadOnly((Long) r[0]);
+                                    if (t != null && t.execState == EnumsApi.TaskExecState.NONE.value) {
+                                        return true;
+                                    }
+                                }
+                            }
+                            return false;
+                        });
+            }
+        }
+        fail("Tree of ExecContext #" + rootExecContextId + " did not end within " + maxIterations + " iterations");
+    }
+
+    public void runTreeToCompletion(Long rootExecContextId, int maxIterations) {
+        runTreeToCompletion(rootExecContextId, INTERNAL_ONLY, maxIterations);
+    }
+
+    /** The root first, then every ExecContext whose rootExecContextId is the root. */
+    public List<Long> treeOf(Long rootExecContextId) {
+        final List<Long> ids = new java.util.ArrayList<>();
+        ids.add(rootExecContextId);
+        execContextRepository.findAllRelatedExecContextIds(rootExecContextId).stream()
+                .filter(id -> !id.equals(rootExecContextId))
+                .sorted()
+                .forEach(ids::add);
+        return ids;
+    }
+
+    private boolean isTerminal(Long execContextId) {
+        ExecContextImpl ec = execContextCache.findById(execContextId, true);
+        return ec == null || ec.state == FINISHED.code || ec.state == EnumsApi.ExecContextState.ERROR.code;
+    }
+
+    /**
      * Enqueue an internal-function task directly via {@link TaskWithInternalContextEventService}.
      * Production path — handles condition evaluation, subprocess creation, SKIP logic —
      * bypassing only the {@code @Async @EventListener} hop that races the test thread.
@@ -258,9 +348,12 @@ public class MhInternalTaskPipelineRunner {
                         return true;
                     }
                     int state = reloaded.execState;
+                    // plan 078 Phase 0: a long-running Task (mh.exec-source-code) stays IN_PROGRESS until its child
+                    // ExecContext ends - it is dispatched once it is registered as long-running
                     return state == EnumsApi.TaskExecState.OK.value
                             || state == EnumsApi.TaskExecState.SKIPPED.value
-                            || state == EnumsApi.TaskExecState.ERROR.value;
+                            || state == EnumsApi.TaskExecState.ERROR.value
+                            || (state == EnumsApi.TaskExecState.IN_PROGRESS.value && dispatcherParamsTopLevelService.isLongRunning(task.id));
                 });
 
         TaskImpl result = taskRepository.findByIdReadOnly(task.id);

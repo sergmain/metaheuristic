@@ -72,6 +72,8 @@ public final class SegmentClone {
         }
         target.taskState().registeredLines.addAll(source.taskState().registeredLines);
         source.taskState().states.forEach((taskId, state) -> target.taskState().states.put(remapped(taskId, taskIdMap), state));
+        // plan 078 Phase 0: the Tasks SKIPPED by their own `when`, under their new ids
+        source.taskState().skippedByCondition.forEach(taskId -> target.taskState().skippedByCondition.add(remapped(taskId, taskIdMap)));
         source.triesWasMade().forEach((taskId, tries) -> target.triesWasMade().put(remapped(taskId, taskIdMap), tries));
         for (ExecContextApiData.VariableState e : source.variableState().variableStates) {
             target.variableState().variableStates.add(entry(e, taskIdMap, variableIdMap, newExecContextId));
@@ -97,6 +99,7 @@ public final class SegmentClone {
         }
         target.taskState().registeredLines.addAll(source.taskState().registeredLines);
         target.taskState().states.putAll(source.taskState().states);
+        target.taskState().skippedByCondition.addAll(source.taskState().skippedByCondition);
         target.triesWasMade().putAll(source.triesWasMade());
         for (ExecContextApiData.VariableState e : source.variableState().variableStates) {
             target.variableState().variableStates.add(referenceEntry(e, inputVariableIdMap));
@@ -125,6 +128,7 @@ public final class SegmentClone {
         }
         target.taskState().registeredLines.addAll(source.taskState().registeredLines);
         source.taskState().states.forEach((taskId, state) -> target.taskState().states.put(remapped(taskId, taskIdMap), state));
+        source.taskState().skippedByCondition.forEach(taskId -> target.taskState().skippedByCondition.add(remapped(taskId, taskIdMap)));
         source.triesWasMade().forEach((taskId, tries) -> target.triesWasMade().put(remapped(taskId, taskIdMap), tries));
         for (ExecContextApiData.VariableState e : source.variableState().variableStates) {
             final boolean renamed = e.taskId != null && taskIdMap.containsKey(e.taskId);

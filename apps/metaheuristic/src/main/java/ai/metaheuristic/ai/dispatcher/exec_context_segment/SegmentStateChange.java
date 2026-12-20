@@ -68,12 +68,25 @@ public final class SegmentStateChange {
      * @param joinOf          the record of a join Task; null when no line is registered with it
      * @param stateOf         the stored state of a Task; NONE when it has none
      * @param registered      whether the line with a given ctx is counted in its join's record
+     * @param skippedByCondition plan 078 Phase 0: whether a Task was SKIPPED by its own {@code when} - such a Task is
+     *                        passed, not dead
      */
     public record Lookup(Function<Long, SegmentData.Line> lineOf,
                          Function<Long, List<SegmentData.Line>> linesForkedFrom,
                          Function<Long, @Nullable JoinCount> joinOf,
                          Function<Long, EnumsApi.TaskExecState> stateOf,
-                         java.util.function.Predicate<String> registered) {}
+                         java.util.function.Predicate<String> registered,
+                         java.util.function.Predicate<Long> skippedByCondition) {
+
+        /** No Task is SKIPPED by its condition. */
+        public Lookup(Function<Long, SegmentData.Line> lineOf,
+                      Function<Long, List<SegmentData.Line>> linesForkedFrom,
+                      Function<Long, @Nullable JoinCount> joinOf,
+                      Function<Long, EnumsApi.TaskExecState> stateOf,
+                      java.util.function.Predicate<String> registered) {
+            this(lineOf, linesForkedFrom, joinOf, stateOf, registered, t -> false);
+        }
+    }
 
     public record Change(long taskId, EnumsApi.TaskExecState state) {}
 
@@ -103,8 +116,14 @@ public final class SegmentStateChange {
         return new Result(o.states, skipped, o.joins, o.registeredLines);
     }
 
-    /** 0 pending, 1 OK, 2 dead - the join counts move when a tail changes category. */
-    private static int category(EnumsApi.TaskExecState s) {
+    /**
+     * 0 pending, 1 OK, 2 dead - the join counts move when a tail changes category. Plan 078 Phase 0: a tail SKIPPED by its
+     * own {@code when} is passed - category 1, as OK.
+     */
+    private static int category(EnumsApi.TaskExecState s, boolean skippedByCondition) {
+        if (s == EnumsApi.TaskExecState.SKIPPED && skippedByCondition) {
+            return 1;
+        }
         return SegmentStates.dead(s) ? 2 : s == EnumsApi.TaskExecState.OK ? 1 : 0;
     }
 
@@ -130,6 +149,16 @@ public final class SegmentStateChange {
             return j != null ? j : lookup.joinOf().apply(joinTaskId);
         }
 
+        /** Plan 078 Phase 0: a Task SKIPPED by its own {@code when} - passed, not dead. */
+        boolean passed(Long taskId) {
+            return state(taskId) == EnumsApi.TaskExecState.SKIPPED && lookup.skippedByCondition().test(taskId);
+        }
+
+        /** A parent that stops the Tasks after it: ERROR, or SKIPPED other than by its own condition. */
+        boolean deadParent(Long taskId) {
+            return SegmentStates.dead(state(taskId)) && !passed(taskId);
+        }
+
         void set(Long taskId, EnumsApi.TaskExecState state) {
             final EnumsApi.TaskExecState old = state(taskId);
             states.put(taskId, state);
@@ -137,8 +166,9 @@ public final class SegmentStateChange {
             if (line.isRoot() || line.tail().taskId() != taskId) {
                 return;
             }
-            final int from = category(old);
-            final int to = category(state);
+            final boolean byCondition = lookup.skippedByCondition().test(taskId);
+            final int from = category(old, byCondition);
+            final int to = category(state, byCondition);
             if (from == to) {
                 return;
             }
@@ -187,9 +217,10 @@ public final class SegmentStateChange {
             final int pos = SegmentAlgebra.positionIn(line, taskId);
             if (pos == 0) {
                 // a line head: its one parent is the fork; the root head has no parent
-                return !line.isRoot() && SegmentStates.dead(state(Objects.requireNonNull(line.forkTaskId())));
+                return !line.isRoot() && deadParent(Objects.requireNonNull(line.forkTaskId()));
             }
-            if (!SegmentStates.dead(state(line.tasks().get(pos - 1).taskId()))) {
+            // plan 078 Phase 0: a predecessor SKIPPED by its own `when` is passed - the Task after it runs
+            if (!deadParent(line.tasks().get(pos - 1).taskId())) {
                 return false;
             }
             final JoinCount j = join(taskId);

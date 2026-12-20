@@ -51,4 +51,12 @@ public class ExecContextSegmentTaskStateParams implements BaseParams {
      * line born SKIPPED (a PLACE_NOW graft) is absent until a reset revives it. Not structure.
      */
     public final Set<String> registeredLines = new LinkedHashSet<>();
+
+    /**
+     * Plan 078 Phase 0 (decision 2.2.5): the Tasks of this segment SKIPPED by their own {@code when} - written in the
+     * transaction that sets the Task SKIPPED in MH_TASK. Such a Task is passed, not dead: the SKIPPED closure, the join
+     * counts and {@code 189.230} let the Tasks after it run. A Task SKIPPED any other way - the closure, a PLACE_NOW line -
+     * is not in it. A reset removes the Task again. Optional - absent from records written before it.
+     */
+    public final Set<Long> skippedByCondition = new LinkedHashSet<>();
 }

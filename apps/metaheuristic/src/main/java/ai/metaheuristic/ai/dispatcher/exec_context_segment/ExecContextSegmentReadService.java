@@ -512,6 +512,26 @@ public class ExecContextSegmentReadService {
         return partTxService.partRecordIds(new TreeSet<>(segmentRepository.findIdsByExecContextId(execContextId)), parts);
     }
 
+    /**
+     * Plan 078 Phase 0 (decision 2.2.5): those of {@code taskIds} that were SKIPPED by their own {@code when}, read from the
+     * task-state records of their segments - one record read per segment.
+     */
+    public Set<Long> skippedByCondition(Long execContextId, Collection<Long> taskIds) {
+        final Set<Long> found = new TreeSet<>();
+        final Map<Long, Long> recordOfTask = recordIdOfTasks(execContextId, taskIds, Part.TASK_STATE);
+        for (Long recordId : new TreeSet<>(recordOfTask.values())) {
+            taskStateRepository.findById(recordId).ifPresent(ts -> {
+                final Set<Long> marked = ts.getExecContextSegmentTaskStateParams().skippedByCondition;
+                recordOfTask.forEach((taskId, rid) -> {
+                    if (rid.equals(recordId) && marked.contains(taskId)) {
+                        found.add(taskId);
+                    }
+                });
+            });
+        }
+        return found;
+    }
+
     /** 076 Phase 7: Task id -> the id of its segment's record of {@code part}, for the Tasks that are in a segment. */
     public Map<Long, Long> recordIdOfTasks(Long execContextId, Collection<Long> taskIds, Part part) {
         final Map<Long, Long> segmentOfTask = segmentIdOfTasks(execContextId, taskIds);

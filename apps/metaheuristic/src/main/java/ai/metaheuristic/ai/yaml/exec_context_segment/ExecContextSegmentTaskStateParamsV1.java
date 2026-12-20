@@ -42,4 +42,7 @@ public class ExecContextSegmentTaskStateParamsV1 implements BaseParams {
     public final Map<Long, EnumsApi.TaskExecState> states = new HashMap<>();
 
     public final Set<String> registeredLines = new LinkedHashSet<>();
+
+    // plan 078 Phase 0: optional, absent from records written before it - no new version is needed
+    public final Set<Long> skippedByCondition = new LinkedHashSet<>();
 }
