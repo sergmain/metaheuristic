@@ -44,6 +44,13 @@ public class SourceCodeGraph {
         public String groups;
     }
 
+    /**
+     * DSL v4 (078, Phase 3): the source code started after an ExecContext of this source code finished with an outcome -
+     * the value of its output Variable {@code outcome}. {@code byPerson}: a person starts it; otherwise it starts on its
+     * own. MH stores and returns successors, it starts nothing.
+     */
+    public record Successor(String outcome, String sourceCodeUid, boolean byPerson) {}
+
 
     public String uid;
     public boolean clean = false;
@@ -55,6 +62,8 @@ public class SourceCodeGraph {
 
     public final List<ExecContextParams.Process> processes = new ArrayList<>();
     public final List<ExecContextParams.Group> groups = new ArrayList<>();
+    // DSL v4 (078): the successors block, one per outcome
+    public final List<Successor> successors = new ArrayList<>();
 
     public final ExecContextParams.VariableDeclaration variables = new ExecContextParams.VariableDeclaration();
     public final DirectedAcyclicGraph<ExecContextApiData.ProcessVertex, DefaultEdge> processGraph = new DirectedAcyclicGraph<>(DefaultEdge.class);

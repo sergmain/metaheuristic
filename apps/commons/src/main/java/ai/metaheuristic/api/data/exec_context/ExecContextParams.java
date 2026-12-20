@@ -359,6 +359,15 @@ public class ExecContextParams implements BaseParams {
         public String driver;
         @Nullable
         public String at;
+        /**
+         * DSL v4 (078): the SpEL condition over the last round's outputs that ends the repeat; null - the graft is not
+         * repeated
+         */
+        @Nullable
+        public String repeatUntil;
+        /** DSL v4 (078): the most rounds a repeated graft runs; null when {@link #repeatUntil} is null */
+        @Nullable
+        public Integer repeatMax;
 
         public Graft(String groupName) {
             this.groupName = groupName;

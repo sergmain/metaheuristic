@@ -231,6 +231,11 @@ public class ExecContextParamsV2 implements BaseParams {
         public String driver;
         @Nullable
         public String at;
+        // DSL v4 (078): optional, absent from records written before it - no new version is needed
+        @Nullable
+        public String repeatUntil;
+        @Nullable
+        public Integer repeatMax;
 
         public GraftV2(String groupName) {
             this.groupName = groupName;

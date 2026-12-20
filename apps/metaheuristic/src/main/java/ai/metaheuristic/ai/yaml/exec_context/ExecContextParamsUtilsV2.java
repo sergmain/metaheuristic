@@ -124,6 +124,8 @@ public class ExecContextParamsUtilsV2
         g.outputBindings.addAll(g2.outputBindings);
         g.driver = g2.driver;
         g.at = g2.at;
+        g.repeatUntil = g2.repeatUntil;
+        g.repeatMax = g2.repeatMax;
         return g;
     }
 

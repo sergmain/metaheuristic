@@ -38,6 +38,17 @@ sourceElement
     | templateDecl
     | groupDecl
     | forLoop
+    | successorsBlock
+    ;
+
+// --- Successors (DSL v4, 078): the source code started after an ExecContext finished with an outcome ---
+// successors { on "VERIFIED" -> "nrvv-whole-line-1.0"   on "UNRESOLVED" -> "nrvv-requirement-repair-1.0" by person }
+successorsBlock
+    : 'successors' '{' successorDecl* '}'
+    ;
+
+successorDecl
+    : 'on' STRING '->' STRING ('by' 'person')?
     ;
 
 // --- Source-level constant definitions ---
@@ -299,8 +310,14 @@ groupOutputs
 
 // --- Graft (DSL v2): runtime instantiation of a group in the same EC, expanded natively ---
 // graft g bind (inA, inB -> outC) driver run-now at target
+// DSL v4 (078): `repeat until <condition> max <n>` grafts the group again, round by round, while the condition over the
+// last round's outputs is false and fewer than n rounds ran
 graftDecl
-    : 'graft' idRef graftBind? graftDriver? graftAt?
+    : 'graft' idRef graftBind? graftDriver? graftAt? graftRepeat?
+    ;
+
+graftRepeat
+    : 'repeat' 'until' conditionExpr 'max' INT
     ;
 
 graftBind
@@ -346,6 +363,8 @@ keyword
     | 'tries' | 'tag' | 'priority' | 'pre' | 'post' | 'params'
     | 'sequential' | 'parallel' | 'race' | 'template' | 'for' | 'in'
     | 'group' | 'reset-point' | 'graft'
+    | 'repeat' | 'until' | 'max'
+    | 'successors' | 'by' | 'person'
     | 'anchor'
     | 'internal' | 'type' | 'description' | 'ext' | 'nullable' | 'array' | 'parentContext' | 'sourcing'
     | 'on' | 'off' | 'omitInline' | 'cacheMeta'
