@@ -43,6 +43,16 @@ public class ExecSourceCodeTopLevelService {
     private final TaskFinishingTxService taskFinishingTxService;
     private final TaskWithInternalContextTopLevelService taskWithInternalContextTopLevelService;
 
+    /**
+     * Plan 078 Phase 0, defect 2: the Task of a long-running ExecContext that can't end normally - its child no longer
+     * exists - ends with an error.
+     */
+    public void finishLongRunningTaskWithError(DispatcherParamsYaml.LongRunningExecContext longRunningExecContext, String console) {
+        TxUtils.checkTxNotExists();
+        TaskSyncService.getWithSyncVoid(longRunningExecContext.taskId,
+                () -> taskFinishingTxService.finishWithErrorWithTx(longRunningExecContext.taskId, console));
+    }
+
     public void finishLongRunningTask(DispatcherParamsYaml.LongRunningExecContext longRunningExecContext, EnumsApi.ExecContextState state) {
         TxUtils.checkTxNotExists();
 
