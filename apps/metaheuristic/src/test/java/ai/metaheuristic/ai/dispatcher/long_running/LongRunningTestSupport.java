@@ -224,6 +224,19 @@ public class LongRunningTestSupport {
                 .orElseThrow(() -> new AssertionError("Task #" + task.id + " has no output " + outputName));
     }
 
+    /** The ExecContext's own inputs, as its SourceCode declares them, in order: {@code name=value} separated by spaces. */
+    public String inputsOf(Long execContextId) {
+        final ExecContextImpl ec = execContextCache.findById(execContextId, true);
+        assertNotNull(ec, "ExecContext #" + execContextId + " must exist");
+        return ec.getExecContextParamsYaml().variables.inputs.stream()
+                .map(input -> {
+                    final var v = variableTxService.findVariableInAllInternalContexts(
+                            input.name, ai.metaheuristic.commons.CommonConsts.TOP_LEVEL_CONTEXT_ID, execContextId);
+                    return input.name + "=" + (v == null ? "<absent>" : valueOf(v.id));
+                })
+                .collect(Collectors.joining(" "));
+    }
+
     /** The long-running registrations left for the ExecContexts of the tree. */
     public List<DispatcherParamsYaml.LongRunningExecContext> registrationsOf(Long rootExecContextId) {
         final Set<Long> tree = new HashSet<>(treeOf(rootExecContextId));
