@@ -126,6 +126,7 @@ public class ExecContextParamsUtilsV2
         g.at = g2.at;
         g.repeatUntil = g2.repeatUntil;
         g.repeatMax = g2.repeatMax;
+        g2.repeatCarry.forEach(c -> g.repeatCarry.add(new ExecContextParams.Carry(c.output, c.input)));
         return g;
     }
 

@@ -37,6 +37,8 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * Plan 078 Phase 1: DSL v4 {@code repeat until <condition> max <n>} on a graft - parsed into
  * {@link ExecContextParams.Graft#repeatUntil} (SpEL, as {@code when} is) and {@link ExecContextParams.Graft#repeatMax}.
+ * Phase 2: {@code carry (out -> in, ...)} - parsed into {@link ExecContextParams.Graft#repeatCarry}; a Variable is
+ * immutable, so a repeated group has no input and output of one name - a value is carried under another name.
  */
 @Execution(ExecutionMode.CONCURRENT)
 public class MhscRepeatGraftParseTest {
@@ -46,16 +48,16 @@ public class MhscRepeatGraftParseTest {
                 variables {
                     <- n
                 }
-                group counter (<- n) (-> n) reset-point step {
+                group counter (<- prev) (-> n) reset-point step {
                     step := internal mh.evaluation {
-                        <- n
+                        <- prev
                         -> n
-                        meta expression = "n = n + 1"
+                        meta expression = "n = prev + 1"
                     }
                 }
                 wrapper := internal mh.nop {
                     sequential {
-                        graft counter bind (n -> n) driver run-now repeat until n >= 3 max 10
+                        graft counter bind (n -> result) driver run-now repeat until n >= 3 max 10 carry (n -> prev)
                     }
                 }
             }
@@ -76,25 +78,93 @@ public class MhscRepeatGraftParseTest {
         final ExecContextParams.Graft graft = onlyGraft(g);
         assertEquals("counter", graft.groupName);
         assertEquals(List.of("n"), graft.inputBindings);
-        assertEquals(List.of("n"), graft.outputBindings);
+        assertEquals(List.of("result"), graft.outputBindings);
         assertEquals("run-now", graft.driver);
         assertEquals("n >= 3", graft.repeatUntil);
         assertEquals(10, graft.repeatMax);
+        assertEquals(List.of(new ExecContextParams.Carry("n", "prev")), graft.repeatCarry);
+    }
+
+    @Test
+    public void test_carryOfTwoPairs_parsedInOrder() {
+        final String src = """
+                source "test-repeat-graft-two-carries-1.0" {
+                    group pair (<- prevA, prevB, fixed) (-> a, b) reset-point step {
+                        step := internal mh.nop {
+                            <- prevA, prevB, fixed
+                            -> a, b
+                        }
+                    }
+                    wrapper := internal mh.nop {
+                        sequential {
+                            graft pair bind (x, y, z) driver run-now repeat until a > b max 5 carry (a -> prevA, b -> prevB)
+                        }
+                    }
+                }
+                """;
+        final ExecContextParams.Graft graft = onlyGraft(SourceCodeGraphFactory.parse(EnumsApi.SourceCodeLang.mhsc, src));
+        assertEquals(List.of(new ExecContextParams.Carry("a", "prevA"), new ExecContextParams.Carry("b", "prevB")), graft.repeatCarry);
+    }
+
+    @Test
+    public void test_repeatWithoutCarry_hasNoPairs() {
+        final String src = COUNTER.replace(" carry (n -> prev)", "");
+        final ExecContextParams.Graft graft = onlyGraft(SourceCodeGraphFactory.parse(EnumsApi.SourceCodeLang.mhsc, src));
+        assertEquals("n >= 3", graft.repeatUntil);
+        assertEquals(List.of(), graft.repeatCarry);
+    }
+
+    @Test
+    public void test_repeatedGroupWithInputAndOutputOfOneName_refused() {
+        final String src = COUNTER.replace("group counter (<- prev) (-> n)", "group counter (<- n) (-> n)")
+                .replace("<- prev\n", "<- n\n").replace(" carry (n -> prev)", "");
+        final SourceCodeGraphException e = assertThrows(SourceCodeGraphException.class,
+                () -> SourceCodeGraphFactory.parse(EnumsApi.SourceCodeLang.mhsc, src));
+        assertTrue(e.getMessage().contains("01.564.610"), e.getMessage());
+        assertTrue(e.getMessage().contains("[n]"), e.getMessage());
+    }
+
+    @Test
+    public void test_carryOfNoOutputOfTheGroup_refused() {
+        final String src = COUNTER.replace("carry (n -> prev)", "carry (other -> prev)");
+        final SourceCodeGraphException e = assertThrows(SourceCodeGraphException.class,
+                () -> SourceCodeGraphFactory.parse(EnumsApi.SourceCodeLang.mhsc, src));
+        assertTrue(e.getMessage().contains("01.564.620"), e.getMessage());
+        assertTrue(e.getMessage().contains("'other'"), e.getMessage());
+    }
+
+    @Test
+    public void test_carryIntoNoInputOfTheGroup_refused() {
+        final String src = COUNTER.replace("carry (n -> prev)", "carry (n -> other)");
+        final SourceCodeGraphException e = assertThrows(SourceCodeGraphException.class,
+                () -> SourceCodeGraphFactory.parse(EnumsApi.SourceCodeLang.mhsc, src));
+        assertTrue(e.getMessage().contains("01.564.630"), e.getMessage());
+        assertTrue(e.getMessage().contains("'other'"), e.getMessage());
+    }
+
+    @Test
+    public void test_carryIntoOneInputTwice_refused() {
+        final String src = COUNTER.replace("group counter (<- prev) (-> n)", "group counter (<- prev) (-> n, m)")
+                .replace("-> n\n", "-> n, m\n")
+                .replace("carry (n -> prev)", "carry (n -> prev, m -> prev)");
+        final SourceCodeGraphException e = assertThrows(SourceCodeGraphException.class,
+                () -> SourceCodeGraphFactory.parse(EnumsApi.SourceCodeLang.mhsc, src));
+        assertTrue(e.getMessage().contains("01.564.640"), e.getMessage());
     }
 
     @Test
     public void test_untilWithStringAndNotEqual_transpiledAsWhenIs() {
         final String src = """
                 source "test-repeat-graft-verdict-1.0" {
-                    group round (<- round) (-> round, verdict) reset-point judge {
+                    group round (<- prevRound) (-> round, verdict) reset-point judge {
                         judge := internal mh.nop {
-                            <- round
+                            <- prevRound
                             -> round, verdict
                         }
                     }
                     wrapper := internal mh.nop {
                         sequential {
-                            graft round bind (round -> round, verdict) driver run-now repeat until verdict != "REPAIR" max 10
+                            graft round bind (start -> round, verdict) driver run-now repeat until verdict != "REPAIR" max 10 carry (round -> prevRound)
                         }
                     }
                 }
@@ -115,10 +185,11 @@ public class MhscRepeatGraftParseTest {
 
     @Test
     public void test_graftWithoutRepeat_hasNoUntilAndNoMax() {
-        final String src = COUNTER.replace(" repeat until n >= 3 max 10", "");
+        final String src = COUNTER.replace(" repeat until n >= 3 max 10 carry (n -> prev)", "");
         final ExecContextParams.Graft graft = onlyGraft(SourceCodeGraphFactory.parse(EnumsApi.SourceCodeLang.mhsc, src));
         assertNull(graft.repeatUntil);
         assertNull(graft.repeatMax);
+        assertEquals(List.of(), graft.repeatCarry);
     }
 
     @Test
@@ -152,18 +223,18 @@ public class MhscRepeatGraftParseTest {
         final String src = """
                 source "test-repeat-keywords-as-ids-1.0" {
                     variables {
-                        <- repeat, until, max
+                        <- repeat, until, max, carry
                         -> out
                     }
                     step := internal mh.nop {
-                        <- repeat, until, max
+                        <- repeat, until, max, carry
                         -> out
                         when max > 1
                     }
                 }
                 """;
         final SourceCodeGraph g = SourceCodeGraphFactory.parse(EnumsApi.SourceCodeLang.mhsc, src);
-        assertEquals(List.of("repeat", "until", "max"), g.variables.inputs.stream().map(v -> v.name).toList());
+        assertEquals(List.of("repeat", "until", "max", "carry"), g.variables.inputs.stream().map(v -> v.name).toList());
         assertEquals("max > 1", g.processes.stream().filter(p -> "step".equals(p.processCode)).findFirst().orElseThrow().condition);
     }
 

@@ -61,4 +61,15 @@ public class CommonConsts {
     public static final String TOP_LEVEL_CONTEXT_ID = "1";
     public static final String SECOND_LEVEL_CONTEXT_ID = "1,2";
     public static final String MH_FINISH_FUNCTION = "mh.finish";
+    /** DSL v4 (078 Phase 2): the internal function of the gate Task that ends each round of a repeated graft */
+    public static final String MH_REPEAT_FUNCTION = "mh.repeat";
+    /** DSL v4 (078 Phase 2): the gate's process code is the graft node's process code with this suffix */
+    public static final String REPEAT_GATE_SUFFIX = ":repeat";
+    /** DSL v4 (078 Phase 2): the round number of a repeated graft, written at each round's line ctx */
+    public static final String REPEAT_ROUND_VARIABLE = "mh_repeat_round";
+    /**
+     * DSL v4 (078 Phase 2): the line ctx of the previous round, written at each round from the second on - a round whose ctx
+     * is one of these values has a later round, and a reset reaching it is refused
+     */
+    public static final String REPEAT_PREVIOUS_VARIABLE = "mh_repeat_previous";
 }

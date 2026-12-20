@@ -236,10 +236,20 @@ public class ExecContextParamsV2 implements BaseParams {
         public String repeatUntil;
         @Nullable
         public Integer repeatMax;
+        public final List<CarryV2> repeatCarry = new ArrayList<>();
 
         public GraftV2(String groupName) {
             this.groupName = groupName;
         }
+    }
+
+    // DSL v4 (078): optional, absent from records written before it - no new version is needed
+    @Data
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class CarryV2 {
+        public String output;
+        public String input;
     }
 
     @Data

@@ -148,6 +148,32 @@ public class SourceCodeGraphLanguageMhsc implements SourceCodeGraphLanguage {
                                 + "' reads '" + name + "', which is no output of the group, outputs: " + new TreeSet<>(outputs));
                     }
                 }
+                // a Variable is immutable: a round's input, bound at the round's ctx before its Tasks exist, is never one of
+                // its outputs - so a group repeated by a graft has no input and output of one name; a value is carried
+                // from round to round under another name
+                final Set<String> inputs = group.inputs.stream().map(v -> v.name).collect(Collectors.toSet());
+                final Set<String> both = new TreeSet<>(inputs);
+                both.retainAll(outputs);
+                if (!both.isEmpty()) {
+                    throw new SourceCodeGraphException("01.564.610 group '" + graft.groupName + "' of a repeated graft has an "
+                            + "input and an output of one name: " + both + " - a Variable is immutable, carry the value under another "
+                            + "name: carry (<output> -> <input>)");
+                }
+                final Set<String> carriedInputs = new HashSet<>();
+                for (ExecContextParams.Carry c : graft.repeatCarry) {
+                    if (!outputs.contains(c.output)) {
+                        throw new SourceCodeGraphException("01.564.620 'carry' of the repeated graft of group '" + graft.groupName
+                                + "' takes '" + c.output + "', which is no output of the group, outputs: " + new TreeSet<>(outputs));
+                    }
+                    if (!inputs.contains(c.input)) {
+                        throw new SourceCodeGraphException("01.564.630 'carry' of the repeated graft of group '" + graft.groupName
+                                + "' gives '" + c.input + "', which is no input of the group, inputs: " + new TreeSet<>(inputs));
+                    }
+                    if (!carriedInputs.add(c.input)) {
+                        throw new SourceCodeGraphException("01.564.640 'carry' of the repeated graft of group '" + graft.groupName
+                                + "' gives input '" + c.input + "' twice");
+                    }
+                }
             });
         }
 
@@ -779,6 +805,12 @@ public class SourceCodeGraphLanguageMhsc implements SourceCodeGraphLanguage {
                 }
                 graft.repeatUntil = emitSpelCondition(ctx.graftRepeat().conditionExpr());
                 graft.repeatMax = max;
+                if (ctx.graftRepeat().graftCarry() != null) {
+                    // `carry (out -> in, ...)`: round n's output `out` is bound to round n+1's input `in`
+                    for (MhSourceCodeParser.CarryPairContext pair : ctx.graftRepeat().graftCarry().carryPair()) {
+                        graft.repeatCarry.add(new ExecContextParams.Carry(resolveIdRef(pair.idRef(0)), resolveIdRef(pair.idRef(1))));
+                    }
+                }
                 repeatedGrafts.put(graft, conditionNames(ctx.graftRepeat().conditionExpr()));
             }
             process.graft = graft;

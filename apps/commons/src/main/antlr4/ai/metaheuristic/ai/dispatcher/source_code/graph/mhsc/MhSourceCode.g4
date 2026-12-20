@@ -312,12 +312,22 @@ groupOutputs
 // graft g bind (inA, inB -> outC) driver run-now at target
 // DSL v4 (078): `repeat until <condition> max <n>` grafts the group again, round by round, while the condition over the
 // last round's outputs is false and fewer than n rounds ran
+// `carry (out -> in, ...)`: round n's output `out` is bound to round n+1's input `in`. A Variable is immutable, so a
+// carried value always changes its name: a group's input and output never share one
 graftDecl
     : 'graft' idRef graftBind? graftDriver? graftAt? graftRepeat?
     ;
 
 graftRepeat
-    : 'repeat' 'until' conditionExpr 'max' INT
+    : 'repeat' 'until' conditionExpr 'max' INT graftCarry?
+    ;
+
+graftCarry
+    : 'carry' '(' carryPair (',' carryPair)* ')'
+    ;
+
+carryPair
+    : idRef '->' idRef
     ;
 
 graftBind
@@ -363,7 +373,7 @@ keyword
     | 'tries' | 'tag' | 'priority' | 'pre' | 'post' | 'params'
     | 'sequential' | 'parallel' | 'race' | 'template' | 'for' | 'in'
     | 'group' | 'reset-point' | 'graft'
-    | 'repeat' | 'until' | 'max'
+    | 'repeat' | 'until' | 'max' | 'carry'
     | 'successors' | 'by' | 'person'
     | 'anchor'
     | 'internal' | 'type' | 'description' | 'ext' | 'nullable' | 'array' | 'parentContext' | 'sourcing'

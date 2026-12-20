@@ -48,6 +48,8 @@ public class TaskResetService {
     private final ExecContextAnchorService anchorService;
     // 076 Phase 7: the lock set of a reset - the part records of the reset Task's segment
     private final ExecContextSegmentReadService segmentReadService;
+    // DSL v4 (078 Phase 2): a reset reaching a round of a repeat which has a later round is refused
+    private final ai.metaheuristic.ai.dispatcher.internal_functions.repeat.RepeatResetGuard repeatResetGuard;
 
     /**
      * 072 Phase 4: re-executes {@code execContextId} from {@code anchor} - the Task its entry holds in this ExecContext -
@@ -67,6 +69,7 @@ public class TaskResetService {
         if (ec == null) {
             return;
         }
+        repeatResetGuard.checkReset(execContextId, taskId);
 
             // 076 Phase 7: graph, task state and variable state of the reset Task's segment; the records of its descendants'
             // segments and of the removed lines' segments come through the retry (SegmentLocks), the ExecContext lock stays

@@ -22,6 +22,7 @@ import ai.metaheuristic.api.data.BaseParams;
 import ai.metaheuristic.api.data.function.SimpleFunctionDefinition;
 import ai.metaheuristic.api.sourcing.DiskInfo;
 import ai.metaheuristic.api.sourcing.GitInfo;
+import ai.metaheuristic.commons.CommonConsts;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonPropertyOrder;
 import lombok.*;
@@ -368,10 +369,24 @@ public class ExecContextParams implements BaseParams {
         /** DSL v4 (078): the most rounds a repeated graft runs; null when {@link #repeatUntil} is null */
         @Nullable
         public Integer repeatMax;
+        /**
+         * DSL v4 (078): the carried pairs - round n's output {@link Carry#output} is bound to round n+1's input
+         * {@link Carry#input}; an input that no pair names keeps its round-1 binding
+         */
+        public final List<Carry> repeatCarry = new ArrayList<>();
 
         public Graft(String groupName) {
             this.groupName = groupName;
         }
+    }
+
+    /** DSL v4 (078): one carried pair of a repeated graft - a Variable is immutable, so the two names differ. */
+    @Data
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class Carry {
+        public String output;
+        public String input;
     }
 
     public boolean clean;
@@ -419,8 +434,41 @@ public class ExecContextParams implements BaseParams {
                     processMap.putIfAbsent(p.processCode, p);
                 }
             }
+            // DSL v4 (078 Phase 2): the gate ending each round of a repeated graft runs as a real task but is in no list -
+            // it is derived from its graft node
+            final List<Process> gates = new ArrayList<>();
+            for (Process p : processMap.values()) {
+                if (p.graft != null && p.graft.repeatUntil != null) {
+                    gates.add(repeatGateOf(p));
+                }
+            }
+            gates.forEach(g -> processMap.putIfAbsent(g.processCode, g));
         }
         return processMap.get(processCode);
+    }
+
+    /** DSL v4 (078 Phase 2): the process code of the gate that ends each round of the repeated graft {@code graftCode}. */
+    public static String repeatGateCode(String graftCode) {
+        return graftCode + CommonConsts.REPEAT_GATE_SUFFIX;
+    }
+
+    /** DSL v4 (078 Phase 2): the graft node's process code of a gate's process code; null when it is no gate's. */
+    @Nullable
+    public static String graftCodeOfRepeatGate(String processCode) {
+        return processCode.endsWith(CommonConsts.REPEAT_GATE_SUFFIX)
+                ? processCode.substring(0, processCode.length() - CommonConsts.REPEAT_GATE_SUFFIX.length())
+                : null;
+    }
+
+    /**
+     * DSL v4 (078 Phase 2): the gate of a repeated graft - the internal function {@code mh.repeat}, the last process of each
+     * round's line. It evaluates the graft's {@code until} over the round's outputs, and lays the next round before it
+     * finishes itself, so the join after the graft never sees every round finished while one is still to come.
+     */
+    public static Process repeatGateOf(Process graftNode) {
+        final String code = repeatGateCode(graftNode.processCode);
+        return new Process(code, code, graftNode.internalContextId, new FunctionDefinition(
+                CommonConsts.MH_REPEAT_FUNCTION, "", EnumsApi.FunctionExecContext.internal, EnumsApi.FunctionRefType.code));
     }
 
 }

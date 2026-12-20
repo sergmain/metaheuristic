@@ -305,6 +305,14 @@ public class ExecContextGraftService {
      * findByIdReadOnly), so it is valid both tx-free (public attachGroup) and inside a tx (in-band).
      */
     public GraftSetup graftSetup(Long execContextId, Long targetTaskId, GroupRef groupRef) {
+        return graftSetup(execContextId, targetTaskId, groupRef, null);
+    }
+
+    /**
+     * @param repeatedGraft DSL v4 (078 Phase 2): the graft node of a repeated graft - the line it lays ends with the round's
+     *                      gate ({@link ExecContextParams#repeatGateOf}); null for a graft that isn't repeated
+     */
+    public GraftSetup graftSetup(Long execContextId, Long targetTaskId, GroupRef groupRef, ExecContextParams.@Nullable Process repeatedGraft) {
         ExecContextImpl ec = execContextCache.findById(execContextId, true);
         if (ec == null) {
             throw new IllegalStateException("830.040 ExecContext #" + execContextId + " not found");
@@ -324,7 +332,7 @@ public class ExecContextGraftService {
         final InternalFunctionData.ExecutionContextData ecd;
         if (groupRef.groupName() != null) {
             ecd = resolveGroupBody(sec, targetTaskId, groupRef.groupName(),
-                    ContextUtils.getProcessContextId(ContextUtils.getLevel(targetTpy.task.taskContextId)));
+                    ContextUtils.getProcessContextId(ContextUtils.getLevel(targetTpy.task.taskContextId)), repeatedGraft);
         }
         else {
             ecd = internalFunctionService.getSubProcesses(sec, targetTpy, targetTaskId);
@@ -488,8 +496,17 @@ public class ExecContextGraftService {
      */
     public GraftResult attachGroupInBandRunNow(Long execContextId, Long targetTaskId, String groupName,
                                                List<InputBinding> inputBindings) {
+        return attachGroupInBandRunNow(execContextId, targetTaskId, groupName, inputBindings, null);
+    }
+
+    /**
+     * @param repeatedGraft DSL v4 (078 Phase 2): the graft node of a repeated graft - the line ends with the round's gate;
+     *                      null for a graft that isn't repeated
+     */
+    public GraftResult attachGroupInBandRunNow(Long execContextId, Long targetTaskId, String groupName,
+                                               List<InputBinding> inputBindings, ExecContextParams.@Nullable Process repeatedGraft) {
         TxUtils.checkTxExists();
-        GraftSetup s = graftSetup(execContextId, targetTaskId, new GroupRef(groupName));
+        GraftSetup s = graftSetup(execContextId, targetTaskId, new GroupRef(groupName), repeatedGraft);
         // 041 Phase 8: today's sequential sibling number, from the segments (decision 10 is out-of-band only)
         final String lineCtxId = lineCtxService.nextSequentialLineCtx(execContextId, s.lineBaseCtxId());
         List<Long> unwiredTails = new ArrayList<>();
@@ -519,7 +536,8 @@ public class ExecContextGraftService {
      * </ul>
      */
     private InternalFunctionData.ExecutionContextData resolveGroupBody(
-            ExecContextApiData.SimpleExecContext sec, Long targetTaskId, String groupName, String targetProcessCtx) {
+            ExecContextApiData.SimpleExecContext sec, Long targetTaskId, String groupName, String targetProcessCtx,
+            ExecContextParams.@Nullable Process repeatedGraft) {
 
         ExecContextParams.Group group = null;
         for (ExecContextParams.Group g : sec.paramsYaml.groups) {
@@ -557,6 +575,11 @@ public class ExecContextGraftService {
             String rebasedCtx = targetProcessCtx + ContextUtils.CONTEXT_DIGIT_SEPARATOR + p.internalContextId;
             subProcesses.add(new ExecContextApiData.ProcessVertex(vid++, p.processCode, rebasedCtx));
         }
+        // DSL v4 (078 Phase 2): a round of a repeated graft ends with its gate, at the round's own ctx
+        final ExecContextParams.@Nullable Process gate = repeatedGraft == null ? null : ExecContextParams.repeatGateOf(repeatedGraft);
+        if (gate != null && !subProcesses.isEmpty()) {
+            subProcesses.add(new ExecContextApiData.ProcessVertex(vid++, gate.processCode, subProcesses.getLast().processContextId));
+        }
 
         // Synthetic sequential parent - the graft is FLAT/sequential (O7); it is an anchor, never created.
         ExecContextParams.Process parent = new ExecContextParams.Process();
@@ -568,6 +591,9 @@ public class ExecContextGraftService {
         bodyParams.clean = sec.paramsYaml.clean;
         bodyParams.variables.inline.putAll(sec.paramsYaml.variables.inline);
         bodyParams.processes.addAll(group.body);
+        if (gate != null) {
+            bodyParams.processes.add(gate);
+        }
 
         InternalFunctionData.ExecutionContextData ecd = new InternalFunctionData.ExecutionContextData(
                 new InternalFunctionData.InternalFunctionProcessingResult(Enums.InternalFunctionProcessing.ok));

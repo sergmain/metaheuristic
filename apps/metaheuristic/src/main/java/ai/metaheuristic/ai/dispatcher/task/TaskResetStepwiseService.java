@@ -84,6 +84,8 @@ public class TaskResetStepwiseService {
     private final TaskRepository taskRepository;
     private final InternalFunctionRegisterService internalFunctionRegisterService;
     private final TaskResetStepwiseTxService txService;
+    // DSL v4 (078 Phase 2): a reset reaching a round of a repeat which has a later round is refused
+    private final ai.metaheuristic.ai.dispatcher.internal_functions.repeat.RepeatResetGuard repeatResetGuard;
 
     public void resetTaskAndExecContext(Long execContextId, Long taskId) {
         TxUtils.checkTxNotExists();
@@ -91,6 +93,7 @@ public class TaskResetStepwiseService {
         if (ec == null) {
             return;
         }
+        repeatResetGuard.checkReset(execContextId, taskId);
 
         // 1. the Task and its descendants - no transaction, no lock
         final ExecContextSegmentReadService.LineGraph lineGraph = segmentReadService.lineGraph(execContextId);
