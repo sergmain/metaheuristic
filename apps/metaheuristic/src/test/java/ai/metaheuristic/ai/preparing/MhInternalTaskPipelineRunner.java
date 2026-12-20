@@ -302,6 +302,26 @@ public class MhInternalTaskPipelineRunner {
         fail("Tree of ExecContext #" + rootExecContextId + " did not end within " + maxIterations + " iterations");
     }
 
+    /**
+     * Plan 078 Phase 0: one pass over one ExecContext - the scheduler's state updates, then every ready Task run once. For
+     * a test that must act between two steps of a run (delete a child, stop a parent).
+     *
+     * @return true when at least one Task was run
+     */
+    public boolean runOnePass(Long execContextId, SyntheticDataProvider syntheticDataProvider) {
+        TxUtils.checkTxNotExists();
+        processScheduledTasks();
+        ExecContextImpl ec = execContextCache.findById(execContextId, true);
+        assertNotNull(ec);
+        final boolean progressed = runReadyTasks(ec, syntheticDataProvider);
+        processScheduledTasks();
+        return progressed;
+    }
+
+    public boolean runOnePass(Long execContextId) {
+        return runOnePass(execContextId, INTERNAL_ONLY);
+    }
+
     public void runTreeToCompletion(Long rootExecContextId, int maxIterations) {
         runTreeToCompletion(rootExecContextId, INTERNAL_ONLY, maxIterations);
     }
