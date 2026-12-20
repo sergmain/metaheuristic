@@ -79,6 +79,8 @@ import static org.junit.jupiter.api.Assertions.*;
 public class LongRunningTestSupport {
 
     public static final String MULTIPLY_FUNCTION = "mh.multiply:1.2";
+    /** The external Function of the lifecycle tests' waiting child - mhsc names a Function without a colon. */
+    public static final String WAIT_FUNCTION = "mh.test-078-wait_1.0";
 
     private final PreparingSourceCodeInitService preparingSourceCodeInitService;
     private final ExecContextCreatorTopLevelService execContextCreatorTopLevelService;
@@ -152,10 +154,14 @@ public class LongRunningTestSupport {
         return ec;
     }
 
-    /** Simulates the factorial's {@code mh.multiply:1.2}: {@code result = inputValue * index}. */
+    /**
+     * Simulates the factorial's {@code mh.multiply:1.2}: {@code result = inputValue * index}; and {@code mh.test-078-wait_1.0}
+     * the same way - with one input it copies it.
+     */
     public MhInternalTaskPipelineRunner.SyntheticDataProvider multiply() {
         return (functionCode, tpy) -> {
-            assertEquals(MULTIPLY_FUNCTION, functionCode, "only mh.multiply:1.2 is external in these fixtures");
+            assertTrue(MULTIPLY_FUNCTION.equals(functionCode) || WAIT_FUNCTION.equals(functionCode),
+                    "only " + MULTIPLY_FUNCTION + " and " + WAIT_FUNCTION + " are external in these fixtures, not " + functionCode);
             long product = 1;
             for (TaskParamsYaml.InputVariable input : tpy.task.inputs) {
                 product *= Long.parseLong(variableTxService.getVariableDataAsString(input.id).strip());

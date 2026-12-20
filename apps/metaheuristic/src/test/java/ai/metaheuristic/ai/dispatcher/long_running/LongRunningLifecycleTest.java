@@ -20,6 +20,10 @@ import ai.metaheuristic.ai.MhComplexTestConfig;
 import ai.metaheuristic.ai.dispatcher.beans.ExecContextImpl;
 import ai.metaheuristic.ai.dispatcher.beans.TaskImpl;
 import ai.metaheuristic.ai.dispatcher.data.ExecContextData;
+import ai.metaheuristic.ai.dispatcher.dispatcher_params.DispatcherParamsService;
+import ai.metaheuristic.ai.dispatcher.dispatcher_params.DispatcherParamsTopLevelService;
+import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextCache;
+import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextFSM;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextSyncService;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextTxService;
 import ai.metaheuristic.ai.dispatcher.repositories.SourceCodeRepository;
@@ -37,6 +41,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.cache.test.autoconfigure.AutoConfigureCache;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.util.AopTestUtils;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Duration;
 import java.util.List;
@@ -65,6 +71,10 @@ public class LongRunningLifecycleTest extends PreparingSourceCode {
     @Autowired private TaskRepository taskRepository;
     @Autowired private SourceCodeTxService sourceCodeTxService;
     @Autowired private SourceCodeRepository sourceCodeRepository;
+    @Autowired private ExecContextFSM execContextFSM;
+    @Autowired private ExecContextCache execContextCache;
+    @Autowired private DispatcherParamsService dispatcherParamsService;
+    @Autowired private DispatcherParamsTopLevelService dispatcherParamsTopLevelService;
 
     /** The pair whose child declares var-output-1 and never writes it - its only process is mh.nop. */
     private static final String CORRECT_PAIR_MAIN = "source_code/yaml/for-testing-exec-source-code-correct.yaml";
@@ -165,6 +175,107 @@ public class LongRunningLifecycleTest extends PreparingSourceCode {
               mh.finish@1=OK
             registrations=0""";
 
+    /** A child that waits: its one Task runs an external Function, which no Processor runs - only the test's simulation. */
+    private static final String WAIT_CHILD = """
+            source "test-078-lr-wait-child-1.0" {
+                variables {
+                    <- in1
+                    -> out1
+                }
+                mul := mh.test-078-wait_1.0 {
+                    <- in1
+                    -> out1
+                }
+            }
+            """;
+
+    private static final String ONE_CALL_PARENT = """
+            source "test-078-lr-one-call-parent-1.0" {
+                variables {
+                    <- x
+                }
+                call := internal mh.exec-source-code {
+                    <- x
+                    -> y
+                    meta source-code-uid = "test-078-lr-wait-child-1.0"
+                }
+            }
+            """;
+
+    /** The child ended ERROR without the finish event; the scheduler pass finished the parent's Task on 035.020. */
+    private static final String LOST_EVENT = """
+            ec0 FINISHED root=- parent=-
+              call@1=ERROR y=<none>
+              mh.finish@1=OK
+            ec1 ERROR root=ec0 parent=ec0
+              mh.finish@1=PRE_INIT
+              mul@1=NONE out1=<none>
+            registrations=0""";
+
+    /**
+     * Characterization (plan 078 Phase 4 changes it): a parent STOPPED while its child runs doesn't stop the child; the
+     * child finishes and its result is stored in the parent's Task.
+     */
+    private static final String PARENT_STOPPED_OBSERVED = """
+            ec0 STOPPED root=- parent=-
+              call@1=OK y=7
+              mh.finish@1=NONE
+            ec1 FINISHED root=ec0 parent=ec0
+              mh.finish@1=OK
+              mul@1=OK out1=7
+            registrations=0""";
+
+    /**
+     * Characterization: what is left of a parent deleted while its child runs, after a scheduler pass - the child is
+     * deleted with its parent, the parent's Task ends with an error on 018.040 (defect 2's path), no registration is left.
+     */
+    private static final String PARENT_DELETED_OBSERVED = "child=gone task=ERROR_WITH_RECOVERY registrations=0";
+
+    private record Started(ExecContextImpl root, Long childId, Long taskId) {}
+
+    /** The one-call parent, run until its child exists, is registered, and its Task waits. */
+    private Started startOneCall() {
+        support.ensureExternalFunction(LongRunningTestSupport.WAIT_FUNCTION);
+        support.sourceCode(WAIT_CHILD, EnumsApi.SourceCodeLang.mhsc);
+        final PreparingData.PreparingSourceCodeData main = support.sourceCode(ONE_CALL_PARENT, EnumsApi.SourceCodeLang.mhsc);
+        final ExecContextImpl root = support.createAndStart(main, Map.of("x", new ExecContextData.VariableValue("7")));
+        setExecContextForTest(root);
+        await().atMost(Duration.ofSeconds(30)).pollInterval(Duration.ofMillis(200)).until(() -> {
+            pipelineRunner.runOnePass(root.id);
+            return support.treeOf(root.id).size() > 1 && support.registrationsOf(root.id).size() == 1;
+        });
+        final Long childId = support.treeOf(root.id).get(1);
+        final Long taskId = support.task(root.id, "call", "1").id;
+        assertEquals(EnumsApi.TaskExecState.IN_PROGRESS, taskState(taskId), "the parent's Task waits for its child");
+        return new Started(root, childId, taskId);
+    }
+
+    private EnumsApi.TaskExecState taskState(Long taskId) {
+        return EnumsApi.TaskExecState.from(Objects.requireNonNull(taskRepository.findByIdReadOnly(taskId)).execState);
+    }
+
+    /** A Task that ended with an error is ERROR_WITH_RECOVERY first, ERROR once its error is final. */
+    private void assertEndedWithError(Long taskId, String message) {
+        final EnumsApi.TaskExecState state = taskState(taskId);
+        assertTrue(state == EnumsApi.TaskExecState.ERROR_WITH_RECOVERY || state == EnumsApi.TaskExecState.ERROR, message + ", state: " + state);
+    }
+
+    /** The child ends this way without its mh.finish - so no finish event is published. */
+    private void endChildWithoutEvent(ExecContextImpl root, Long childId, EnumsApi.ExecContextState state) {
+        ExecContextSyncService.getWithSync(childId, () -> execContextFSM.changeExecContextStateWithTx(state, childId, root.companyId));
+    }
+
+    /** As after a restart: the in-memory DispatcherParamsYaml is dropped and read from the database again. */
+    private void dropDispatcherParamsCopy() {
+        final Object target = AopTestUtils.getUltimateTargetObject(dispatcherParamsService);
+        ReflectionTestUtils.setField(target, "dispatcherCacheValue", null);
+        ReflectionTestUtils.setField(target, "dispatcherParamsYaml", null);
+    }
+
+    private long registrationsOfTask(Long taskId) {
+        return dispatcherParamsTopLevelService.getLongRunningExecContexts().stream().filter(r -> r.taskId.equals(taskId)).count();
+    }
+
     /** A parent passing an `array` input - mh.exec-source-code can't copy it (508.075), after it created the child. */
     private static final String ARRAY_INPUT_PARENT = """
             source "test-078-lr-array-parent-1.0" {
@@ -256,6 +367,80 @@ public class LongRunningLifecycleTest extends PreparingSourceCode {
         assertTrue(ended, "the tree ends");
         assertEquals(PARENT_INCONSISTENT, actual, "the parent's SourceCode no longer validates");
         assertTrue(console(support.task(root.id, "call2", "1")).contains("508.040"), "the second call fails on its missing SourceCode");
+    }
+
+    /** When the finish event isn't handled, the scheduler pass finishes the Task. */
+    @Test
+    public void test_lostFinishEvent() {
+        final Started s = startOneCall();
+        endChildWithoutEvent(s.root(), s.childId(), EnumsApi.ExecContextState.ERROR);
+        assertEquals(EnumsApi.TaskExecState.IN_PROGRESS, taskState(s.taskId()), "no finish event: the Task still waits");
+
+        longRunningTopLevelService.updateStateForLongRunning();
+        final TaskImpl task = Objects.requireNonNull(taskRepository.findByIdReadOnly(s.taskId()));
+        System.out.println("=== lostFinishEvent === task " + taskState(s.taskId()) + ", console: " + console(task) + "\n===");
+        assertEndedWithError(s.taskId(), "the scheduler pass finished the Task");
+        assertTrue(console(task).contains("035.020"), console(task));
+        assertEquals(0, registrationsOfTask(s.taskId()), "the registration is dropped");
+
+        support.runTree(s.root().id, 50);
+        final String actual = support.describeTree(s.root().id);
+        System.out.println("=== lostFinishEvent tree ===\n" + actual + "\n===");
+        assertEquals(LOST_EVENT, actual, "a child ended without the finish event");
+    }
+
+    /** After the registrations are read back from the database (a restart), the scheduler pass finishes the Task. */
+    @Test
+    public void test_restart() {
+        final Started s = startOneCall();
+        endChildWithoutEvent(s.root(), s.childId(), EnumsApi.ExecContextState.ERROR);
+        dropDispatcherParamsCopy();
+        assertEquals(1, registrationsOfTask(s.taskId()), "the registration is read back from the database");
+
+        longRunningTopLevelService.updateStateForLongRunning();
+        final TaskImpl task = Objects.requireNonNull(taskRepository.findByIdReadOnly(s.taskId()));
+        System.out.println("=== restart === task " + taskState(s.taskId()) + ", console: " + console(task) + "\n===");
+        assertEndedWithError(s.taskId(), "the scheduler pass finished the Task");
+        assertTrue(console(task).contains("035.020"), console(task));
+        dropDispatcherParamsCopy();
+        assertEquals(0, registrationsOfTask(s.taskId()), "the dropped registration is stored too");
+    }
+
+    /** Characterization: the parent is STOPPED while its child runs. */
+    @Test
+    public void test_parentStoppedWhileChildRuns() {
+        final Started s = startOneCall();
+        ExecContextSyncService.getWithSync(s.root().id,
+                () -> execContextFSM.changeExecContextStateWithTx(EnumsApi.ExecContextState.STOPPED, s.root().id, s.root().companyId));
+        final boolean ended = support.runTreeAtMost(s.root().id, 12);
+        final String actual = support.describeTree(s.root().id);
+        System.out.println("=== parentStopped === ended " + ended + "\n" + actual + "\n===");
+        assertFalse(ended, "a STOPPED root doesn't end");
+        assertEquals(PARENT_STOPPED_OBSERVED, actual, "the parent STOPPED while its child runs");
+    }
+
+    /** Characterization: the parent is deleted while its child runs; no exception escapes the scheduler pass. */
+    @Test
+    public void test_parentDeletedWhileChildRuns() {
+        final Started s = startOneCall();
+        ExecContextSyncService.getWithSyncVoid(s.root().id, () -> execContextTxService.deleteExecContext(s.root().id));
+        // the related ExecContexts are deleted after the commit, by an event - or not: the result is characterized
+        try {
+            await().atMost(Duration.ofSeconds(10)).pollInterval(Duration.ofMillis(200))
+                    .until(() -> execContextCache.findById(s.childId(), true) == null);
+        }
+        catch (org.awaitility.core.ConditionTimeoutException e) {
+            System.out.println("=== parentDeleted: the child is still there after 10 s");
+        }
+        assertDoesNotThrow(() -> longRunningTopLevelService.updateStateForLongRunning());
+
+        final ExecContextImpl child = execContextCache.findById(s.childId(), true);
+        final TaskImpl task = taskRepository.findByIdReadOnly(s.taskId());
+        final String actual = "child=" + (child == null ? "gone" : EnumsApi.ExecContextState.fromCode(child.state))
+                + " task=" + (task == null ? "gone" : EnumsApi.TaskExecState.from(task.execState))
+                + " registrations=" + registrationsOfTask(s.taskId());
+        System.out.println("=== parentDeleted === " + actual + "\n=== console: " + (task == null ? "-" : console(task)) + "\n===");
+        assertEquals(PARENT_DELETED_OBSERVED, actual, "the parent deleted while its child runs");
     }
 
     /** Defect 2: the child is deleted while the parent's Task waits for it. */
