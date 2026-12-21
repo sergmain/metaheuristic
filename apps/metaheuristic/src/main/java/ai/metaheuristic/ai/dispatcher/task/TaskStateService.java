@@ -78,13 +78,10 @@ public class TaskStateService {
     }
 
     // 041 Phase 10: the parents are passed in - they come from the segments (SegmentStates.parentsOf)
-    // plan 078 Phase 0 (decision 2.2.5): a parent SKIPPED by its own `when` is passed, not dead - the mark is in its
-    // segment's task-state record, written in the transaction that set it SKIPPED, so it is there by the time this runs
-    private boolean allDirectParentsDead(Long execContextId, Set<ExecContextData.TaskVertex> parents) {
+    private boolean allDirectParentsDead(Set<ExecContextData.TaskVertex> parents) {
         if (parents.isEmpty()) {
             return false;
         }
-        final java.util.List<Long> skipped = new java.util.ArrayList<>();
         for (ExecContextData.TaskVertex parent : parents) {
             TaskImpl p = taskRepository.findByIdReadOnly(parent.taskId);
             if (p == null) {
@@ -94,11 +91,8 @@ public class TaskStateService {
             if (st != EnumsApi.TaskExecState.ERROR && st != EnumsApi.TaskExecState.SKIPPED) {
                 return false;
             }
-            if (st == EnumsApi.TaskExecState.SKIPPED) {
-                skipped.add(parent.taskId);
-            }
         }
-        return skipped.isEmpty() || segmentReadService.skippedByCondition(execContextId, skipped).isEmpty();
+        return true;
     }
 
     private void changeTaskStateToInitForChildrenTasksTxEventInternal(ChangeTaskStateToInitForChildrenTasksEvent event) {
@@ -190,7 +184,7 @@ public class TaskStateService {
             // a child with even ONE live parent is a legitimate convergence point (e.g. a condition-gated mh.nop
             // sibling rejoining) and MUST still advance — that is exactly what the earlier reverted `anyParentError`
             // variant got wrong. Leaves (mh.finish) and `tag terminal` vertices are exempt: they must always run.
-            if (allDirectParentsDead(ec.id, parents)
+            if (allDirectParentsDead(parents)
                     && !ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentStates.childrenOf(lineOf, forkedFrom, subTask.taskId).isEmpty()
                     && !ai.metaheuristic.ai.Consts.TAG_TERMINAL.equals(subTask.tag)) {
                 log.info("189.230 not advancing task #{} to INIT: all direct parents are ERROR/SKIPPED (dead branch)", subTask.taskId);

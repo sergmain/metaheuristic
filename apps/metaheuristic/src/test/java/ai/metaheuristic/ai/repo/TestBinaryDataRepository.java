@@ -128,8 +128,7 @@ public class TestBinaryDataRepository extends MhSharedItTest {
 
     /**
      * Plan 078 Phase 2, defect 8: {@code storeData}, the path {@code mh.evaluation} stores an output through, refuses a
-     * Variable that already holds a value (171.170), as {@code update} does (171.100). Was (Green-1): it replaced the
-     * original bytes.
+     * Variable that already holds a value (171.170), as {@code update} does (171.100).
      */
     @Test
     public void test_storingIntoInitedVariable_isRejectedByImmutabilityInvariant() {

@@ -34,7 +34,6 @@ import java.util.*;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
-import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static ai.metaheuristic.commons.CommonConsts.MH_FINISH_FUNCTION;
@@ -104,9 +103,6 @@ public class SourceCodeGraphLanguageMhsc implements SourceCodeGraphLanguage {
         private String currentInternalContextId;
         private Set<ExecContextApiData.ProcessVertex> parentProcesses;
         private boolean finishPresent = false;
-        // DSL v4 (078): every repeated graft and the names its `until` reads - checked against its group's outputs once the
-        // walk is over, because a group may be declared after the graft that uses it
-        private final Map<ExecContextParams.Graft, Set<String>> repeatedGrafts = new IdentityHashMap<>();
 
         MhscVisitor(Supplier<String> contextIdSupplier) {
             this.contextIdSupplier = contextIdSupplier;
@@ -127,83 +123,7 @@ public class SourceCodeGraphLanguageMhsc implements SourceCodeGraphLanguage {
             for (ExecContextParams.Group g : scg.groups) {
                 checkUniqueAnchorsPerLine(g.body);
             }
-            checkRepeatedGrafts(scg.groups, repeatedGrafts);
             return scg;
-        }
-
-        /**
-         * DSL v4 (078, Phase 1): the `until` of a repeated graft reads only outputs of the grafted group - the variables
-         * one round leaves for the condition. A condition that reads no variable at all (`until false`) is allowed.
-         */
-        static void checkRepeatedGrafts(List<ExecContextParams.Group> groups, Map<ExecContextParams.Graft, Set<String>> repeatedGrafts) {
-            repeatedGrafts.forEach((graft, names) -> {
-                final ExecContextParams.Group group = groups.stream().filter(g -> g.name.equals(graft.groupName)).findFirst().orElse(null);
-                if (group == null) {
-                    throw new SourceCodeGraphException("01.564.570 the repeated graft names group '" + graft.groupName + "', which isn't declared");
-                }
-                final Set<String> outputs = group.outputs.stream().map(v -> v.name).collect(Collectors.toSet());
-                for (String name : names) {
-                    if (!outputs.contains(name)) {
-                        throw new SourceCodeGraphException("01.564.580 'until' of the repeated graft of group '" + graft.groupName
-                                + "' reads '" + name + "', which is no output of the group, outputs: " + new TreeSet<>(outputs));
-                    }
-                }
-                // a Variable is immutable: a round's input, bound at the round's ctx before its Tasks exist, is never one of
-                // its outputs - so a group repeated by a graft has no input and output of one name; a value is carried
-                // from round to round under another name
-                final Set<String> inputs = group.inputs.stream().map(v -> v.name).collect(Collectors.toSet());
-                final Set<String> both = new TreeSet<>(inputs);
-                both.retainAll(outputs);
-                if (!both.isEmpty()) {
-                    throw new SourceCodeGraphException("01.564.610 group '" + graft.groupName + "' of a repeated graft has an "
-                            + "input and an output of one name: " + both + " - a Variable is immutable, carry the value under another "
-                            + "name: carry (<output> -> <input>)");
-                }
-                final Set<String> carriedInputs = new HashSet<>();
-                for (ExecContextParams.Carry c : graft.repeatCarry) {
-                    if (!outputs.contains(c.output)) {
-                        throw new SourceCodeGraphException("01.564.620 'carry' of the repeated graft of group '" + graft.groupName
-                                + "' takes '" + c.output + "', which is no output of the group, outputs: " + new TreeSet<>(outputs));
-                    }
-                    if (!inputs.contains(c.input)) {
-                        throw new SourceCodeGraphException("01.564.630 'carry' of the repeated graft of group '" + graft.groupName
-                                + "' gives '" + c.input + "', which is no input of the group, inputs: " + new TreeSet<>(inputs));
-                    }
-                    if (!carriedInputs.add(c.input)) {
-                        throw new SourceCodeGraphException("01.564.640 'carry' of the repeated graft of group '" + graft.groupName
-                                + "' gives input '" + c.input + "' twice");
-                    }
-                }
-            });
-        }
-
-        /** DSL v4 (078, Phase 3): {@code successors { on "<outcome>" -> "<source-code uid>" [by person] }}, one per outcome. */
-        private void visitSuccessors(MhSourceCodeParser.SuccessorsBlockContext ctx) {
-            for (MhSourceCodeParser.SuccessorDeclContext d : ctx.successorDecl()) {
-                final String outcome = unquote(d.STRING(0).getText());
-                final String uid = unquote(d.STRING(1).getText());
-                if (outcome.isBlank() || uid.isBlank()) {
-                    throw new SourceCodeGraphException("01.564.590 a successor needs an outcome and a source code uid, outcome: '"
-                            + outcome + "', uid: '" + uid + "'");
-                }
-                if (scg.successors.stream().anyMatch(s -> s.outcome().equals(outcome))) {
-                    throw new SourceCodeGraphException("01.564.600 outcome '" + outcome + "' has two successors");
-                }
-                scg.successors.add(new SourceCodeGraph.Successor(outcome, uid, d.getChildCount() > 4));
-            }
-        }
-
-        /** DSL v4 (078): the names every idRef of a condition resolves to. */
-        private Set<String> conditionNames(org.antlr.v4.runtime.tree.ParseTree tree) {
-            final Set<String> names = new LinkedHashSet<>();
-            if (tree instanceof MhSourceCodeParser.IdRefContext ir) {
-                names.add(resolveIdRef(ir));
-                return names;
-            }
-            for (int i = 0; i < tree.getChildCount(); i++) {
-                names.addAll(conditionNames(tree.getChild(i)));
-            }
-            return names;
         }
 
         /**
@@ -283,8 +203,6 @@ public class SourceCodeGraphLanguageMhsc implements SourceCodeGraphLanguage {
                         visitTemplateDecl(elem.templateDecl());
                     } else if (elem.groupDecl() != null) {
                         visitGroupDecl(elem.groupDecl());
-                    } else if (elem.successorsBlock() != null) {
-                        visitSuccessors(elem.successorsBlock());
                     } else if (elem.forLoop() != null) {
                         processForLoop(elem.forLoop(), currentInternalContextId, parentProcesses);
                     } else if (elem.processDecl() != null) {
@@ -796,22 +714,6 @@ public class SourceCodeGraphLanguageMhsc implements SourceCodeGraphLanguage {
             }
             if (ctx.graftAt() != null) {
                 graft.at = resolveIdRef(ctx.graftAt().idRef());
-            }
-            if (ctx.graftRepeat() != null) {
-                // DSL v4 (078): `repeat until <condition> max <n>`
-                final int max = Integer.parseInt(ctx.graftRepeat().INT().getText());
-                if (max < 1) {
-                    throw new SourceCodeGraphException("01.564.560 the repeated graft of group '" + groupName + "' must allow at least one round, max: " + max);
-                }
-                graft.repeatUntil = emitSpelCondition(ctx.graftRepeat().conditionExpr());
-                graft.repeatMax = max;
-                if (ctx.graftRepeat().graftCarry() != null) {
-                    // `carry (out -> in, ...)`: round n's output `out` is bound to round n+1's input `in`
-                    for (MhSourceCodeParser.CarryPairContext pair : ctx.graftRepeat().graftCarry().carryPair()) {
-                        graft.repeatCarry.add(new ExecContextParams.Carry(resolveIdRef(pair.idRef(0)), resolveIdRef(pair.idRef(1))));
-                    }
-                }
-                repeatedGrafts.put(graft, conditionNames(ctx.graftRepeat().conditionExpr()));
             }
             process.graft = graft;
 

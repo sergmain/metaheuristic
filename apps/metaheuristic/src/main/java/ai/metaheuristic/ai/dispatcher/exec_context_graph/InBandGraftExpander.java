@@ -17,7 +17,6 @@
 package ai.metaheuristic.ai.dispatcher.exec_context_graph;
 
 import ai.metaheuristic.api.data.exec_context.ExecContextParams;
-import ai.metaheuristic.commons.CommonConsts;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Profile;
@@ -62,20 +61,11 @@ public class InBandGraftExpander implements GraftExpander {
             inputs.add(enclosingSplitterBinding);
         }
         final String driver = graft.driver == null ? "place-now" : graft.driver;
-        // DSL v4 (078 Phase 2): a repeated graft lays round 1 here; each round's gate lays the next one
-        final boolean repeated = graft.repeatUntil != null;
-        if (repeated && !"run-now".equals(driver)) {
-            throw new IllegalStateException("832.060 graft '" + graft.groupName + "' is repeated, so it must be run-now, driver: "
-                    + driver + ", process " + graftNode.processCode);
-        }
-        if (repeated) {
-            inputs.add(new ExecContextGraftService.InputBinding(CommonConsts.REPEAT_ROUND_VARIABLE, "1"));
-        }
         return switch (driver) {
             // run-now: a live line - if it could not terminate at graft time, its unwired tail(s) rejoin
             // the enclosing block's downstream via the caller's lastIds.
             case "run-now" -> execContextGraftService.attachGroupInBandRunNow(
-                    execContextId, targetTaskId, graft.groupName, inputs, repeated ? graftNode : null).unwiredTails();
+                    execContextId, targetTaskId, graft.groupName, inputs).unwiredTails();
             // place-now: a SKIPPED (dormant, objection-reopenable) line - it does NOT rejoin the flow.
             case "place-now" -> {
                 execContextGraftService.attachGroupInBandPlaceNow(execContextId, targetTaskId, graft.groupName, inputs);

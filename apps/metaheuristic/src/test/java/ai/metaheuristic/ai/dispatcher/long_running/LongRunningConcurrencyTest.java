@@ -172,9 +172,7 @@ public class LongRunningConcurrencyTest extends PreparingSourceCode {
     /**
      * Defect 7: the finish event and the scheduler pass each read the registration before either drops it, so both
      * finish the Task, one after the other under the Task's lock. The second finds the Task no longer IN_PROGRESS and
-     * leaves it as it is: finished once, its outputs stored once. Was: the second stored the outputs again - an inited
-     * Variable can't be written again (171.100) - and turned the Task, OK already, into an error (035.040, in the log
-     * only).
+     * leaves it as it is: finished once, its outputs stored once.
      */
     @Test
     public void test_finishedTwice() {

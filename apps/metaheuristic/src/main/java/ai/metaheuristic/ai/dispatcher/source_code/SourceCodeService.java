@@ -77,24 +77,6 @@ public class SourceCodeService {
     private final SourceCodeCache sourceCodeCache;
     private final SourceCodeRepository sourceCodeRepository;
 
-    /**
-     * DSL v4 (plan 078 Phase 3): the successor the source code names for an outcome of its ExecContext - its
-     * {@code successors} block. MH stores and returns successors; it starts nothing.
-     *
-     * @return null when the source code doesn't exist, or names no successor for this outcome
-     */
-    public SourceCodeGraph.@Nullable Successor successorOf(Long sourceCodeId, String outcome) {
-        final SourceCodeImpl sourceCode = sourceCodeCache.findById(sourceCodeId);
-        if (sourceCode == null) {
-            return null;
-        }
-        final SourceCodeStoredParamsYaml scspy = sourceCode.getSourceCodeStoredParamsYaml();
-        return SourceCodeGraphFactory.parse(scspy.lang, scspy.source).successors.stream()
-                .filter(s -> s.outcome().equals(outcome))
-                .findFirst()
-                .orElse(null);
-    }
-
     public SourceCodeApiData.SourceCodeResult createSourceCode(String sourceCodeAsStr, EnumsApi.SourceCodeLang lang, Long companyUniqueId) {
         try {
             if (globals.dispatcher.asset.mode== EnumsApi.DispatcherAssetMode.replicated) {

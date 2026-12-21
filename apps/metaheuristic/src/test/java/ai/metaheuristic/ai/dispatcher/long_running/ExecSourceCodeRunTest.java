@@ -54,8 +54,9 @@ public class ExecSourceCodeRunTest extends PreparingSourceCode {
     @Autowired private LongRunningTestSupport support;
     @Autowired private TaskRepository taskRepository;
 
-    private static final String FACTORIAL_MAIN = "source_code/yaml/mh-factorial-main-1.8.yaml";
-    private static final String FACTORIAL_RECURSION = "source_code/yaml/mh-factorial-recursion-1.17.yaml";
+    // the factorial pair in the wrapper + gate form: each branch a gate mh.nop inside a plain wrapper mh.nop
+    private static final String FACTORIAL_MAIN = "source_code/yaml/mh-factorial-main-1.9.yaml";
+    private static final String FACTORIAL_RECURSION = "source_code/yaml/mh-factorial-recursion-1.18.yaml";
 
     /** The factorial pair's main with factorialOf = 0: the recursion stops at its first level. */
     private static final String FACTORIAL_OF_0_MAIN = """
@@ -82,13 +83,14 @@ public class ExecSourceCodeRunTest extends PreparingSourceCode {
                     - name: resultOutput
                       ext: .txt
                   metas:
-                    - source-code-uid: mh-factorial-recursion-1.17
+                    - source-code-uid: mh-factorial-recursion-1.18
             """;
 
     /**
-     * 5! = 120 through six recursion levels. In every level but the last, {@code mh.evaluation0} is SKIPPED by its own
-     * {@code when} and the {@code mh.nop} after it still runs - its own {@code when} decides (defect 1, plan 078 Phase 0:
-     * a Task skipped by its condition is passed, not dead). Every child keeps the root of the tree, and its parent is the
+     * 5! = 120 through six recursion levels. Each branch is a gate {@code mh.nop} inside a plain wrapper {@code mh.nop}:
+     * in every level but the last the gate {@code mh.base} is SKIPPED by its own {@code when} and the recursion gate
+     * {@code mh.nop} still runs - its wrapper is its live parent; in the last level {@code mh.base} runs
+     * {@code mh.evaluation0} and {@code mh.nop} is SKIPPED. Every child keeps the root of the tree, and its parent is the
      * level above it.
      */
     private static final String FACTORIAL_OF_5 = """
@@ -96,60 +98,76 @@ public class ExecSourceCodeRunTest extends PreparingSourceCode {
               mh.exec-source-code@1=OK resultOutput=120
               mh.finish@1=OK
             ec1 FINISHED root=ec0 parent=ec0
-              mh.evaluation0@1=SKIPPED
-              mh.evaluation1@1,2#0=OK index=1
-              mh.evaluation2@1,2#0=OK
-              mh.exec-source-code@1,2#0=OK subResult=120
+              mh.base-wrapper@1=OK
+              mh.base@1,2#0=SKIPPED
+              mh.evaluation1@1,4,5|0#0=OK index=1
+              mh.evaluation2@1,4,5|0#0=OK
+              mh.exec-source-code@1,4,5|0#0=OK subResult=120
               mh.finish@1=OK
-              mh.multiply:1.2@1,2#0=OK result=1
-              mh.nop@1=OK
+              mh.multiply:1.2@1,4,5|0#0=OK result=1
+              mh.nop@1,4#0=OK
+              mh.recursion-wrapper@1=OK
             ec2 FINISHED root=ec0 parent=ec1
-              mh.evaluation0@1=SKIPPED
-              mh.evaluation1@1,2#0=OK index=2
-              mh.evaluation2@1,2#0=OK
-              mh.exec-source-code@1,2#0=OK subResult=120
+              mh.base-wrapper@1=OK
+              mh.base@1,2#0=SKIPPED
+              mh.evaluation1@1,4,5|0#0=OK index=2
+              mh.evaluation2@1,4,5|0#0=OK
+              mh.exec-source-code@1,4,5|0#0=OK subResult=120
               mh.finish@1=OK
-              mh.multiply:1.2@1,2#0=OK result=2
-              mh.nop@1=OK
+              mh.multiply:1.2@1,4,5|0#0=OK result=2
+              mh.nop@1,4#0=OK
+              mh.recursion-wrapper@1=OK
             ec3 FINISHED root=ec0 parent=ec2
-              mh.evaluation0@1=SKIPPED
-              mh.evaluation1@1,2#0=OK index=3
-              mh.evaluation2@1,2#0=OK
-              mh.exec-source-code@1,2#0=OK subResult=120
+              mh.base-wrapper@1=OK
+              mh.base@1,2#0=SKIPPED
+              mh.evaluation1@1,4,5|0#0=OK index=3
+              mh.evaluation2@1,4,5|0#0=OK
+              mh.exec-source-code@1,4,5|0#0=OK subResult=120
               mh.finish@1=OK
-              mh.multiply:1.2@1,2#0=OK result=6
-              mh.nop@1=OK
+              mh.multiply:1.2@1,4,5|0#0=OK result=6
+              mh.nop@1,4#0=OK
+              mh.recursion-wrapper@1=OK
             ec4 FINISHED root=ec0 parent=ec3
-              mh.evaluation0@1=SKIPPED
-              mh.evaluation1@1,2#0=OK index=4
-              mh.evaluation2@1,2#0=OK
-              mh.exec-source-code@1,2#0=OK subResult=120
+              mh.base-wrapper@1=OK
+              mh.base@1,2#0=SKIPPED
+              mh.evaluation1@1,4,5|0#0=OK index=4
+              mh.evaluation2@1,4,5|0#0=OK
+              mh.exec-source-code@1,4,5|0#0=OK subResult=120
               mh.finish@1=OK
-              mh.multiply:1.2@1,2#0=OK result=24
-              mh.nop@1=OK
+              mh.multiply:1.2@1,4,5|0#0=OK result=24
+              mh.nop@1,4#0=OK
+              mh.recursion-wrapper@1=OK
             ec5 FINISHED root=ec0 parent=ec4
-              mh.evaluation0@1=SKIPPED
-              mh.evaluation1@1,2#0=OK index=5
-              mh.evaluation2@1,2#0=OK
-              mh.exec-source-code@1,2#0=OK subResult=120
+              mh.base-wrapper@1=OK
+              mh.base@1,2#0=SKIPPED
+              mh.evaluation1@1,4,5|0#0=OK index=5
+              mh.evaluation2@1,4,5|0#0=OK
+              mh.exec-source-code@1,4,5|0#0=OK subResult=120
               mh.finish@1=OK
-              mh.multiply:1.2@1,2#0=OK result=120
-              mh.nop@1=OK
+              mh.multiply:1.2@1,4,5|0#0=OK result=120
+              mh.nop@1,4#0=OK
+              mh.recursion-wrapper@1=OK
             ec6 FINISHED root=ec0 parent=ec5
-              mh.evaluation0@1=OK
+              mh.base-wrapper@1=OK
+              mh.base@1,2#0=OK
+              mh.evaluation0@1,2,3|0#0=OK
               mh.finish@1=OK
-              mh.nop@1=SKIPPED
+              mh.nop@1,4#0=SKIPPED
+              mh.recursion-wrapper@1=OK
             registrations=0""";
 
-    /** 0! = 1: the first child's {@code mh.evaluation0} runs, the {@code mh.nop} after it is SKIPPED by its own {@code when}. */
+    /** 0! = 1: the first child's gate {@code mh.base} runs {@code mh.evaluation0}, the recursion gate {@code mh.nop} is SKIPPED by its own {@code when}. */
     private static final String FACTORIAL_OF_0_OBSERVED = """
             ec0 FINISHED root=- parent=-
               mh.exec-source-code@1=OK resultOutput=1
               mh.finish@1=OK
             ec1 FINISHED root=ec0 parent=ec0
-              mh.evaluation0@1=OK
+              mh.base-wrapper@1=OK
+              mh.base@1,2#0=OK
+              mh.evaluation0@1,2,3|0#0=OK
               mh.finish@1=OK
-              mh.nop@1=SKIPPED
+              mh.nop@1,4#0=SKIPPED
+              mh.recursion-wrapper@1=OK
             registrations=0""";
 
     /** A child declaring its outputs in the order opposite to the one its processes write them. */

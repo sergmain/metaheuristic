@@ -166,8 +166,7 @@ public class ExecContextGraftBindingImmutabilityTest extends PreparingSourceCode
 
     /**
      * The step's output {@code n} would be the graft's binding {@code n} - a Variable created before the step, its input.
-     * Was (Green-1): the step took the binding as its output and wrote it, the bound 5 replaced by 6. Now the step ends
-     * with an error and the binding keeps its 5.
+     * The step ends with an error and the binding keeps its 5.
      */
     @Test
     public void test_outputOfTheBoundName() {

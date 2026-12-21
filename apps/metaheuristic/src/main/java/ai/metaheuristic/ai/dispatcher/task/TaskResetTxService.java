@@ -245,8 +245,7 @@ public class TaskResetTxService {
             }
             segmentStates.add(new ai.metaheuristic.ai.dispatcher.data.TaskData.TaskWithStateAndTaskContextId(descendant.taskId, EnumsApi.TaskExecState.NONE, descendant.taskContextId));
         }
-        // plan 078 Phase 0: a reset Task is no longer SKIPPED by its condition
-        segmentStateTxService.updateTaskExecStatesOfReset(execContextId, segmentStates);
+        segmentStateTxService.updateTaskExecStates(execContextId, segmentStates);
 
         // Remove stale entries from ExecContextVariableState for deleted tasks
         // so findVariableInAllInternalContexts won't find variables from removed (orphan) tasks

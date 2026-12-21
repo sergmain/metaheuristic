@@ -167,7 +167,7 @@ public class ExecContextStopPropagatesTest extends PreparingSourceCode {
         return sb.toString();
     }
 
-    /** STOPPED on the parent stops its child too. Was (Green-1): only the parent stopped, its child kept running. */
+    /** STOPPED on the parent stops its child too. */
     @Test
     public void test_stoppedParentStopsItsChild() {
         final List<Long> tree = startTree(ONE_CALL_PARENT, 1);
@@ -179,8 +179,7 @@ public class ExecContextStopPropagatesTest extends PreparingSourceCode {
     }
 
     /**
-     * The REST path on a middle ExecContext stops it and its child, not its parent. Was (Green-1): only the middle one
-     * stopped, the leaf kept running.
+     * The REST path on a middle ExecContext stops it and its child, not its parent.
      */
     @Test
     public void test_stoppedMiddleStopsItsChild_restPath() {

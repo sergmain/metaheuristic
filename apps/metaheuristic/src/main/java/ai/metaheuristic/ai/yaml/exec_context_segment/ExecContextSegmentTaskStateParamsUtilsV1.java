@@ -45,7 +45,6 @@ public class ExecContextSegmentTaskStateParamsUtilsV1
         ExecContextSegmentTaskStateParams t = new ExecContextSegmentTaskStateParams();
         t.states.putAll(v1.states);
         t.registeredLines.addAll(v1.registeredLines);
-        t.skippedByCondition.addAll(v1.skippedByCondition);
         return t;
     }
 

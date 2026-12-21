@@ -74,27 +74,12 @@ public class ExecContextSegmentStateTxService {
      */
     @Transactional
     public ExecContextOperationStatusWithTaskList updateTaskExecStates(Long execContextId, List<TaskData.TaskWithStateAndTaskContextId> changes) {
-        return updateTaskExecStates(execContextId, changes, false);
-    }
-
-    /**
-     * Plan 078 Phase 0: {@link #updateTaskExecStates} for a reset - a reset Task is no longer SKIPPED by its condition, so
-     * every changed Task leaves {@code skippedByCondition}. Only a reset may call it: an ordinary state update can come
-     * from an event read before the Task was skipped, and it must not erase the mark.
-     */
-    @Transactional
-    public ExecContextOperationStatusWithTaskList updateTaskExecStatesOfReset(Long execContextId, List<TaskData.TaskWithStateAndTaskContextId> changes) {
-        return updateTaskExecStates(execContextId, changes, true);
-    }
-
-    private ExecContextOperationStatusWithTaskList updateTaskExecStates(Long execContextId, List<TaskData.TaskWithStateAndTaskContextId> changes, boolean reset) {
         TxUtils.checkTxExists();
         final Loaded loaded = new Loaded(execContextId);
         changes.forEach(c -> loaded.view.hint(c.taskId, c.taskContextId));
         final SegmentStateChange.Result r = SegmentStateChange.apply(loaded.lookup(),
                 changes.stream().map(c -> new SegmentStateChange.Change(c.taskId, c.state)).toList());
-        loaded.write(r.states(), Map.of(), r.joins(), r.registeredLines(),
-                reset ? changes.stream().map(c -> c.taskId).collect(java.util.stream.Collectors.toSet()) : Set.of());
+        loaded.write(r.states(), Map.of(), r.joins(), r.registeredLines());
 
         final ExecContextOperationStatusWithTaskList status = new ExecContextOperationStatusWithTaskList(OperationStatusRest.OPERATION_STATUS_OK);
         r.skipped().forEach(t -> status.childrenTasks.add(new TaskData.TaskWithState(t, EnumsApi.TaskExecState.SKIPPED)));
@@ -111,25 +96,7 @@ public class ExecContextSegmentStateTxService {
             throw new IllegalStateException("01.916.030 a recovery reset to " + state + " marked Tasks SKIPPED: " + r.skipped()
                     + ", Task #" + taskId + ", ExecContext #" + execContextId);
         }
-        loaded.write(r.states(), Map.of(taskId, triesWasMade), r.joins(), r.registeredLines(), Set.of());
-    }
-
-    /**
-     * Plan 078 Phase 0 (decision 2.2.5): records that a Task was SKIPPED by its own {@code when}, in its segment's
-     * task-state record. Called in the transaction that sets the Task SKIPPED in MH_TASK, so whatever reads the Task's
-     * parents after that commit - {@code 189.230} - sees the mark; the segment state itself follows asynchronously. The
-     * caller holds the lock of the Task's task-state record.
-     */
-    @Transactional
-    public void markSkippedByCondition(Long execContextId, Long taskId) {
-        TxUtils.checkTxExists();
-        final Loaded loaded = new Loaded(execContextId);
-        final ExecContextSegmentTaskState ts = loaded.taskStateOf(loaded.segmentOf(taskId));
-        SegmentLocks.checkLocked(Part.TASK_STATE, Set.of(ts.id));
-        final ExecContextSegmentTaskStateParams tp = ts.getExecContextSegmentTaskStateParams();
-        if (tp.skippedByCondition.add(taskId)) {
-            partTxService.saveTaskState(ts, tp);
-        }
+        loaded.write(r.states(), Map.of(taskId, triesWasMade), r.joins(), r.registeredLines());
     }
 
     /** The tries recorded for a Task in its segment; null when none were recorded. */
@@ -158,7 +125,7 @@ public class ExecContextSegmentStateTxService {
         }
 
         /** 076 Phase 5: the task-state record of segment {@code s}, read once per call. */
-        ExecContextSegmentTaskState taskStateOf(ExecContextSegment s) {
+        private ExecContextSegmentTaskState taskStateOf(ExecContextSegment s) {
             return taskStates.computeIfAbsent(s.id, partTxService::taskState);
         }
 
@@ -166,9 +133,7 @@ public class ExecContextSegmentStateTxService {
             // 041 Phase 11: a line's registered flag comes from its stored params
             // 076 Phase 5: from the task-state record of the line's segment (decision 2.3.3)
             return new SegmentStateChange.Lookup(view::lineOf, view::linesForkedFrom, this::joinOf, this::stateOf,
-                    ctx -> taskStateOf(view.segmentOfLine(ctx)).getExecContextSegmentTaskStateParams().registeredLines.contains(ctx),
-                    // plan 078 Phase 0: a Task SKIPPED by its own `when` is passed, not dead
-                    taskId -> taskStateOf(view.segmentOf(taskId)).getExecContextSegmentTaskStateParams().skippedByCondition.contains(taskId));
+                    ctx -> taskStateOf(view.segmentOfLine(ctx)).getExecContextSegmentTaskStateParams().registeredLines.contains(ctx));
         }
 
         SegmentStateChange.@Nullable JoinCount joinOf(Long joinTaskId) {
@@ -184,7 +149,7 @@ public class ExecContextSegmentStateTxService {
 
         /** Writes the changed states and tries into their segments, and the moved counts into their join records. */
         void write(Map<Long, EnumsApi.TaskExecState> states, Map<Long, Integer> tries, Map<Long, SegmentStateChange.JoinCount> joinCounts,
-                   Set<String> registeredLines, Set<Long> resetTaskIds) {
+                   Set<String> registeredLines) {
             // 076 Phase 5: states and registrations into the task-state records, tries into the segment records
             final Map<Long, ExecContextSegmentTaskState> dirtyTaskStates = new LinkedHashMap<>();
             final Map<Long, ExecContextSegment> dirty = new LinkedHashMap<>();
@@ -192,13 +157,6 @@ public class ExecContextSegmentStateTxService {
                 final ExecContextSegmentTaskState ts = taskStateOf(segmentOf(taskId));
                 ts.getExecContextSegmentTaskStateParams().states.put(taskId, state);
                 dirtyTaskStates.put(ts.id, ts);
-            });
-            // plan 078 Phase 0: a reset Task is no longer SKIPPED by its condition
-            resetTaskIds.forEach(taskId -> {
-                final ExecContextSegmentTaskState ts = taskStateOf(segmentOf(taskId));
-                if (ts.getExecContextSegmentTaskStateParams().skippedByCondition.remove(taskId)) {
-                    dirtyTaskStates.put(ts.id, ts);
-                }
             });
             tries.forEach((taskId, n) -> {
                 final ExecContextSegment s = segmentOf(taskId);
@@ -244,7 +202,7 @@ public class ExecContextSegmentStateTxService {
             });
         }
 
-        ExecContextSegment segmentOf(Long taskId) {
+        private ExecContextSegment segmentOf(Long taskId) {
             return view.segmentOf(taskId);
         }
 

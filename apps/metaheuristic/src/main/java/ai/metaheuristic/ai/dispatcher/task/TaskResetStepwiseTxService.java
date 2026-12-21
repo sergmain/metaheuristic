@@ -121,8 +121,7 @@ public class TaskResetStepwiseTxService {
             log.warn("801.350 Task #{} wasn't found in ExecContext #{}", taskId, execContextId);
             return;
         }
-        // plan 078 Phase 0: a reset Task is no longer SKIPPED by its condition
-        segmentStateTxService.updateTaskExecStatesOfReset(execContextId,
+        segmentStateTxService.updateTaskExecStates(execContextId,
                 List.of(new TaskData.TaskWithStateAndTaskContextId(taskId, EnumsApi.TaskExecState.NONE, taskContextId)));
     }
 
@@ -150,7 +149,7 @@ public class TaskResetStepwiseTxService {
             log.warn("801.370 Task #{} wasn't found in ExecContext #{}", taskId, execContextId);
             return;
         }
-        segmentStateTxService.updateTaskExecStatesOfReset(execContextId,
+        segmentStateTxService.updateTaskExecStates(execContextId,
                 List.of(new TaskData.TaskWithStateAndTaskContextId(taskId, EnumsApi.TaskExecState.INIT, taskContextId)));
         eventPublisherService.handleFindUnassignedTasksAndRegisterInQueueEvent(new FindUnassignedTasksAndRegisterInQueueTxEvent());
     }

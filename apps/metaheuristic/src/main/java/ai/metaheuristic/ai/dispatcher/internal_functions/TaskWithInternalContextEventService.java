@@ -105,7 +105,6 @@ public class TaskWithInternalContextEventService {
     private final VariableService variableTopLevelService;
     private final ExecContextVariableStateTopLevelService execContextVariableStateTopLevelService;
     private final InternalFunctionProcessor internalFunctionProcessor;
-    private final ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentReadService segmentReadService;
     private final Globals globals;
 
     public final MultiTenantedQueue<Long, TaskWithInternalContextEvent> TASK_WITH_INTERNAL_CTX_MTQ =
@@ -321,11 +320,7 @@ public class TaskWithInternalContextEventService {
             }
         }
         else {
-            // plan 078 Phase 0: skipTask marks the Task in its segment's task-state record - that record's lock
-            ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentLocks.withLocksVoid(
-                    segmentReadService.partRecordIdsOfTasks(simpleExecContext.execContextId, List.of(taskId),
-                            ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentLocks.PARTS_TASK_STATE),
-                    () -> taskWithInternalContextService.skipTask(taskId));
+            taskWithInternalContextService.skipTask(taskId);
         }
     }
 

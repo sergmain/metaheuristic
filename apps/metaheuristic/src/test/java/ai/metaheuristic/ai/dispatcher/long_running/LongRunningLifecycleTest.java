@@ -161,9 +161,7 @@ public class LongRunningLifecycleTest extends PreparingSourceCode {
 
     /**
      * Defect 3: the second child's SourceCode is gone, so the PARENT's SourceCode no longer validates. The first child's
-     * Tasks are produced from the child's own SourceCode - it runs - and only the second call fails, on 508.040. Was: the
-     * parent's SourceCode was validated for the first child, which got no Task, was started anyway, and the parent's Task
-     * waited for it for ever.
+     * Tasks are produced from the child's own SourceCode - it runs - and only the second call fails, on 508.040.
      */
     private static final String PARENT_INCONSISTENT = """
             ec0 FINISHED root=- parent=-
