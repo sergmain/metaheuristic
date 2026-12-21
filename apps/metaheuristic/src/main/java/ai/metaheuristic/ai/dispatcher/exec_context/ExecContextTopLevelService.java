@@ -57,7 +57,11 @@ import org.springframework.stereotype.Service;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * <p>Error code prefix: {@code 01.210.} (unique to this class).
@@ -243,9 +247,9 @@ public class ExecContextTopLevelService implements ShutdownInterface {
             }
         }
         // plan 078 Phase 4 (decision 8): a root's descendants share its rootExecContextId and were changed above; those of an
-        // ExecContext that isn't a root are reached through the long-running registrations
+        // ExecContext that isn't a root are its children, down the tree
         if (ec.rootExecContextId != null) {
-            return passToLongRunningChildren(execContextId, execState, context.getCompanyId());
+            return passToChildren(execContextId, execState, context.getCompanyId());
         }
         return OperationStatusRest.OPERATION_STATUS_OK;
     }
@@ -256,20 +260,29 @@ public class ExecContextTopLevelService implements ShutdownInterface {
         if (status.status != EnumsApi.OperationStatus.OK) {
             return status;
         }
-        return passToLongRunningChildren(execContextId, execState, companyUniqueId);
+        return passToChildren(execContextId, execState, companyUniqueId);
     }
 
     /**
-     * Plan 078 Phase 4 (decision 8): STOPPED or STARTED of a parent passes to every child ExecContext registered as
-     * long-running for a Task of the parent ({@code mh.exec-source-code}), down the tree. Only a child that is STARTED or
-     * STOPPED changes - read under its own lock, so a child that has finished is never started again. One ExecContext's
-     * lock at a time, never nested: the parent's lock is released before its children are changed.
+     * Plan 078 Phase 4 (decision 8): STOPPED or STARTED of a parent passes to every child ExecContext, down the tree. A child
+     * is an ExecContext whose parent ({@code ExecContextGraph.parentExecContextId}) is the parent, whatever created it -
+     * {@code mh.exec-source-code}, or a caller that doesn't register it as long-running, as NRVV's capability step does. Only
+     * a child that is STARTED or STOPPED changes - read under its own lock, so a child that has finished is never started
+     * again. One ExecContext's lock at a time, never nested: the parent's lock is released before its children are changed.
      */
-    private OperationStatusRest passToLongRunningChildren(Long parentId, EnumsApi.ExecContextState execState, Long companyUniqueId) {
+    private OperationStatusRest passToChildren(Long parentId, EnumsApi.ExecContextState execState, Long companyUniqueId) {
         if (execState != EnumsApi.ExecContextState.STARTED && execState != EnumsApi.ExecContextState.STOPPED) {
             return OperationStatusRest.OPERATION_STATUS_OK;
         }
-        for (Long childId : longRunningChildrenOf(parentId)) {
+        return passDown(parentId, childrenByParent(parentId), new HashSet<>(), execState, companyUniqueId);
+    }
+
+    private OperationStatusRest passDown(Long parentId, Map<Long, List<Long>> children, Set<Long> passed,
+                                         EnumsApi.ExecContextState execState, Long companyUniqueId) {
+        for (Long childId : children.getOrDefault(parentId, List.of())) {
+            if (!passed.add(childId)) {
+                continue;
+            }
             final OperationStatusRest status = ExecContextSyncService.getWithSync(childId, () -> {
                 final ExecContextImpl child = execContextCache.findById(childId, true);
                 if (child == null) {
@@ -279,13 +292,13 @@ public class ExecContextTopLevelService implements ShutdownInterface {
                 if (state != EnumsApi.ExecContextState.STARTED && state != EnumsApi.ExecContextState.STOPPED) {
                     return OperationStatusRest.OPERATION_STATUS_OK;
                 }
-                log.info("01.210.410 ExecContext #{}, a long-running child of #{}, is set to {}", childId, parentId, execState);
+                log.info("01.210.410 ExecContext #{}, a child of #{}, is set to {}", childId, parentId, execState);
                 return execContextFSM.changeExecContextStateWithTx(execState, childId, companyUniqueId);
             });
             if (status.status == EnumsApi.OperationStatus.ERROR) {
                 return status;
             }
-            final OperationStatusRest below = passToLongRunningChildren(childId, execState, companyUniqueId);
+            final OperationStatusRest below = passDown(childId, children, passed, execState, companyUniqueId);
             if (below.status == EnumsApi.OperationStatus.ERROR) {
                 return below;
             }
@@ -293,15 +306,28 @@ public class ExecContextTopLevelService implements ShutdownInterface {
         return OperationStatusRest.OPERATION_STATUS_OK;
     }
 
-    /** The child ExecContexts registered as long-running for a Task of {@code parentId}. */
-    private List<Long> longRunningChildrenOf(Long parentId) {
-        return dispatcherParamsTopLevelService.getLongRunningExecContexts().stream()
-                .filter(r -> {
-                    final TaskImpl task = taskRepository.findByIdReadOnly(r.taskId);
-                    return task != null && parentId.equals(task.execContextId);
-                })
-                .map(r -> r.execContextId)
-                .toList();
+    /**
+     * The ExecContexts of the tree {@code execContextId} is in, by their parent: the descendants of the tree's root
+     * ({@code ROOT_EXEC_CONTEXT_ID}) grouped by {@code ExecContextGraph.parentExecContextId}.
+     */
+    private Map<Long, List<Long>> childrenByParent(Long execContextId) {
+        final ExecContextImpl ec = execContextCache.findById(execContextId, true);
+        if (ec == null) {
+            return Map.of();
+        }
+        final Long rootId = ec.rootExecContextId != null ? ec.rootExecContextId : ec.id;
+        final Map<Long, List<Long>> children = new HashMap<>();
+        for (Long id : execContextRepository.findAllRelatedExecContextIds(rootId)) {
+            final ExecContextImpl d = execContextCache.findById(id, true);
+            if (d == null) {
+                continue;
+            }
+            final ExecContextParams.ExecContextGraph graph = d.getExecContextParamsYaml().execContextGraph;
+            if (graph != null && graph.parentExecContextId != null) {
+                children.computeIfAbsent(graph.parentExecContextId, k -> new ArrayList<>()).add(id);
+            }
+        }
+        return children;
     }
 
     @Async

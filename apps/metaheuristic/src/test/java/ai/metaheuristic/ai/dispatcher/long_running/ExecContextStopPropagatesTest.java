@@ -44,8 +44,9 @@ import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Plan 078 Phase 4 (decision 8): STOPPED and STARTED of a parent ExecContext pass to every child ExecContext registered as
- * long-running for a Task of that parent ({@code mh.exec-source-code}), down the tree.
+ * Plan 078 Phase 4 (decision 8): STOPPED and STARTED of a parent ExecContext pass to every child ExecContext, down the tree -
+ * a child is an ExecContext whose parent is that parent: one {@code mh.exec-source-code} started and registered as
+ * long-running, or one created with its root and parent only, as NRVV's capability step creates its run's ExecContext.
  */
 @SpringBootTest(classes = MhComplexTestConfig.class)
 @ActiveProfiles({"dispatcher", "h2", "test", "mh-test-lm"})
@@ -167,6 +168,20 @@ public class ExecContextStopPropagatesTest extends PreparingSourceCode {
         return sb.toString();
     }
 
+    /**
+     * Plan 078 Phase 6 gap: a child ExecContext of {@code parentId} in the tree of {@code rootId} with its root and parent
+     * only - not registered as long-running, as NRVV's capability step creates its run's ExecContext; its one Task waits.
+     */
+    private Long unregisteredChildOf(Long rootId, Long parentId) {
+        final PreparingData.PreparingSourceCodeData child = support.sourceCode(WAIT_CHILD, EnumsApi.SourceCodeLang.mhsc);
+        final ExecContextImpl ec = support.createAndStartChild(child, Map.of("in1", new ExecContextData.VariableValue("5")),
+                rootId, parentId);
+        assertEquals(EnumsApi.ExecContextState.STARTED, support.state(ec.id), "FIXTURE: the unregistered child runs");
+        assertTrue(support.registrationsOf(rootId).stream().noneMatch(r -> r.execContextId.equals(ec.id)),
+                "FIXTURE: the child isn't registered as long-running");
+        return ec.id;
+    }
+
     /** STOPPED on the parent stops its child too. */
     @Test
     public void test_stoppedParentStopsItsChild() {
@@ -234,6 +249,34 @@ public class ExecContextStopPropagatesTest extends PreparingSourceCode {
         assertTrue(actual.startsWith("ec0 FINISHED"), actual);
         assertTrue(actual.contains("call@1=OK y=7"), actual);
         assertTrue(actual.endsWith("registrations=0"), actual);
+    }
+
+    /**
+     * Plan 078 Phase 6 gap: the REST path on the middle ExecContext reaches a child of it that has its root and parent but
+     * isn't registered as long-running.
+     */
+    @Test
+    public void test_stoppedMiddleStopsItsUnregisteredChild_restPath() {
+        final List<Long> tree = startTree(TWO_LEVEL_PARENT, 2);
+        final Long extra = unregisteredChildOf(tree.getFirst(), tree.get(1));
+        final OperationStatusRest status = execContextTopLevelService.changeExecContextState("STOPPED", tree.get(1), userContext());
+        assertEquals(EnumsApi.OperationStatus.OK, status.status, status.getErrorMessagesAsStr());
+        assertEquals("ec0 STARTED\nec1 STOPPED\nec2 STOPPED\nextra STOPPED\n", statesOf(tree) + "extra " + support.state(extra) + "\n");
+    }
+
+    /**
+     * Plan 078 Phase 6 gap: STOPPED and STARTED of the root pass to a grandchild that has its root and parent but isn't
+     * registered as long-running.
+     */
+    @Test
+    public void test_stoppedAndStartedRoot_passToAnUnregisteredGrandchild() {
+        final List<Long> tree = startTree(TWO_LEVEL_PARENT, 2);
+        final Long extra = unregisteredChildOf(tree.getFirst(), tree.get(1));
+        final ExecContextImpl root = getExecContextForTest();
+        execContextTopLevelService.execContextTargetState(tree.getFirst(), EnumsApi.ExecContextState.STOPPED, root.companyId);
+        assertEquals("ec0 STOPPED\nec1 STOPPED\nec2 STOPPED\nextra STOPPED\n", statesOf(tree) + "extra " + support.state(extra) + "\n");
+        execContextTopLevelService.execContextTargetState(tree.getFirst(), EnumsApi.ExecContextState.STARTED, root.companyId);
+        assertEquals("ec0 STARTED\nec1 STARTED\nec2 STARTED\nextra STARTED\n", statesOf(tree) + "extra " + support.state(extra) + "\n");
     }
 
     /**

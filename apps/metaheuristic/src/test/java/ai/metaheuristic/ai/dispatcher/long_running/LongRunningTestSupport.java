@@ -155,6 +155,23 @@ public class LongRunningTestSupport {
     }
 
     /**
+     * Plan 078 Phase 6 gap: creates, produces and starts a child ExecContext of {@code parentId} in the tree of
+     * {@code rootId} - not registered as long-running for any Task, as NRVV's capability step creates its run's ExecContext.
+     */
+    public ExecContextImpl createAndStartChild(PreparingData.PreparingSourceCodeData data, Map<String, ExecContextData.VariableValue> inputs,
+                                               Long rootId, Long parentId) {
+        final ExecContextApiData.UserExecContext context =
+                new ExecContextApiData.UserExecContext(data.account.id, data.company.getUniqueId());
+        final ExecContextCreatorService.ExecContextCreationResult result = execContextCreatorTopLevelService.createExecContextAndStart(
+                data.sourceCode.id, context, true, new ExecContextData.RootAndParent(rootId, parentId),
+                new ExecContextData.ExecContextCreationInfo("078 a child with a parent only"), inputs);
+        assertTrue(result.getErrorMessagesAsList().isEmpty(), "creating the ExecContext must not error, errors: " + result.getErrorMessagesAsStr());
+        final ExecContextImpl ec = execContextCache.findById(result.execContext.id, true);
+        assertNotNull(ec);
+        return ec;
+    }
+
+    /**
      * Simulates the factorial's {@code mh.multiply:1.2}: {@code result = inputValue * index}; and {@code mh.test-078-wait_1.0}
      * the same way - with one input it copies it.
      */
