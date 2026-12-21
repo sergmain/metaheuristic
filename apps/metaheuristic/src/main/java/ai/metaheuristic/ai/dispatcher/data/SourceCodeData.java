@@ -31,7 +31,9 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import static ai.metaheuristic.api.EnumsApi.OperationStatus.OK;
 
@@ -131,6 +133,18 @@ public class SourceCodeData {
     }
 
     /**
+     * The parent of an ExecContext of the 'Started ECs' page which has one - the ExecContext which created it, e.g. by
+     * mh.exec-source-code or by NRVV's capability step.
+     *
+     * @param rootId the root of the tree, the same as id for a child of a root
+     * @param state EnumsApi.ExecContextState code, UNKNOWN when the parent doesn't exist anymore
+     * @param execState the name of state
+     * @param sourceCodeId null when the parent or its SourceCode doesn't exist anymore
+     * @param sourceCodeUid null when the parent or its SourceCode doesn't exist anymore
+     */
+    public record ParentExecContext(Long id, Long rootId, int state, String execState, @Nullable Long sourceCodeId, @Nullable String sourceCodeUid) {}
+
+    /**
      * The 'Started ECs' page - not paged, a SourceCode without an ExecContext in the requested state(s) isn't listed at all
      */
     @Data
@@ -138,6 +152,8 @@ public class SourceCodeData {
     @NoArgsConstructor
     public static class SourceCodesWithExecContextsResult extends BaseDataClass {
         public List<SourceCodeWithExecContexts> items = new ArrayList<>();
+        // keyed by the id of a listed ExecContext which has a parent; a root isn't a key
+        public Map<Long, ParentExecContext> parents = new LinkedHashMap<>();
         public EnumsApi.DispatcherAssetMode assetMode;
         public List<String> experiments = new ArrayList<>();
         public List<String> batches = new ArrayList<>();

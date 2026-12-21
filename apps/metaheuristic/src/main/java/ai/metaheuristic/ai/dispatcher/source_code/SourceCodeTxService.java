@@ -17,6 +17,7 @@
 package ai.metaheuristic.ai.dispatcher.source_code;
 
 import ai.metaheuristic.ai.Globals;
+import ai.metaheuristic.ai.dispatcher.beans.ExecContextImpl;
 import ai.metaheuristic.ai.dispatcher.beans.SourceCodeImpl;
 import ai.metaheuristic.ai.dispatcher.data.SourceCodeData;
 import ai.metaheuristic.ai.dispatcher.dispatcher_params.DispatcherParamsTopLevelService;
@@ -123,7 +124,8 @@ public class SourceCodeTxService {
 
     /**
      * The 'Started ECs' page: the same SourceCodes as getSourceCodes(pageable, false, execStates, context) lists, not paged,
-     * each one together with its ExecContexts which are in one of execStates.
+     * each one together with its ExecContexts which are in one of execStates, and the parent of each listed ExecContext
+     * which has one.
      *
      * @param execStates if empty, nothing is listed
      */
@@ -136,16 +138,40 @@ public class SourceCodeTxService {
         if (execStates.isEmpty()) {
             return result;
         }
+        List<Object[]> rows = execContextRepository.findAllListItemsWithSourceCodeIdByExecStates(
+                execStates.stream().map(o -> o.code).collect(Collectors.toList()));
         Map<Long, List<ai.metaheuristic.api.data.exec_context.ExecContextsListItem>> execContextsBySourceCodeId =
-                SourceCodeUtils.groupListItemsBySourceCodeId(execContextRepository.findAllListItemsWithSourceCodeIdByExecStates(
-                        execStates.stream().map(o -> o.code).collect(Collectors.toList())));
+                SourceCodeUtils.groupListItemsBySourceCodeId(rows);
 
         result.items = SourceCodeUtils.<SourceCodeImpl>pairSourceCodesWithExecContexts(
                 sourceCodeRepository.findAllIdsByOrderByIdDesc(context.getCompanyId()),
                 execContextsBySourceCodeId,
                 sourceCodeCache::findById,
                 SourceCodeTxService::isNotArchived);
+        result.parents = SourceCodeUtils.<ExecContextImpl, SourceCodeImpl>parentsOf(
+                SourceCodeUtils.rootIdsOf(rows, result.items),
+                this::graphParentOf,
+                execContextRepository::findByIdNullable,
+                sourceCodeCache::findById);
         return result;
+    }
+
+    /**
+     * The parent which the params of an ExecContext name, null when they name none or can't be read - the root is
+     * taken as the parent then
+     */
+    private @Nullable Long graphParentOf(Long execContextId) {
+        ExecContextImpl ec = execContextRepository.findByIdNullable(execContextId);
+        if (ec==null) {
+            return null;
+        }
+        try {
+            ExecContextParams.ExecContextGraph graph = ec.getExecContextParamsYaml().execContextGraph;
+            return graph==null ? null : graph.parentExecContextId;
+        } catch (YAMLException e) {
+            log.warn("01.565.070 Can't parse the params of ExecContext #{}, its root is shown as its parent. Error: {}", execContextId, e.toString());
+            return null;
+        }
     }
 
     private static boolean isNotArchived(SourceCodeImpl sourceCode) {
