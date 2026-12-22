@@ -18,6 +18,7 @@ package ai.metaheuristic.ai.dispatcher.secret;
 
 import ai.metaheuristic.ai.Consts;
 import ai.metaheuristic.commons.security.CreateKeys;
+import ai.metaheuristic.commons.security.KemKeys;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 
@@ -128,7 +129,7 @@ public class SealedSecretManagementPriorityTest {
 
     private static SealedSecretService service(SealedSecretVaultLockedTest.InMemoryVaultService vault) throws Exception {
         return new SealedSecretService(vault,
-                new SealedSecretVaultLockedTest.EnrolledProcessorKeyResolver(new CreateKeys(2048).getPublicKey()));
+                new SealedSecretVaultLockedTest.EnrolledProcessorKeyResolver(new CreateKeys(2048).getPublicKey(), KemKeys.generate().getPublic()));
     }
 
     private static String sha256Hex(String s) throws Exception {

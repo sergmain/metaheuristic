@@ -17,12 +17,20 @@
 package ai.metaheuristic.ai.dispatcher.exec_context_segment;
 
 import ai.metaheuristic.ai.dispatcher.beans.ExecContextSegment;
+import ai.metaheuristic.ai.dispatcher.beans.ExecContextSegmentGraph;
+import ai.metaheuristic.ai.dispatcher.beans.ExecContextSegmentTaskState;
+import ai.metaheuristic.ai.dispatcher.beans.ExecContextSegmentVariableState;
 import ai.metaheuristic.ai.dispatcher.beans.TaskImpl;
 import ai.metaheuristic.ai.dispatcher.data.ExecContextData;
 import ai.metaheuristic.ai.dispatcher.data.TaskData;
 import ai.metaheuristic.ai.dispatcher.repositories.ExecContextJoinRepository;
+import ai.metaheuristic.ai.dispatcher.repositories.ExecContextSegmentGraphRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.ExecContextSegmentRepository;
+import ai.metaheuristic.ai.dispatcher.repositories.ExecContextSegmentTaskStateRepository;
+import ai.metaheuristic.ai.dispatcher.repositories.ExecContextSegmentVariableStateRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
+import ai.metaheuristic.ai.spi.ExecContextSegmentSpi.Part;
+import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentGraphParams;
 import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentParams;
 import ai.metaheuristic.api.EnumsApi;
 import ai.metaheuristic.api.data.exec_context.ExecContextApiData;
@@ -31,6 +39,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Profile;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 
 import java.util.*;
@@ -51,6 +61,14 @@ import java.util.*;
  *       ctxs, reading only the segments owning them.</li>
  * </ul>
  *
+ * <p>076-EXEC-CONTEXT-SEGMENT-SPLIT-PLAN, Phases 4 - 6: lines come from the graph records, states from the task-state
+ * records, variable-state entries from the variable-state records; EC-wide reads page each part table by
+ * {@code EXEC_CONTEXT_ID}. {@link #snapshot} reads graph and task-state records only - never a variable-state record.
+ *
+ * <p>076-ANALYSIS-SEGMENT-READS: a reader takes only the part it uses - {@link #lines} (graph records),
+ * {@link #states} (task-state records), {@link #lineGraph} (the lines read once, asked many times),
+ * {@link #parentLineCtxs} (Task init: the lines on the way up only, through a {@link SegmentLineView}).
+ *
  * <p>Error code prefix: {@code 01.919.} (unique to this class).
  */
 @Service
@@ -66,22 +84,145 @@ public class ExecContextSegmentReadService {
     private final ExecContextSegmentTxService segmentTxService;
     private final TaskRepository taskRepository;
     private final ExecContextJoinRepository joinRepository;
+    private final ExecContextSegmentGraphRepository graphRepository;
+    private final ExecContextSegmentTaskStateRepository taskStateRepository;
+    private final ExecContextSegmentVariableStateRepository variableStateRepository;
+    private final ExecContextSegmentPartTxService partTxService;
 
     /** Every line of an ExecContext and the stored state of every Task (a Task without one is NONE). */
     public record Snapshot(List<SegmentData.Line> lines, Map<Long, EnumsApi.TaskExecState> states) {}
 
     public Snapshot snapshot(Long execContextId) {
-        final List<Long> ids = segmentRepository.findIdsByExecContextId(execContextId);
+        // 076 Phases 4 - 5: the graph records and the task-state records, each paged by EXEC_CONTEXT_ID - no segment record
+        // and no variable-state record is read
+        // 076-ANALYSIS-SEGMENT-READS § 4.1: the two halves, in the same order - the graph records, then the task-state
+        // records; a caller that uses one half reads it alone
+        return new Snapshot(lines(execContextId), states(execContextId));
+    }
+
+    /**
+     * 076-ANALYSIS-SEGMENT-READS § 4.1: every line of an ExecContext, from its graph records only, paged by
+     * EXEC_CONTEXT_ID - no task-state record is read. The lines of {@link #snapshot}.
+     */
+    public List<SegmentData.Line> lines(Long execContextId) {
         final List<SegmentData.Line> lines = new ArrayList<>();
-        final Map<Long, EnumsApi.TaskExecState> states = new HashMap<>();
-        for (int from = 0; from < ids.size(); from += PAGE) {
-            for (ExecContextSegment s : segmentRepository.findAllById(ids.subList(from, Math.min(from + PAGE, ids.size())))) {
-                final ExecContextSegmentParams p = s.getExecContextSegmentParams();
-                lines.addAll(SegmentParamsConverter.lines(p));
-                states.putAll(p.states);
+        final List<Long> graphIds = graphRepository.findIdsPageByExecContextId(Pageable.unpaged(), execContextId);
+        for (int from = 0; from < graphIds.size(); from += PAGE) {
+            for (ExecContextSegmentGraph g : graphRepository.findAllById(graphIds.subList(from, Math.min(from + PAGE, graphIds.size())))) {
+                lines.addAll(SegmentParamsConverter.lines(g.getExecContextSegmentGraphParams()));
             }
         }
-        return new Snapshot(lines, states);
+        return lines;
+    }
+
+    /**
+     * 076-ANALYSIS-SEGMENT-READS § 4.1: the stored state of every Task of an ExecContext (a Task without one is NONE), from
+     * its task-state records only, paged by EXEC_CONTEXT_ID - no graph record is read. The states of {@link #snapshot}.
+     */
+    public Map<Long, EnumsApi.TaskExecState> states(Long execContextId) {
+        final Map<Long, EnumsApi.TaskExecState> states = new HashMap<>();
+        final List<Long> taskStateIds = taskStateRepository.findIdsPageByExecContextId(Pageable.unpaged(), execContextId);
+        for (int from = 0; from < taskStateIds.size(); from += PAGE) {
+            for (ExecContextSegmentTaskState t : taskStateRepository.findAllById(taskStateIds.subList(from, Math.min(from + PAGE, taskStateIds.size())))) {
+                states.putAll(t.getExecContextSegmentTaskStateParams().states);
+            }
+        }
+        return states;
+    }
+
+    /**
+     * 076-ANALYSIS-SEGMENT-READS § 4.2: whether the ExecContext has a line - a graph record exists; one id is read, no
+     * record is loaded. The condition {@code !lines(execContextId).isEmpty()}.
+     */
+    public boolean hasSegments(Long execContextId) {
+        return !graphRepository.findIdsPageByExecContextId(PageRequest.of(0, 1), execContextId).isEmpty();
+    }
+
+    /**
+     * 076-ANALYSIS-SEGMENT-READS § 4.3: every line of an ExecContext with the adjacency they imply, read once and asked
+     * many times - a reset asks for the descendants of the reset Task and of every dynamic-subprocess Task below it, which
+     * read the whole snapshot once per question before. No adjacency when there is no line.
+     */
+    public record LineGraph(List<SegmentData.Line> lines, SegmentStates.@Nullable Adjacency adjacency) {
+
+        public static LineGraph of(List<SegmentData.Line> lines) {
+            return new LineGraph(lines, lines.isEmpty() ? null : SegmentStates.Adjacency.of(lines));
+        }
+
+        /** Every Task reachable from {@code taskId} (not including it), with its ctx and tag; empty when there is no line. */
+        public List<ExecContextData.TaskVertex> descendants(Long taskId) {
+            if (adjacency == null) {
+                return List.of();
+            }
+            final List<ExecContextData.TaskVertex> out = new ArrayList<>();
+            for (Long id : SegmentStates.descendants(adjacency, taskId)) {
+                final SegmentData.Vertex v = Objects.requireNonNull(adjacency.vertices().get(id), () -> "01.919.030 Task #" + id + " has no vertex");
+                out.add(new ExecContextData.TaskVertex(id, adjacency.index().lineOf(id).ctx(), v.tag()));
+            }
+            return out;
+        }
+    }
+
+    /** 076-ANALYSIS-SEGMENT-READS § 4.3: the {@link LineGraph} of an ExecContext - its graph records only. */
+    public LineGraph lineGraph(Long execContextId) {
+        return LineGraph.of(lines(execContextId));
+    }
+
+    /**
+     * 076-ANALYSIS-SEGMENT-READS § 4.2 - the variable-init context scope of a Task (TaskVariableInitTxService, 041 Phase
+     * 10): the ctxs of the lines holding its parents and every ancestor of them. {@code missingParent}: the first parent
+     * no line holds, {@code ctxs} empty then.
+     */
+    public record ParentLineCtxs(Set<String> ctxs, @Nullable Long missingParent) {}
+
+    /**
+     * {@link ParentLineCtxs} of Task {@code taskId} at {@code taskContextId} with {@code parentTaskIds}; null when the
+     * ExecContext has no line.
+     */
+    @Nullable
+    public ParentLineCtxs parentLineCtxs(Long execContextId, Long taskId, String taskContextId, Collection<Long> parentTaskIds) {
+        // 076-ANALYSIS-SEGMENT-READS § 4.2: through one SegmentLineView - the lines on the way up only, no task-state record.
+        // Was (the algorithm TaskVariableInitTxService.getAllParentTaskContextIds ran, 041 Phase 10): snapshot(execContextId),
+        // Adjacency.of(its lines), and per parent its line's ctx and the ctx of every ancestor's line - every graph and
+        // task-state record of the ExecContext per Task init
+        if (!hasSegments(execContextId)) {
+            return null;
+        }
+        return parentLineCtxs(lineView(execContextId), taskId, taskContextId, parentTaskIds);
+    }
+
+    /**
+     * {@link ParentLineCtxs} read through {@code view} - the Task's own line, the lines on the way up and, for a join on
+     * that way, the lines resolving into it ({@link SegmentStates#ancestors(java.util.function.Function,
+     * java.util.function.Function, Collection)}); no task-state record, no other line. Static over the view, so a caller
+     * can see what it reads.
+     */
+    public static ParentLineCtxs parentLineCtxs(SegmentLineView view, Long taskId, String taskContextId, Collection<Long> parentTaskIds) {
+        view.hint(taskId, taskContextId);
+        // the Task's own line first: its chain predecessor, the usual parent, is then known without reading its Task
+        lineOrNull(view, taskId);
+        final Set<String> set = new HashSet<>();
+        for (Long parentTaskId : parentTaskIds) {
+            final SegmentData.Line parentLine = lineOrNull(view, parentTaskId);
+            if (parentLine == null) {
+                return new ParentLineCtxs(Set.of(), parentTaskId);
+            }
+            set.add(parentLine.ctx());
+        }
+        for (Long ancestor : SegmentStates.ancestors(view::lineOf, view::linesForkedFrom, parentTaskIds)) {
+            set.add(view.lineOf(ancestor).ctx());
+        }
+        return new ParentLineCtxs(set, null);
+    }
+
+    /** The line holding {@code taskId}, or null when no segment holds it (its ctx owns no segment, it is not in that one, or the Task doesn't exist). */
+    private static SegmentData.@Nullable Line lineOrNull(SegmentLineView view, Long taskId) {
+        try {
+            return view.lineOf(taskId);
+        }
+        catch (IllegalStateException e) {
+            return null;
+        }
     }
 
     /** The Tasks ready to be handed out - the segment counterpart of the whole-graph {@code findAllForAssigning}. */
@@ -103,10 +244,14 @@ public class ExecContextSegmentReadService {
 
     /** A {@link SegmentLineView} over this ExecContext's segments, for one call. */
     public SegmentLineView lineView(Long execContextId) {
+        // 076-ANALYSIS-SEGMENT-READS § 4.2: the segments forked from a Task are read once per view - a walk up asks for
+        // them at every Task on its way
+        final Map<Long, List<ExecContextSegment>> forked = new HashMap<>();
         return new SegmentLineView(execContextId,
                 ctx -> segmentTxService.findSegmentOfCtx(execContextId, ctx),
+                partTxService::graph,
                 taskId -> ctxOf(execContextId, taskId),
-                fork -> segmentRepository.findByExecContextIdAndForkTaskId(execContextId, fork));
+                fork -> forked.computeIfAbsent(fork, f -> segmentRepository.findByExecContextIdAndForkTaskId(execContextId, f)));
     }
 
     /**
@@ -114,17 +259,9 @@ public class ExecContextSegmentReadService {
      * whole-graph {@code findDescendants} (Phase 11, reset). Reads every line, as the graph walk did.
      */
     public List<ExecContextData.TaskVertex> descendants(Long execContextId, Long taskId) {
-        final Snapshot s = snapshot(execContextId);
-        if (s.lines().isEmpty()) {
-            return List.of();
-        }
-        final SegmentStates.Adjacency adj = SegmentStates.Adjacency.of(s.lines());
-        final List<ExecContextData.TaskVertex> out = new ArrayList<>();
-        for (Long id : SegmentStates.descendants(adj, taskId)) {
-            final SegmentData.Vertex v = Objects.requireNonNull(adj.vertices().get(id), () -> "01.919.030 Task #" + id + " has no vertex");
-            out.add(new ExecContextData.TaskVertex(id, adj.index().lineOf(id).ctx(), v.tag()));
-        }
-        return out;
+        // 076-ANALYSIS-SEGMENT-READS § 4.3: the graph records only, through a LineGraph. Was: snapshot(execContextId) - its
+        // task-state records were read and not used - then the same walk over Adjacency.of(its lines)
+        return lineGraph(execContextId).descendants(taskId);
     }
 
     private String ctxOf(Long execContextId, Long taskId) {
@@ -137,8 +274,9 @@ public class ExecContextSegmentReadService {
 
     /** The graph the segments imply (vertices: every Task with ctx and tag; edges: the three line-based kinds); empty for no segments. */
     public SegmentData.Graph graph(Long execContextId) {
-        final Snapshot s = snapshot(execContextId);
-        return s.lines().isEmpty() ? new SegmentData.Graph(Map.of(), Set.of()) : SegmentAlgebra.toGraph(s.lines());
+        // 076-ANALYSIS-SEGMENT-READS § 4.1: the graph records only. Was: final Snapshot s = snapshot(execContextId);
+        final List<SegmentData.Line> lines = lines(execContextId);
+        return lines.isEmpty() ? new SegmentData.Graph(Map.of(), Set.of()) : SegmentAlgebra.toGraph(lines);
     }
 
     /** The graph as DOT in the format the whole-ExecContext graph stored (vertex attributes {@code ctxid}, {@code tag}). */
@@ -149,7 +287,8 @@ public class ExecContextSegmentReadService {
     /** Why the ExecContext's segments are not a valid line-based structure, or null when they are. */
     @Nullable
     public String structureError(Long execContextId) {
-        return SegmentAlgebra.structureError(snapshot(execContextId).lines());
+        // 076-ANALYSIS-SEGMENT-READS § 4.1: the graph records only. Was: snapshot(execContextId).lines()
+        return SegmentAlgebra.structureError(lines(execContextId));
     }
 
     /** True when the segments form a valid line-based structure - the segment counterpart of the whole-graph {@code verifyGraph}. */
@@ -187,7 +326,8 @@ public class ExecContextSegmentReadService {
             if (line == null) {
                 continue;
             }
-            final Map<Long, EnumsApi.TaskExecState> states = view.segmentOfLine(ctx).getExecContextSegmentParams().states;
+            // 076 Phase 5: from the task-state record of the line's segment
+            final Map<Long, EnumsApi.TaskExecState> states = partTxService.taskState(view.segmentOfLine(ctx).id).getExecContextSegmentTaskStateParams().states;
             final List<TaskData.TaskWithState> tasks = new ArrayList<>(line.tasks().size());
             for (SegmentData.Vertex v : line.tasks()) {
                 tasks.add(new TaskData.TaskWithState(v.taskId(), states.getOrDefault(v.taskId(), EnumsApi.TaskExecState.NONE)));
@@ -199,11 +339,12 @@ public class ExecContextSegmentReadService {
 
     /** Every variable-state entry as stored, read in pages of {@value #PAGE} segments, sorted by Task id. */
     private List<ExecContextApiData.VariableState> storedVariableStates(Long execContextId) {
-        final List<Long> ids = segmentRepository.findIdsByExecContextId(execContextId);
+        // 076 Phase 6: the variable-state records, paged by EXEC_CONTEXT_ID
+        final List<Long> ids = variableStateRepository.findIdsPageByExecContextId(Pageable.unpaged(), execContextId);
         final List<ExecContextApiData.VariableState> entries = new ArrayList<>();
         for (int from = 0; from < ids.size(); from += PAGE) {
-            for (ExecContextSegment s : segmentRepository.findAllById(ids.subList(from, Math.min(from + PAGE, ids.size())))) {
-                entries.addAll(s.getExecContextSegmentParams().variableStates);
+            for (ExecContextSegmentVariableState v : variableStateRepository.findAllById(ids.subList(from, Math.min(from + PAGE, ids.size())))) {
+                entries.addAll(v.getExecContextSegmentVariableStateParams().variableStates);
             }
         }
         entries.sort(Comparator.comparing(e -> e.taskId));
@@ -237,7 +378,8 @@ public class ExecContextSegmentReadService {
         if (root == null) {
             return List.of();
         }
-        for (ExecContextSegmentParams.Line line : root.getExecContextSegmentParams().lines) {
+        // 076 Phase 4: from the root segment's graph record
+        for (ExecContextSegmentGraphParams.Line line : partTxService.graph(root.id).getExecContextSegmentGraphParams().lines) {
             if (line.forkTaskId == null) {
                 return line.tasks.stream().map(v -> v.taskId).toList();
             }
@@ -272,14 +414,21 @@ public class ExecContextSegmentReadService {
 
     /** Every segment's stored and recomputed structure hash, reading the segments in pages of {@value #PAGE}. */
     public StructureHashes recomputedStructureHashes(Long execContextId) {
-        final List<Long> ids = segmentRepository.findIdsByExecContextId(execContextId);
+        // 076 Phase 4: the stored hash and the structure are the graph record's; ctx and fork the segment record's
+        final List<Long> ids = graphRepository.findIdsPageByExecContextId(Pageable.unpaged(), execContextId);
         final List<SegmentStructureHash.SegmentHash> stored = new ArrayList<>(ids.size());
         final List<SegmentStructureHash.SegmentHash> recomputed = new ArrayList<>(ids.size());
         for (int from = 0; from < ids.size(); from += PAGE) {
-            for (ExecContextSegment s : segmentRepository.findAllById(ids.subList(from, Math.min(from + PAGE, ids.size())))) {
-                stored.add(new SegmentStructureHash.SegmentHash(s.lineCtxId, s.structureHash));
+            final List<ExecContextSegmentGraph> graphs = new ArrayList<>();
+            graphRepository.findAllById(ids.subList(from, Math.min(from + PAGE, ids.size()))).forEach(graphs::add);
+            final Map<Long, ExecContextSegment> segments = new HashMap<>();
+            segmentRepository.findAllById(graphs.stream().map(g -> g.execContextSegmentId).toList()).forEach(s -> segments.put(s.id, s));
+            for (ExecContextSegmentGraph g : graphs) {
+                final ExecContextSegment s = Objects.requireNonNull(segments.get(g.execContextSegmentId),
+                        () -> "01.919.050 graph record #" + g.id + " names segment #" + g.execContextSegmentId + ", which does not exist");
+                stored.add(new SegmentStructureHash.SegmentHash(s.lineCtxId, g.structureHash));
                 recomputed.add(new SegmentStructureHash.SegmentHash(s.lineCtxId, SegmentStructureHash.structureHash(
-                        SegmentParamsConverter.segment(s.lineCtxId, s.forkTaskId, s.getExecContextSegmentParams()))));
+                        SegmentParamsConverter.segment(s.lineCtxId, s.forkTaskId, g.getExecContextSegmentGraphParams()))));
             }
         }
         return new StructureHashes(stored, recomputed);
@@ -294,7 +443,8 @@ public class ExecContextSegmentReadService {
     public String outputExt(Long execContextId, String variableCtx, Long variableId) {
         final ExecContextSegment owner = segmentTxService.findSegmentOfCtx(execContextId, variableCtx);
         if (owner != null) {
-            final String ext = SegmentVariableStates.outputExt(owner.getExecContextSegmentParams().variableStates, variableId);
+            // 076 Phase 6: from the owner's variable-state record
+            final String ext = SegmentVariableStates.outputExt(partTxService.variableState(owner.id).getExecContextSegmentVariableStateParams().variableStates, variableId);
             if (ext != null) {
                 return ext;
             }
@@ -303,15 +453,96 @@ public class ExecContextSegmentReadService {
     }
 
     /**
+     * 076 Phase 7: the ids of the given parts' records of the segments holding {@code taskIds}, by part - the lock set of an
+     * operation on those Tasks ({@link SegmentLocks#withLocks}). A Task that no longer exists, or that no segment holds,
+     * adds nothing - it is handled as a Task that no longer exists (decision 2.1.10).
+     */
+    public Map<Part, Set<Long>> partRecordIdsOfTasks(Long execContextId, Collection<Long> taskIds, Set<Part> parts) {
+        return partTxService.partRecordIds(new TreeSet<>(segmentIdOfTasks(execContextId, taskIds).values()), parts);
+    }
+
+    /**
+     * 076 Phase 7: the lock set of a production under the internal Function Task {@code taskId} (plan 076 Phase 7's list):
+     * graph and task state of the Task's segment, and the task-state record of the segment owning the derived join of the
+     * lines forked at the Task - registering them writes the join record under it (2.1.11). The records of the segments
+     * the production creates need no lock (2.1.12). The join's record is taken up front, not through the retry: a
+     * production commits the input Variables of its lines in transactions of their own, so it must not run twice.
+     */
+    public Map<Part, Set<Long>> partRecordIdsOfProduction(Long execContextId, Long taskId) {
+        final Map<Part, Set<Long>> ofTask = partRecordIdsOfTasks(execContextId, List.of(taskId), SegmentLocks.PARTS_GRAPH_AND_TASK_STATE);
+        if (ofTask.isEmpty()) {
+            // a Task that no longer exists, or that no segment holds - handled as a Task that no longer exists (2.1.10)
+            return ofTask;
+        }
+        final Long join = segmentTxService.derivedJoinOfLinesForkedAt(execContextId, taskId);
+        return join == null ? ofTask : SegmentLocks.union(ofTask, partRecordIdsOfTasks(execContextId, List.of(join), SegmentLocks.PARTS_TASK_STATE));
+    }
+
+    /**
+     * 076 Phase 7: Task id -> the id of the segment holding it - the segment owning the Task's ctx - for the Tasks of
+     * {@code taskIds} that exist and are in a segment. A reference Task (072) is resolved by its ctx too.
+     */
+    public Map<Long, Long> segmentIdOfTasks(Long execContextId, Collection<Long> taskIds) {
+        final Map<String, Optional<Long>> byCtx = new HashMap<>();
+        final Map<Long, Long> m = new LinkedHashMap<>();
+        for (Long taskId : taskIds) {
+            final TaskImpl t = taskRepository.findByIdReadOnly(taskId);
+            if (t == null) {
+                continue;
+            }
+            byCtx.computeIfAbsent(t.getTaskParamsYaml().task.taskContextId,
+                            ctx -> Optional.ofNullable(segmentTxService.findSegmentOfCtx(execContextId, ctx)).map(s -> s.id))
+                    .ifPresent(segmentId -> m.put(taskId, segmentId));
+        }
+        return m;
+    }
+
+    /** 076 Phase 7: the ids of the given parts' records of the segment owning {@code ctx}; empty when no segment does. */
+    public Map<Part, Set<Long>> partRecordIdsOfCtx(Long execContextId, String ctx, Set<Part> parts) {
+        final ExecContextSegment s = segmentTxService.findSegmentOfCtx(execContextId, ctx);
+        return s == null ? new EnumMap<>(Part.class) : partTxService.partRecordIds(List.of(s.id), parts);
+    }
+
+    /**
+     * 076 Phase 7: the ids of the given parts' records of every segment of the ExecContext - the lock set an operation
+     * that used to hold an ExecContext-wide lock takes when it can't name its segments up front. A segment created after
+     * the read is not in it; the transaction that creates one holds its records as created ({@link SegmentLocks#registerCreated}).
+     */
+    public Map<Part, Set<Long>> partRecordIdsOfExecContext(Long execContextId, Set<Part> parts) {
+        return partTxService.partRecordIds(new TreeSet<>(segmentRepository.findIdsByExecContextId(execContextId)), parts);
+    }
+
+    /** 076 Phase 7: Task id -> the id of its segment's record of {@code part}, for the Tasks that are in a segment. */
+    public Map<Long, Long> recordIdOfTasks(Long execContextId, Collection<Long> taskIds, Part part) {
+        final Map<Long, Long> segmentOfTask = segmentIdOfTasks(execContextId, taskIds);
+        final Map<Long, Long> recordOfSegment = partTxService.recordIdBySegment(new TreeSet<>(segmentOfTask.values()), part);
+        final Map<Long, Long> m = new LinkedHashMap<>();
+        segmentOfTask.forEach((taskId, segmentId) -> {
+            final Long recordId = recordOfSegment.get(segmentId);
+            if (recordId != null) {
+                m.put(taskId, recordId);
+            }
+        });
+        return m;
+    }
+
+    /**
      * A text for the state page's change detection - the part the whole-ExecContext records' versions used to be: count
      * and {@code VERSION} sum of the segment and join records. Every write raises one {@code VERSION}, every addition
      * raises a count, every removal lowers one, so the text changes between two reads unless removals and additions in
      * between cancel out exactly in both count and sum. Two aggregate queries per table, no segment is loaded.
+     * 076 Phase 3 (decision 2.2.7): the three part tables - graph, task state, variable state - are counted and summed too.
      */
     public String changeVersion(Long execContextId) {
         final Long segmentSum = segmentRepository.sumVersionByExecContextId(execContextId);
         final Long joinSum = joinRepository.sumVersionByExecContextId(execContextId);
+        final Long graphSum = graphRepository.sumVersionByExecContextId(execContextId);
+        final Long taskStateSum = taskStateRepository.sumVersionByExecContextId(execContextId);
+        final Long variableStateSum = variableStateRepository.sumVersionByExecContextId(execContextId);
         return segmentRepository.countByExecContextId(execContextId) + "," + (segmentSum == null ? 0L : segmentSum)
-                + "," + joinRepository.countByExecContextId(execContextId) + "," + (joinSum == null ? 0L : joinSum);
+                + "," + joinRepository.countByExecContextId(execContextId) + "," + (joinSum == null ? 0L : joinSum)
+                + "," + graphRepository.countByExecContextId(execContextId) + "," + (graphSum == null ? 0L : graphSum)
+                + "," + taskStateRepository.countByExecContextId(execContextId) + "," + (taskStateSum == null ? 0L : taskStateSum)
+                + "," + variableStateRepository.countByExecContextId(execContextId) + "," + (variableStateSum == null ? 0L : variableStateSum);
     }
 }

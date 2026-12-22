@@ -30,6 +30,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.List;
+import java.util.function.Function;
 
 import static ai.metaheuristic.commons.yaml.YamlSchemeValidator.Element;
 import static ai.metaheuristic.commons.yaml.YamlSchemeValidator.Scheme;
@@ -94,8 +95,9 @@ public class FileDispatcherLookupExtendedParams extends DispatcherLookupExtended
 
     );
 
-    public FileDispatcherLookupExtendedParams(Path processorPath, @Nullable Path defaultDispatcherYamlFile) {
-        super(getDispatcherLookupParamsYaml(processorPath, defaultDispatcherYamlFile));
+    public FileDispatcherLookupExtendedParams(
+        Path processorPath, @Nullable Path defaultDispatcherYamlFile, Function<DispatcherLookupParamsYaml.DispatcherLookup, String> authHeaderResolver) {
+        super(getDispatcherLookupParamsYaml(processorPath, defaultDispatcherYamlFile), authHeaderResolver);
     }
 
     private static DispatcherLookupParamsYaml getDispatcherLookupParamsYaml(Path processorPath, @Nullable Path defaultDispatcherYamlFile) {

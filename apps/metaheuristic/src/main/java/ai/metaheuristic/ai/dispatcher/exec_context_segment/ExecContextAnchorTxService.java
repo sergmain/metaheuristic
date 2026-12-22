@@ -18,11 +18,12 @@ package ai.metaheuristic.ai.dispatcher.exec_context_segment;
 
 import ai.metaheuristic.ai.dispatcher.beans.ExecContextImpl;
 import ai.metaheuristic.ai.dispatcher.beans.ExecContextSegment;
+import ai.metaheuristic.ai.dispatcher.beans.ExecContextSegmentGraph;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextCache;
 import ai.metaheuristic.ai.dispatcher.repositories.ExecContextRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.ExecContextSegmentRepository;
 import ai.metaheuristic.ai.utils.TxUtils;
-import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentParams;
+import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentGraphParams;
 import ai.metaheuristic.api.data.exec_context.ExecContextParams;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -41,6 +42,8 @@ import java.util.function.Predicate;
  *
  * <p>Neither write is structure: a segment's {@code STRUCTURE_HASH} stays as it is.
  *
+ * <p>076-EXEC-CONTEXT-SEGMENT-SPLIT-PLAN, Phase 4: an anchor is written on the entry in the segment's graph record.
+ *
  * <p>Error code prefix: {@code 01.964.} (unique to this class).
  */
 @Service
@@ -53,6 +56,7 @@ public class ExecContextAnchorTxService {
     private final ExecContextSegmentRepository segmentRepository;
     private final ExecContextCache execContextCache;
     private final ExecContextRepository execContextRepository;
+    private final ExecContextSegmentPartTxService partTxService;
 
     /**
      * Puts anchor {@code name} on the entry of {@code taskId} in the line {@code ctx}. Returns false when the entry already
@@ -65,12 +69,13 @@ public class ExecContextAnchorTxService {
         if (seg == null) {
             throw new IllegalStateException("01.964.010 no segment owns ctx " + ctx + ", ExecContext #" + execContextId);
         }
-        final ExecContextSegmentParams p = seg.getExecContextSegmentParams();
-        for (ExecContextSegmentParams.Line line : p.lines) {
+        final ExecContextSegmentGraph graph = partTxService.graph(seg.id);
+        final ExecContextSegmentGraphParams p = graph.getExecContextSegmentGraphParams();
+        for (ExecContextSegmentGraphParams.Line line : p.lines) {
             if (!ctx.equals(line.ctx)) {
                 continue;
             }
-            for (ExecContextSegmentParams.Vertex v : line.tasks) {
+            for (ExecContextSegmentGraphParams.Vertex v : line.tasks) {
                 if (!taskId.equals(v.taskId)) {
                     continue;
                 }
@@ -83,8 +88,8 @@ public class ExecContextAnchorTxService {
                 }
                 v.anchor = name;
                 // not structure: the stored hash is kept as it is
-                seg.updateParams(p);
-                segmentRepository.save(seg);
+                // 076 Phase 4: the graph record is written; saveGraph recomputes the hash, which ignores anchors
+                partTxService.saveGraph(seg, graph, p);
                 return true;
             }
         }

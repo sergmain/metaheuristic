@@ -83,9 +83,11 @@ public class ExecContextCloneVariableTimingTest extends PreparingSourceCode {
     @Autowired ExecContextRepository execContextRepository;
     @Autowired ai.metaheuristic.ai.dispatcher.repositories.ExecContextSegmentRepository segmentRepository;
     @Autowired ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentIdService segmentIdService;
+    @Autowired ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentPartTxService partTxService;
     @Autowired VariableRepository variableRepository;
     @Autowired TxSupportForTestingService txSupport;
     @Autowired PlatformTransactionManager txManager;
+    @Autowired ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentReadService segmentReadService;
 
     @Test
     void test_cloneVariables_10() {
@@ -133,6 +135,14 @@ public class ExecContextCloneVariableTimingTest extends PreparingSourceCode {
     }
 
     private void seedSyntheticVariables(Long sourceEcId, int n) {
+        // 076 Phase 7: the variable-state record of the root segment is written under its lock; a root segment created
+        // by the transaction is held as created
+        ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentLocks.withLocksVoid(
+                segmentReadService.partRecordIdsOfExecContext(sourceEcId, ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentLocks.PARTS_VARIABLE_STATE),
+                () -> seedSyntheticVariablesTx(sourceEcId, n));
+    }
+
+    private void seedSyntheticVariablesTx(Long sourceEcId, int n) {
         new TransactionTemplate(txManager).executeWithoutResult(status -> {
             ExecContextImpl ec = execContextRepository.findById(sourceEcId).orElseThrow();
 
@@ -164,28 +174,34 @@ public class ExecContextCloneVariableTimingTest extends PreparingSourceCode {
 
             // 041 Phase 21: the variable-state entries live in the segments - the entry goes into the root segment,
             // created here when the fresh ExecContext has none yet
+            // 076 Phases 4 - 6: a fresh root segment is created with its part records; the entry goes into the root
+            // segment's variable-state record
             ai.metaheuristic.ai.dispatcher.beans.ExecContextSegment s = segmentRepository.findByExecContextIdAndLineCtxId(sourceEcId, "1");
-            final ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentParams p;
             if (s == null) {
                 s = new ai.metaheuristic.ai.dispatcher.beans.ExecContextSegment();
                 s.id = segmentIdService.allocate();
                 s.execContextId = ec.id;
                 s.lineCtxId = "1";
                 s.createdOn = System.currentTimeMillis();
-                p = new ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentParams();
-                final ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentParams.Line line =
-                        new ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentParams.Line("1", null);
-                line.tasks.add(new ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentParams.Vertex(state.taskId, null));
-                p.lines.add(line);
+                final ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentGraphParams g =
+                        new ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentGraphParams();
+                final ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentGraphParams.Line line =
+                        new ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentGraphParams.Line("1", null);
+                line.tasks.add(new ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentGraphParams.Vertex(state.taskId, null));
+                g.lines.add(line);
+                // 076 Phase 9: the hash goes to the graph record only - the segment record has no STRUCTURE_HASH
+                final String structureHash = ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentStructureHash.structureHash(
+                        ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentParamsConverter.segment(s.lineCtxId, s.forkTaskId, g));
+                s.updateParams(new ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentParams());
+                segmentRepository.save(s);
+                partTxService.createParts(s, g, structureHash,
+                        new ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentTaskStateParams(),
+                        new ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentVariableStateParams());
             }
-            else {
-                p = s.getExecContextSegmentParams();
-            }
-            p.variableStates.add(state);
-            s.updateParams(p);
-            s.structureHash = ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentStructureHash.structureHash(
-                    ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentParamsConverter.segment(s.lineCtxId, s.forkTaskId, p));
-            segmentRepository.save(s);
+            final ai.metaheuristic.ai.dispatcher.beans.ExecContextSegmentVariableState vs = partTxService.variableState(s.id);
+            final ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentVariableStateParams vp = vs.getExecContextSegmentVariableStateParams();
+            vp.variableStates.add(state);
+            partTxService.saveVariableState(vs, vp);
         });
     }
 }

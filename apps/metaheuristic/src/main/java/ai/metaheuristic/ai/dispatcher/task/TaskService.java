@@ -24,7 +24,6 @@ import ai.metaheuristic.ai.dispatcher.event.events.*;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextCache;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
 import ai.metaheuristic.ai.dispatcher.variable.VariableTxService;
-import ai.metaheuristic.ai.utils.TxUtils;
 import ai.metaheuristic.ai.yaml.communication.dispatcher.DispatcherCommParamsYaml;
 import ai.metaheuristic.api.EnumsApi;
 import ai.metaheuristic.commons.yaml.task.TaskParamsYaml;
@@ -68,7 +67,9 @@ public class TaskService {
     private final ApplicationEventPublisher applicationEventPublisher;
 
     private final Map<Long, AtomicLong> lastCheckOn = new HashMap<>();
-    private static final int MILLS_TO_HOLD_CHECK = 30_000;
+    // 5 minutes - was 30_000 (2026-12-07: each check reads the core's whole Task history)
+    // 1 hour - was 30_000 (2026-12-07: each check reads the core's whole Task history)
+    private static final int MILLS_TO_HOLD_CHECK = 3600_000;
 
     private final LinkedList<CheckForLostTaskEvent> queue = new LinkedList<>();
     public final ThreadPoolExecutor executor = (ThreadPoolExecutor) Executors.newFixedThreadPool(1);
@@ -191,8 +192,6 @@ public class TaskService {
     }
 
     public DispatcherCommParamsYaml.ResendTaskOutputs variableReceivingChecker(Long processorId) {
-        TxUtils.checkTxNotExists();
-
         DispatcherCommParamsYaml.ResendTaskOutputs result = new DispatcherCommParamsYaml.ResendTaskOutputs();
         // a Task is assigned to a core of the Processor, never to the Processor itself
         final List<Long> coreIds = processorCoreRepository.findIdsAndCodesByProcessorId(processorId).stream()
@@ -209,7 +208,7 @@ public class TaskService {
         final List<Long> taskIds = taskIdsWithOutputsDue(
                 taskRepository.findForMissingResultVariables(coreIds, EnumsApi.TaskExecState.IN_PROGRESS.value), mills);
         for (Long taskId : taskIds) {
-            final TaskImpl task = taskTxService.findByIdReadOnly(taskId);
+            final TaskImpl task = taskRepository.findByIdReadOnly(taskId);
             if (task==null) {
                 continue;
             }

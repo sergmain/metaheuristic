@@ -45,6 +45,11 @@ import java.util.Set;
  * ExecContext. Each step re-reads what is left, so stopping after any step and calling again later resumes where the
  * deletion stopped. Only a deleted ExecContext's records are deleted: the ExecContext record must already be gone.
  *
+ * <p>076-EXEC-CONTEXT-SEGMENT-SPLIT-PLAN, Phase 3: a step of kind {@link Kind#SEGMENT} deletes the part records of its
+ * page of segments - graph, task state, variable state - in the same transaction, so no part record outlives its segment
+ * and {@code ArtifactCleanerAtDispatcher} keeps finding a deleted ExecContext through its segments. Before the split the
+ * same data was in the segments' params, so one step still deletes about as much as one bound of segments did.
+ *
  * <p>Error code prefix: {@code 01.922.} (unique to this class).
  */
 @Service
@@ -65,6 +70,7 @@ public class ExecContextChunkedDeletionTxService {
     private final ExecContextJoinRepository joinRepository;
     private final TaskRepository taskRepository;
     private final VariableRepository variableRepository;
+    private final ExecContextSegmentPartTxService partTxService;
 
     /**
      * Deletes at most {@code bound} records of the first kind in {@code kinds} (in {@link Kind} order) that the deleted
@@ -96,7 +102,10 @@ public class ExecContextChunkedDeletionTxService {
                 continue;
             }
             switch (kind) {
-                case SEGMENT -> segmentRepository.deleteByIds(ids);
+                case SEGMENT -> {
+                    partTxService.deleteParts(ids);
+                    segmentRepository.deleteByIds(ids);
+                }
                 case JOIN -> joinRepository.deleteByIds(ids);
                 case TASK -> taskRepository.deleteByIds(ids);
                 case VARIABLE -> variableRepository.deleteByIds(ids);

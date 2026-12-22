@@ -636,7 +636,8 @@ public class EnumsApi {
         }
     }
 
-    public enum AuthType { basic, token }
+    // plan 079, item 20: iam - a Processor on AWS signs in with its task's IAM role, no secret in its configuration
+    public enum AuthType { basic, token, iam }
 
     public enum HttpMethodType { get, post }
 
@@ -695,7 +696,17 @@ public class EnumsApi {
          * role therefore no longer implies an issuance record exists — the
          * provenance the mechanism provides becomes one source among two.
          */
-        commChannelAndAdmin(true, true);
+        commChannelAndAdmin(true, true),
+        /**
+         * plan 079: an external account signed in through SSO. Its roles in the security context come from the
+         * identity provider's group as the MH management company mapped it; the row's ROLES is informative only.
+         */
+        sso(false, true),
+        /**
+         * plan 079: an external account of a machine signed in with its AWS IAM role. Its roles come from the IAM role
+         * mapping; the row's ROLES is informative only.
+         */
+        iam(false, true);
 
         /** A person — an administrator on a Roles page — may grant and revoke this role. */
         public final boolean user;

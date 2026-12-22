@@ -16,7 +16,7 @@
 
 package ai.metaheuristic.ai.dispatcher.exec_context_segment;
 
-import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentParams;
+import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentGraphParams;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
@@ -33,20 +33,21 @@ import static org.junit.jupiter.api.Assertions.*;
 public class ExecContextAnchorTest {
 
     /** Root line 1: 10, 11(anchor reset), 12; line 1,2#3 forked from 11: 20(anchor reset), 21; line 1,2#4: 30, 31. */
-    private static ExecContextSegmentParams params() {
-        ExecContextSegmentParams p = new ExecContextSegmentParams();
-        ExecContextSegmentParams.Line root = new ExecContextSegmentParams.Line("1", null);
-        root.tasks.add(new ExecContextSegmentParams.Vertex(10L, null));
-        root.tasks.add(new ExecContextSegmentParams.Vertex(11L, null, false, "reset"));
-        root.tasks.add(new ExecContextSegmentParams.Vertex(12L, "terminal"));
+    // 076 Phase 4: the entries of a segment's graph record
+    private static ExecContextSegmentGraphParams params() {
+        ExecContextSegmentGraphParams p = new ExecContextSegmentGraphParams();
+        ExecContextSegmentGraphParams.Line root = new ExecContextSegmentGraphParams.Line("1", null);
+        root.tasks.add(new ExecContextSegmentGraphParams.Vertex(10L, null));
+        root.tasks.add(new ExecContextSegmentGraphParams.Vertex(11L, null, false, "reset"));
+        root.tasks.add(new ExecContextSegmentGraphParams.Vertex(12L, "terminal"));
         p.lines.add(root);
-        ExecContextSegmentParams.Line l3 = new ExecContextSegmentParams.Line("1,2#3", 11L);
-        l3.tasks.add(new ExecContextSegmentParams.Vertex(20L, null, true, "reset"));
-        l3.tasks.add(new ExecContextSegmentParams.Vertex(21L, null, true, null));
+        ExecContextSegmentGraphParams.Line l3 = new ExecContextSegmentGraphParams.Line("1,2#3", 11L);
+        l3.tasks.add(new ExecContextSegmentGraphParams.Vertex(20L, null, true, "reset"));
+        l3.tasks.add(new ExecContextSegmentGraphParams.Vertex(21L, null, true, null));
         p.lines.add(l3);
-        ExecContextSegmentParams.Line l4 = new ExecContextSegmentParams.Line("1,2#4", 11L);
-        l4.tasks.add(new ExecContextSegmentParams.Vertex(30L, null));
-        l4.tasks.add(new ExecContextSegmentParams.Vertex(31L, null));
+        ExecContextSegmentGraphParams.Line l4 = new ExecContextSegmentGraphParams.Line("1,2#4", 11L);
+        l4.tasks.add(new ExecContextSegmentGraphParams.Vertex(30L, null));
+        l4.tasks.add(new ExecContextSegmentGraphParams.Vertex(31L, null));
         p.lines.add(l4);
         return p;
     }
@@ -87,7 +88,7 @@ public class ExecContextAnchorTest {
 
     @Test
     public void test_resolveTaskId_findsTheEntryOfItsLine() {
-        ExecContextSegmentParams p = params();
+        ExecContextSegmentGraphParams p = params();
         assertEquals(11L, ExecContextAnchorService.resolveTaskId(p, new ExecContextAnchor("1", "reset")));
         assertEquals(20L, ExecContextAnchorService.resolveTaskId(p, new ExecContextAnchor("1,2#3", "reset")),
                 "a reference entry resolves to the Task id it holds");
@@ -95,7 +96,7 @@ public class ExecContextAnchorTest {
 
     @Test
     public void test_resolveTaskId_nullWhenNoEntryCarriesIt() {
-        ExecContextSegmentParams p = params();
+        ExecContextSegmentGraphParams p = params();
         assertNull(ExecContextAnchorService.resolveTaskId(p, new ExecContextAnchor("1,2#4", "reset")), "the line carries no anchor");
         assertNull(ExecContextAnchorService.resolveTaskId(p, new ExecContextAnchor("1,2#3", "entry")), "another name");
         assertNull(ExecContextAnchorService.resolveTaskId(p, new ExecContextAnchor("1,2#9", "reset")), "no such line");
@@ -103,7 +104,7 @@ public class ExecContextAnchorTest {
 
     @Test
     public void test_anchorOf() {
-        ExecContextSegmentParams p = params();
+        ExecContextSegmentGraphParams p = params();
         assertEquals(new ExecContextAnchor("1", "reset"), ExecContextAnchorService.anchorOf(p, 11L, "1"));
         assertEquals(new ExecContextAnchor("1,2#3", "reset"), ExecContextAnchorService.anchorOf(p, 20L, "1,2#3"));
         assertNull(ExecContextAnchorService.anchorOf(p, 21L, "1,2#3"), "the entry carries no anchor");
@@ -112,8 +113,9 @@ public class ExecContextAnchorTest {
 
     @Test
     public void test_cloneKeepsAnchorsAndRefs() {
-        ExecContextSegmentParams source = params();
-        ExecContextSegmentParams copy = SegmentClone.remap(source, Map.of(10L, 110L, 11L, 111L, 12L, 112L), Map.of(), 99L);
+        final SegmentContent source = SegmentContent.empty();
+        source.graph().lines.addAll(params().lines);
+        ExecContextSegmentGraphParams copy = SegmentClone.remap(source, Map.of(10L, 110L, 11L, 111L, 12L, 112L), Map.of(), 99L).graph();
         assertEquals(111L, ExecContextAnchorService.resolveTaskId(copy, new ExecContextAnchor("1", "reset")),
                 "the anchor is the same value in the copy and resolves to the copy's Task");
         assertEquals(20L, ExecContextAnchorService.resolveTaskId(copy, new ExecContextAnchor("1,2#3", "reset")),

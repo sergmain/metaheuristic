@@ -17,6 +17,8 @@
 package ai.metaheuristic.ai.dispatcher.exec_context_segment;
 
 import ai.metaheuristic.ai.dispatcher.beans.ExecContextSegment;
+import ai.metaheuristic.ai.dispatcher.beans.ExecContextSegmentGraph;
+import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentGraphParams;
 import org.jspecify.annotations.Nullable;
 
 import java.util.*;
@@ -29,12 +31,16 @@ import java.util.function.Function;
  *
  * <p>Storage access is passed in as functions, so the view carries no Spring dependency.
  *
+ * <p>076-EXEC-CONTEXT-SEGMENT-SPLIT-PLAN, Phase 4: a segment is still found through {@code MH_EXEC_CONTEXT_SEGMENT}; its
+ * lines are read from its graph record ({@code graphOfSegment}, by the segment's id).
+ *
  * <p>Error code prefix: {@code 01.918.} (unique to this class).
  */
 public final class SegmentLineView {
 
     private final Long execContextId;
     private final Function<String, @Nullable ExecContextSegment> segmentOfCtx;
+    private final Function<Long, ExecContextSegmentGraph> graphOfSegment;
     private final Function<Long, String> ctxOfTask;
     private final Function<Long, List<ExecContextSegment>> segmentsForkedFrom;
 
@@ -43,16 +49,20 @@ public final class SegmentLineView {
     private final Map<Long, SegmentData.Line> lineOfTask = new HashMap<>();
     private final Map<Long, List<SegmentData.Line>> linesOfSegment = new HashMap<>();
     private final Map<String, ExecContextSegment> segmentOfLine = new HashMap<>();
+    private final Map<Long, ExecContextSegmentGraph> graphOfSegmentId = new HashMap<>();
 
     /**
      * @param segmentOfCtx       the segment owning a ctx (the nearest segment start up the ctx); null when there is none
+     * @param graphOfSegment     076 Phase 4: the graph record of a segment, by the segment's id
      * @param ctxOfTask          the ctx of a Task, read from the Task
      * @param segmentsForkedFrom the segments whose start line forks from a Task
      */
     public SegmentLineView(Long execContextId, Function<String, @Nullable ExecContextSegment> segmentOfCtx,
+                           Function<Long, ExecContextSegmentGraph> graphOfSegment,
                            Function<Long, String> ctxOfTask, Function<Long, List<ExecContextSegment>> segmentsForkedFrom) {
         this.execContextId = execContextId;
         this.segmentOfCtx = segmentOfCtx;
+        this.graphOfSegment = graphOfSegment;
         this.ctxOfTask = ctxOfTask;
         this.segmentsForkedFrom = segmentsForkedFrom;
     }
@@ -66,7 +76,8 @@ public final class SegmentLineView {
         if (linesOfSegment.containsKey(s.id)) {
             return;
         }
-        final List<SegmentData.Line> lines = SegmentParamsConverter.lines(s.getExecContextSegmentParams());
+        // 076 Phase 4: the lines come from the segment's graph record
+        final List<SegmentData.Line> lines = SegmentParamsConverter.lines(graphOf(s).getExecContextSegmentGraphParams());
         linesOfSegment.put(s.id, lines);
         for (SegmentData.Line l : lines) {
             segmentOfLine.put(l.ctx(), s);
@@ -103,13 +114,21 @@ public final class SegmentLineView {
         return segmentOfTask.get(taskId);
     }
 
-    /** The stored line with ctx {@code lineCtx} - its params, with the {@code registered} flag. The line must be loaded. */
-    public ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentParams.Line paramsLine(String lineCtx) {
+    /** The graph record of segment {@code s}, read once per view (076 Phase 4). */
+    public ExecContextSegmentGraph graphOf(ExecContextSegment s) {
+        return graphOfSegmentId.computeIfAbsent(s.id, graphOfSegment);
+    }
+
+    /**
+     * The stored line with ctx {@code lineCtx} - its params, with the {@code registered} flag. The line must be loaded.
+     * 076 Phase 4: the line of the segment's graph record; {@code registered} is task state now (decision 2.3.3).
+     */
+    public ExecContextSegmentGraphParams.Line paramsLine(String lineCtx) {
         final ExecContextSegment s = segmentOfLine.get(lineCtx);
         if (s == null) {
             throw new IllegalStateException("01.918.030 line " + lineCtx + " is not loaded, ExecContext #" + execContextId);
         }
-        for (ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentParams.Line l : s.getExecContextSegmentParams().lines) {
+        for (ExecContextSegmentGraphParams.Line l : graphOf(s).getExecContextSegmentGraphParams().lines) {
             if (lineCtx.equals(l.ctx)) {
                 return l;
             }

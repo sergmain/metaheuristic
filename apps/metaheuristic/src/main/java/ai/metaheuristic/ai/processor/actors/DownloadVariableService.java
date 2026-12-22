@@ -23,11 +23,14 @@ import ai.metaheuristic.ai.processor.DispatcherContextInfoHolder;
 import ai.metaheuristic.ai.processor.ProcessorTaskService;
 import ai.metaheuristic.ai.processor.net.HttpClientExecutor;
 import ai.metaheuristic.ai.processor.tasks.DownloadVariableTask;
+import ai.metaheuristic.ai.sec.DispatcherCredentialService;
 import ai.metaheuristic.ai.utils.RestUtils;
 import ai.metaheuristic.api.data.AssetFile;
 import ai.metaheuristic.ai.utils.asset.AssetUtils;
 import ai.metaheuristic.ai.yaml.processor_task.ProcessorCoreTask;
 import ai.metaheuristic.api.EnumsApi;
+import ai.metaheuristic.commons.comm.CommResult;
+import ai.metaheuristic.commons.comm.VariableTransfer;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -36,6 +39,7 @@ import org.apache.hc.client5.http.fluent.Request;
 import org.apache.hc.client5.http.fluent.Response;
 import org.apache.hc.core5.http.ClassicHttpResponse;
 import org.apache.hc.core5.http.Header;
+import org.apache.hc.core5.http.HttpHeaders;
 import org.apache.hc.core5.http.HttpResponse;
 import org.apache.hc.core5.net.URIBuilder;
 import org.apache.hc.core5.util.Timeout;
@@ -53,6 +57,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.UUID;
 
+/**
+ * <p>Error code prefix: {@code 01.810.} (unique to this class).
+ */
 @Service
 @Slf4j
 @Profile("processor")
@@ -63,6 +70,8 @@ public class DownloadVariableService extends AbstractTaskQueue<DownloadVariableT
     private final ProcessorTaskService processorTaskService;
     private final CurrentExecState currentExecState;
     private final ApplicationEventPublisher eventPublisher;
+    // plan 081: the transport of Variable data - chunks, auth, http status codes are VariableTransfer's
+    private final VariableTransfer variableTransfer;
 
     @SuppressWarnings("Duplicates")
     public void process() {
@@ -133,9 +142,6 @@ public class DownloadVariableService extends AbstractTaskQueue<DownloadVariableT
 
         log.debug("Start processing the download task {}", task);
         try {
-            final String uri = task.dispatcher.url + "/rest/v1/payload/resource/"+type+'/'+task.taskId+'/'+
-                    UUID.randomUUID().toString().substring(0, 8) + '-' +task.core.processorId + '-' + task.taskId + '-' + URLEncoder.encode(task.variableId, StandardCharsets.UTF_8);
-
             Path parentDir = assetFile.file.getParent();
             if (parentDir==null) {
                 es = "810.020 Can't get parent dir for asset file " + assetFile.file.toAbsolutePath();
@@ -145,136 +151,59 @@ public class DownloadVariableService extends AbstractTaskQueue<DownloadVariableT
             }
             Path tempFile = Files.createTempFile(parentDir, "resource-", ".temp");
 
-            String mask = assetFile.file.getFileName().toString() + ".%s.tmp";
-            // TODO 2023-06-26 re-write with nio
-            Path dir = parentDir;
-            Enums.VariableState resourceState = Enums.VariableState.none;
-            int idx = 0;
-            do {
-                try {
-                    final URIBuilder builder = new URIBuilder(uri).setCharset(StandardCharsets.UTF_8)
-                            .addParameter("id", task.variableId)
-                            .addParameter("chunkSize", dispatcherContextInfo.chunkSize.toString())
-                            .addParameter("chunkNum", Integer.toString(idx));
-
-                    final URI build = builder.build();
-                    final Request request = Request.get(build)
-                            .connectTimeout(Timeout.ofSeconds(5));
-//                            .socketTimeout(20000);
-
-                    RestUtils.addHeaders(request);
-
-                    Response response = HttpClientExecutor.getExecutor(
-                            task.core.dispatcherUrl.url, task.dispatcher.restUsername, task.dispatcher.restPassword).execute(request);
-                    Path partFile = dir.resolve(String.format(mask, idx));
-                    final HttpResponse httpResponse = response.returnResponse();
-                    if (!(httpResponse instanceof ClassicHttpResponse classicHttpResponse)) {
-                        throw new IllegalStateException("(!(httpResponse instanceof ClassicHttpResponse classicHttpResponse))");
-                    }
-                    final int statusCode = classicHttpResponse.getCode();
-                    if (statusCode ==HttpServletResponse.SC_NO_CONTENT) {
-                        if (task.nullable) {
-                            processorTaskService.setInputAsEmpty(task.core, task.taskId, task.variableId);
-                            resourceState = Enums.VariableState.variable_is_null;
-                        }
-                        else {
-                            es = String.format("810.027 Dispatcher reported that variable #%s is empty but configuration states nullable==false. " +
-                                    "Task #%s is finished with error.", task.variableId, task.getTaskId());
-                            log.warn(es);
-                            processorTaskService.markAsFinishedWithError(task.core, task.getTaskId(), es);
-                            resourceState = Enums.VariableState.variable_cant_be_null;
-                        }
-                        break;
-                    }
-                    if (statusCode ==HttpServletResponse.SC_GONE) {
-                        resourceState = setVariableWasntFound(task);
-                        break;
-                    }
-                    else if (statusCode == HttpServletResponse.SC_BAD_GATEWAY ) {
-                        es = "810.029 BAD_GATEWAY error while downloading a variable #"+task.variableId+" . will try later again";
-                        log.warn(es);
-                        // do nothing and try later again
-                        return;
-                    }
-                    else if (statusCode != HttpServletResponse.SC_OK ) {
-                        es = "810.030 An unexpected http status code: "+statusCode+",  #"+task.variableId;
-                        log.error(es);
-                        return;
-                    }
-
-                    try (OutputStream out = Files.newOutputStream(partFile)) {
-                        classicHttpResponse.getEntity().writeTo(out);
-                    }
-                    final Header[] headers = httpResponse.getHeaders();
-                    if (!DownloadUtils.isChunkConsistent(partFile, headers)) {
-                        log.error("810.032 error while downloading chunk of resource {}, size is different", assetFile.file.toAbsolutePath());
-                        resourceState = Enums.VariableState.transmitting_error;
-                        break;
-                    }
-                    if (DownloadUtils.isLastChunk(headers)) {
-                        resourceState = Enums.VariableState.ok;
-                        break;
-                    }
-                    if (Files.size(partFile)==0) {
-                        resourceState = Enums.VariableState.ok;
-                        break;
-                    }
-                } catch (HttpResponseException e) {
-                    if (e.getStatusCode() == HttpServletResponse.SC_GONE) {
-                        resourceState = setVariableWasntFound(task);
-                        break;
-                    }
-                    else if (e.getStatusCode() == HttpServletResponse.SC_BAD_GATEWAY ) {
-                        es = String.format("810.035 BAD_GATEWAY error while downloading a variable #%s. will try later again", task.variableId);
-                        log.warn(es);
-                        // do nothing and try later again
-                        return;
-                    }
-                    else if (e.getStatusCode() == HttpServletResponse.SC_REQUESTED_RANGE_NOT_SATISFIABLE ) {
-                        es = String.format("810.036 Unknown error with a resource %s. Task #%s is finished.", task.variableId, task.getTaskId());
-                        log.warn(es);
-                        processorTaskService.markAsFinishedWithError(task.core, task.getTaskId(), es);
-                        resourceState = Enums.VariableState.unknown_error;
-                        break;
-                    }
-                    else if (e.getStatusCode() == HttpServletResponse.SC_NOT_ACCEPTABLE) {
-                        es = String.format("810.037 Unknown error with a resource %s. Task #%s is finished.", task.variableId, task.getTaskId());
-                        log.warn(es);
-                        processorTaskService.markAsFinishedWithError(task.core, task.getTaskId(), es);
-                        resourceState = Enums.VariableState.unknown_error;
-                        break;
+            final CommResult<Void> downloadResult = variableTransfer.download(task.core.dispatcherUrl.url, type.toString(), task.taskId, task.variableId, tempFile);
+            switch (downloadResult.status()) {
+                case OK -> {
+                    // the whole data is in tempFile
+                }
+                case NO_CONTENT -> {
+                    if (task.nullable) {
+                        processorTaskService.setInputAsEmpty(task.core, task.taskId, task.variableId);
                     }
                     else {
-                        es = String.format("810.038 An unknown error while downloading a variable #%s. Task #%s is finished with an error.", task.variableId, task.getTaskId());
+                        es = String.format("810.027 Dispatcher reported that variable #%s is empty but configuration states nullable==false. " +
+                                "Task #%s is finished with error.", task.variableId, task.getTaskId());
                         log.warn(es);
                         processorTaskService.markAsFinishedWithError(task.core, task.getTaskId(), es);
-                        resourceState = Enums.VariableState.unknown_error;
-                        break;
                     }
-                }
-                catch(SocketTimeoutException e) {
-                    log.error("810.040 SocketTimeoutException, uri: " + uri+", " + e.getMessage());
                     return;
                 }
-                catch(ConnectException e) {
-                    log.error("810.042 ConnectException, uri: " + uri+", " + e.getMessage());
+                case GONE -> {
+                    Enums.VariableState resourceState = setVariableWasntFound(task);
+                    log.warn("810.053 Variable {} can't be acquired, state: {}", task.variableId, resourceState);
                     return;
                 }
-                idx++;
-            } while (idx<1000);
-            if (resourceState == Enums.VariableState.none) {
-                log.error("810.050 something wrong, is file too big or chunkSize too small? chunkSize: {}", dispatcherContextInfo.chunkSize);
-                return;
+                case BAD_GATEWAY -> {
+                    es = "810.029 BAD_GATEWAY error while downloading a variable #"+task.variableId+" . will try later again";
+                    log.warn(es);
+                    // do nothing and try later again
+                    return;
+                }
+                case RANGE_NOT_SATISFIABLE -> {
+                    es = String.format("810.036 Unknown error with a resource %s. Task #%s is finished.", task.variableId, task.getTaskId());
+                    log.warn(es);
+                    processorTaskService.markAsFinishedWithError(task.core, task.getTaskId(), es);
+                    return;
+                }
+                case NOT_ACCEPTABLE -> {
+                    es = String.format("810.037 Unknown error with a resource %s. Task #%s is finished.", task.variableId, task.getTaskId());
+                    log.warn(es);
+                    processorTaskService.markAsFinishedWithError(task.core, task.getTaskId(), es);
+                    return;
+                }
+                case CONFLICT -> {
+                    log.warn("810.080 Variable with id {} is broken and need to be recreated", task.variableId);
+                    return;
+                }
+                case UNREACHABLE -> {
+                    log.error("01.810.040 Dispatcher {} is unreachable, {}, variable #{}", task.core.dispatcherUrl.url, downloadResult.detail(), task.variableId);
+                    return;
+                }
+                default -> {
+                    log.error("01.810.030 An unexpected outcome: {}, {}, #{}", downloadResult.status(), downloadResult.detail(), task.variableId);
+                    return;
+                }
             }
-            else if (resourceState == Enums.VariableState.unknown_error || resourceState == Enums.VariableState.variable_doesnt_exist) {
-                log.warn("810.053 Variable {} can't be acquired, state: {}", task.variableId, resourceState);
-                return;
-            }
-            else if (resourceState == Enums.VariableState.transmitting_error || resourceState == Enums.VariableState.variable_cant_be_null || resourceState == Enums.VariableState.variable_is_null) {
-                return;
-            }
-
-            DownloadUtils.combineParts(assetFile.file, tempFile, idx);
             try {
                 Files.move(tempFile, assetFile.file);
             }
@@ -285,19 +214,8 @@ public class DownloadVariableService extends AbstractTaskQueue<DownloadVariableT
             log.info("Variable #{} was loaded", task.variableId);
             // notify TaskAssetPreparer immediately instead of waiting for the next taskAssigner scheduler tick
             eventPublisher.publishEvent(new AssetPreparingForProcessorTaskEvent(task.core, task.taskId));
-        } catch (HttpResponseException e) {
-            if (e.getStatusCode() == HttpServletResponse.SC_CONFLICT) {
-                log.warn("810.080 Variable with id {} is broken and need to be recreated", task.variableId);
-            } else {
-                log.error("810.090 HttpResponseException.getStatusCode(): {}", e.getStatusCode());
-                log.error("810.091 HttpResponseException", e);
-            }
-        } catch (SocketTimeoutException e) {
-            log.error("810.100 SocketTimeoutException, error: {}", e.getMessage());
         } catch (IOException e) {
             log.error("810.110 IOException", e);
-        } catch (URISyntaxException e) {
-            log.error("810.120 URISyntaxException, error: {} ", e.getMessage());
         }
     }
 

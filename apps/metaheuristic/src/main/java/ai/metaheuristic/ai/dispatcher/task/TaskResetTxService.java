@@ -21,12 +21,12 @@ import ai.metaheuristic.ai.dispatcher.beans.TaskImpl;
 import ai.metaheuristic.ai.dispatcher.data.ExecContextData;
 import ai.metaheuristic.ai.dispatcher.event.EventPublisherService;
 import ai.metaheuristic.ai.dispatcher.event.events.FindUnassignedTasksAndRegisterInQueueTxEvent;
+import ai.metaheuristic.ai.dispatcher.event.events.InternalFunctionQueueCleanByTaskIdsEvent;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextCache;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextSyncService;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextTaskResettingService;
-
-import ai.metaheuristic.ai.dispatcher.exec_context_task_state.ExecContextTaskStateSyncService;
-import ai.metaheuristic.ai.dispatcher.exec_context_variable_state.ExecContextVariableStateSyncService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentStateTxService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentTxService;
 import ai.metaheuristic.ai.dispatcher.internal_functions.InternalFunctionRegisterService;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.VariableRepository;
@@ -39,6 +39,7 @@ import ai.metaheuristic.commons.yaml.task.TaskParamsYaml;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -67,9 +68,10 @@ public class TaskResetTxService {
     private final TaskFinishingTxService taskFinishingTxService;
     private final VariableRepository variableRepository;
     private final ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentReadService segmentReadService;
-    private final ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentTxService segmentTxService;
-    private final ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentStateTxService segmentStateTxService;
+    private final ExecContextSegmentTxService segmentTxService;
+    private final ExecContextSegmentStateTxService segmentStateTxService;
     private final ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextMaterializeTxService materializeTxService;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Transactional
     public void resetTaskAndExecContextTx(Long execContextId, Long taskId) {
@@ -85,8 +87,10 @@ public class TaskResetTxService {
         if (ec == null) {
             return;
         }
-        ExecContextTaskStateSyncService.checkWriteLockPresent(ec.id);
-        ExecContextTaskStateSyncService.checkWriteLockPresent(ec.id);
+        // 076 Phase 7: no ExecContext-keyed lock any more - each part record written checks its own lock
+        // (SegmentLocks.checkLocked). Was:
+        // ExecContextTaskStateSyncService.checkWriteLockPresent(ec.id);
+        // ExecContextTaskStateSyncService.checkWriteLockPresent(ec.id);
 
         // 072 Phase 12 (2.2.8): in a copy by reference, the reset Task and every descendant that is a reference become real
         // first - the reset writes them and their output Variables; nothing to do in an ExecContext with no reference
@@ -114,7 +118,13 @@ public class TaskResetTxService {
 
         // Find all descendant tasks in the DAG (downstream tasks including mh.finish)
         // 041 Phase 11: from the segments
-        Set<ExecContextData.TaskVertex> descendants = new LinkedHashSet<>(segmentReadService.descendants(execContextId, taskId));
+        // 076-ANALYSIS-SEGMENT-READS § 4.3: one LineGraph - the graph records read once, here (after materialize and the
+        // reset of the Task), and asked again below for every dynamic-subprocess descendant; nothing writes a line before
+        // the loop ends. Was: segmentReadService.descendants(execContextId, taskId) here and once per such descendant -
+        // the whole snapshot each time
+        final ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentReadService.LineGraph lineGraph =
+                segmentReadService.lineGraph(execContextId);
+        Set<ExecContextData.TaskVertex> descendants = new LinkedHashSet<>(lineGraph.descendants(taskId));
 
         List<String > allTaskContextIds = descendants.stream().map(ExecContextData.TaskVertex::getTaskContextId).collect(Collectors.toList());
 
@@ -144,7 +154,8 @@ public class TaskResetTxService {
             }
             dynamicTaskContextIds.add(tpy.task.taskContextId);
             final Set<Long> below = belowByContext.computeIfAbsent(tpy.task.taskContextId, k -> new LinkedHashSet<>());
-            segmentReadService.descendants(execContextId, descendant.taskId).forEach(x -> below.add(x.taskId));
+            // 076-ANALYSIS-SEGMENT-READS § 4.3: was segmentReadService.descendants(execContextId, descendant.taskId)
+            lineGraph.descendants(descendant.taskId).forEach(x -> below.add(x.taskId));
             log.warn("998.020 Found dynamic-subprocess task #{}, function: {}, context: {}", descendant.taskId, tpy.task.function.code, tpy.task.taskContextId);
         }
 
@@ -208,6 +219,14 @@ public class TaskResetTxService {
                 execContextTaskResettingService.resetTask(ec, descendant.taskId, EnumsApi.TaskExecState.PRE_INIT));
             log.info("801.215 Reset descendant task #{}", descendant.taskId);
         }
+
+        // a hand-out of a reset Task is stale - waiting in the internal-function queue, it would be refused and the Task
+        // would stay registered in TaskQueue, so nothing would run it once it is NONE again; it is taken back here, the
+        // deleted sub-process Tasks' included. Lands at TaskWithInternalContextEventService.handleInternalFunctionQueueCleanByTaskIdsEvent
+        final Set<Long> resetTaskIds = new LinkedHashSet<>();
+        resetTaskIds.add(taskId);
+        descendants.forEach(v -> resetTaskIds.add(v.taskId));
+        eventPublisher.publishEvent(new InternalFunctionQueueCleanByTaskIdsEvent(execContextId, resetTaskIds));
 
         int _=0;
 

@@ -27,6 +27,7 @@ import ai.metaheuristic.ai.dispatcher.repositories.VariableRepository;
 import ai.metaheuristic.ai.preparing.PreparingData;
 import ai.metaheuristic.ai.preparing.PreparingSourceCode;
 import ai.metaheuristic.ai.preparing.PreparingSourceCodeInitService;
+import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentGraphParams;
 import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentParams;
 import ai.metaheuristic.api.EnumsApi;
 import ai.metaheuristic.api.data.exec_context.ExecContextApiData;
@@ -65,6 +66,8 @@ public class SegmentGraftTest extends PreparingSourceCode {
     @Autowired private PreparingSourceCodeInitService preparingSourceCodeInitService;
     @Autowired private ExecContextBaselineSupport support;
     @Autowired private SegmentInvariantAsserts invariants;
+    // 076 Phases 4 - 6: a segment's lines, states and entries are read from its part records
+    @Autowired private ExecContextSegmentPartTxService partTxService;
     @Autowired private ExecContextGraftService execContextGraftService;
     @Autowired private ExecContextSegmentLineCtxService lineCtxService;
     @Autowired private ExecContextSegmentRepository segmentRepository;
@@ -91,9 +94,14 @@ public class SegmentGraftTest extends PreparingSourceCode {
                 .collect(Collectors.toMap(s -> s.lineCtxId, s -> s, (a, b) -> a, TreeMap::new));
     }
 
-    private static Map<String, Integer> versions(Map<String, ExecContextSegment> segments) {
+    // 076 Phases 4 - 6: a segment is written when its row or one of its part records is; VERSIONs only grow, so their sum
+    // moves exactly when one of them does. The part VERSIONs are read now, so call this right after loading {@code segments}.
+    private Map<String, Integer> versions(Map<String, ExecContextSegment> segments) {
         final Map<String, Integer> m = new TreeMap<>();
-        segments.forEach((ctx, s) -> m.put(ctx, s.version));
+        segments.forEach((ctx, s) -> {
+            final ExecContextSegmentPartTxService.Parts p = partTxService.parts(s.id);
+            m.put(ctx, s.version + p.graph().version + p.taskState().version + p.variableState().version);
+        });
         return m;
     }
 
@@ -142,6 +150,8 @@ public class SegmentGraftTest extends PreparingSourceCode {
         final ExecContextImpl ec = producedS1();
         final Long splitterId = idByProcessCode(support.rows(ec.id)).get("splitter");
         final Map<String, ExecContextSegment> before = quiescentSegments(ec.id);
+        // 076 Phases 4 - 6: taken before the graft - versions() reads the part records' VERSIONs when called
+        final Map<String, Integer> beforeVersions = versions(before);
 
         final ExecContextGraftService.GraftResult gr = placeNow(ec.id, splitterId, List.of(), List.of());
 
@@ -154,7 +164,7 @@ public class SegmentGraftTest extends PreparingSourceCode {
                 "decision 10: the line ctx is base#(seed + the segment's id); no line existed at " + BASE + ", so the seed is 0");
         assertEquals(gr.lineCtxId(), seg.lineCtxId, "the new segment is the grafted line");
         assertEquals(splitterId, seg.forkTaskId, "the grafted line forks from the graft target");
-        assertEquals(versions(before), versions(after).entrySet().stream().filter(e -> before.containsKey(e.getKey()))
+        assertEquals(beforeVersions, versions(after).entrySet().stream().filter(e -> before.containsKey(e.getKey()))
                         .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue, (a, b) -> a, TreeMap::new)),
                 "no segment that existed before the graft is written - its VERSION is unchanged");
         assertEquals(List.of(), joinRepository.findIdsByExecContextId(ec.id),
@@ -163,21 +173,21 @@ public class SegmentGraftTest extends PreparingSourceCode {
 
         final Map<String, Long> id = idByProcessCode(support.rows(ec.id).stream()
                 .filter(r -> gr.lineCtxId().equals(r.ctx())).toList());
-        final ExecContextSegmentParams p = seg.getExecContextSegmentParams();
-        assertEquals(1, p.lines.size(), "a flat graft is one line");
-        final ExecContextSegmentParams.Line line = p.lines.getFirst();
+        final SegmentContent p = partTxService.content(seg);
+        assertEquals(1, p.graph().lines.size(), "a flat graft is one line");
+        final ExecContextSegmentGraphParams.Line line = p.graph().lines.getFirst();
         assertEquals(gr.lineCtxId(), line.ctx);
         assertEquals(splitterId, line.forkTaskId);
         assertEquals(List.of(id.get("lineHead"), id.get("lineTail")), line.tasks.stream().map(v -> v.taskId).toList(),
                 "the line is the group body in chain order");
         assertEquals(id.get("lineHead"), gr.headTaskId(), "the head is the line's first Task");
         assertEquals(id.get("lineHead"), gr.resetPointTaskId(), "the reset point (mh.nop at the line ctx, first created) is found inside the segment");
-        assertEquals(Map.of(id.get("lineHead"), EnumsApi.TaskExecState.SKIPPED, id.get("lineTail"), EnumsApi.TaskExecState.SKIPPED), p.states,
+        assertEquals(Map.of(id.get("lineHead"), EnumsApi.TaskExecState.SKIPPED, id.get("lineTail"), EnumsApi.TaskExecState.SKIPPED), p.taskState().states,
                 "the line is SKIPPED in its segment");
         assertEquals(Set.of(EnumsApi.TaskExecState.SKIPPED), support.rows(ec.id).stream()
                         .filter(r -> gr.lineCtxId().equals(r.ctx())).map(ExecContextBaselineSupport.TaskRow::state).collect(Collectors.toSet()),
                 "the line's Tasks are SKIPPED in MH_TASK");
-        assertEquals(List.of(), p.variableStates, "no output was materialized, so no variable-state entry");
+        assertEquals(List.of(), p.variableState().variableStates, "no output was materialized, so no variable-state entry");
 
         invariants.assertAll(ec.id);
     }
@@ -198,7 +208,7 @@ public class SegmentGraftTest extends PreparingSourceCode {
 
         final ExecContextSegment seg = segmentsByCtx(ec.id).get(gr.lineCtxId());
         assertNotNull(seg, "the grafted line has its segment");
-        final List<ExecContextApiData.VariableState> vs = seg.getExecContextSegmentParams().variableStates;
+        final List<ExecContextApiData.VariableState> vs = partTxService.content(seg).variableState().variableStates;
         assertEquals(1, vs.size(), "one variable-state entry - the head's outputs - lands in the line's segment");
         final ExecContextApiData.VariableState entry = vs.getFirst();
         assertEquals(gr.headTaskId(), entry.taskId);
@@ -256,12 +266,13 @@ public class SegmentGraftTest extends PreparingSourceCode {
         assertEquals(1, added.size(), "RUN_NOW writes exactly one new segment row");
         final ExecContextSegment seg = added.getFirst();
         assertEquals(BASE + "#" + seg.id, gr.lineCtxId(), "decision 10, seed 0");
-        final ExecContextSegmentParams.Line line = seg.getExecContextSegmentParams().lines.getFirst();
-        assertTrue(line.registered, "a live line is registered");
+        final SegmentContent content = partTxService.content(seg);
+        final ExecContextSegmentGraphParams.Line line = content.graph().lines.getFirst();
+        assertTrue(content.taskState().registeredLines.contains(line.ctx), "a live line is registered");
         final var post = Objects.requireNonNull(joinRepository.findByExecContextIdAndJoinTaskId(ec.id, postId), "post's record");
         assertEquals(1, post.linesRegistered, "the line is registered with its derived join, post");
         assertEquals(List.of(), gr.unwiredTails(), "an out-of-band graft reports no unwired tail");
-        assertEquals(EnumsApi.TaskExecState.INIT, seg.getExecContextSegmentParams().states.get(gr.headTaskId()),
+        assertEquals(EnumsApi.TaskExecState.INIT, content.taskState().states.get(gr.headTaskId()),
                 "the graft's reset leaves the head INIT in its segment");
 
         invariants.assertAll(ec.id);

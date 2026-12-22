@@ -53,6 +53,8 @@ import java.util.stream.Collectors;
  * @author Serge
  * Date: 10/3/2020
  * Time: 8:32 AM
+ *
+ * <p>Error code prefix: {@code 01.703.} (unique to this class).
  */
 @Service
 @Profile("dispatcher")
@@ -65,7 +67,6 @@ public class ExecContextTaskAssigningTopLevelService implements ShutdownInterfac
     private final ExecContextCache execContextCache;
     private final ExecContextFSM execContextFSM;
     private final TaskRepository taskRepository;
-    private final TaskTxService taskTxService;
     private final TaskCheckCachingService taskCheckCachingService;
     private final TaskFinishingTxService taskFinishingTxService;
     private final ExecContextRepository execContextRepository;
@@ -112,8 +113,11 @@ public class ExecContextTaskAssigningTopLevelService implements ShutdownInterfac
     @Async
     @EventListener
     public void handleEvaluateProviderEvent(FindUnassignedTasksAndRegisterInQueueEvent event) {
+        // no Processor has sent a keep-alive since the Dispatcher's start: the scan still runs, because Tasks with an
+        // internal Function are processed by the Dispatcher itself, but an external Task waits for a Processor
         if (globals.state.awaitingForProcessor) {
-            log.warn("703.010 globals.state.awaitingForProcessor is false");
+            log.warn("01.703.010 no Processor has connected yet, only Tasks with an internal Function will be registered");
+            putToQueue(new FindUnassignedTasksAndRegisterInQueueEvent(true));
             return;
         }
         log.warn("703.015 event accepted, putting to queue");
@@ -136,7 +140,7 @@ public class ExecContextTaskAssigningTopLevelService implements ShutdownInterfac
         UnassignedTasksStat statTotal = new UnassignedTasksStat();
         log.warn("703.020 allocator scan running for {} execContexts.", execContextIds);
         for (Long execContextId : execContextIds) {
-            UnassignedTasksStat stat = findUnassignedTasksAndRegisterInQueueInternal(execContextId);
+            UnassignedTasksStat stat = findUnassignedTasksAndRegisterInQueueInternal(execContextId, event.internalOnly);
             statTotal.add(stat);
         }
         if (log.isInfoEnabled()) {
@@ -153,7 +157,7 @@ public class ExecContextTaskAssigningTopLevelService implements ShutdownInterfac
     private long mills = 0L;
     private long unclaimedRenotifyMills = 0L;
     @SuppressWarnings("SizeReplaceableByIsEmpty")
-    private UnassignedTasksStat findUnassignedTasksAndRegisterInQueueInternal(Long execContextId) {
+    private UnassignedTasksStat findUnassignedTasksAndRegisterInQueueInternal(Long execContextId, boolean internalOnly) {
         TxUtils.checkTxNotExists();
 
         UnassignedTasksStat stat = new UnassignedTasksStat();
@@ -207,11 +211,11 @@ public class ExecContextTaskAssigningTopLevelService implements ShutdownInterfac
         }
 
         // rate-limited safety re-notify: if assignable tasks sit unclaimed, re-wake processors
-        long newRenotify = ai.metaheuristic.ai.dispatcher.task.TaskProviderUtils.decideRenotifyMills(
+        long newRenotify = TaskProviderUtils.decideRenotifyMills(
                 hasUnclaimedAssignable, System.currentTimeMillis(), unclaimedRenotifyMills, 5_000L);
         if (newRenotify != unclaimedRenotifyMills) {
             unclaimedRenotifyMills = newRenotify;
-            eventPublisher.publishEvent(new ai.metaheuristic.ai.dispatcher.event.events.NewWebsocketEvent(ai.metaheuristic.ai.Enums.WebsocketEventType.task));
+            eventPublisher.publishEvent(new NewWebsocketEvent(Enums.WebsocketEventType.task));
         }
 
         if (stat.found>0 && filteredVertices.isEmpty() && log.isInfoEnabled()) {
@@ -227,7 +231,7 @@ public class ExecContextTaskAssigningTopLevelService implements ShutdownInterfac
         while ((taskIds = execContextFSM.getAllByProcessorIdIsNullAndExecContextIdAndIdIn(execContextId, filteredVertices, page++)).size()>0) {
 
             for (Long taskId : taskIds) {
-                TaskImpl task = taskTxService.findByIdReadOnly(taskId);
+                TaskImpl task = taskRepository.findByIdReadOnly(taskId);
                 if (task==null) {
                     if (log.isInfoEnabled()) stat.notAllocatedReasons.add("task #"+ taskId +" wasn't found");
                     continue;
@@ -288,6 +292,12 @@ public class ExecContextTaskAssigningTopLevelService implements ShutdownInterfac
                     }
                     switch(taskParamYaml.task.context) {
                         case external:
+                            // the event came while no Processor had sent a keep-alive since the Dispatcher's start - an
+                            // external Task waits for one
+                            if (internalOnly) {
+                                if (log.isInfoEnabled()) stat.notAllocatedReasons.add("01.703.605 task #"+task.getId()+" no Processor has connected yet");
+                                break;
+                            }
                             if (TaskProviderTopLevelService.registerTask(execContextParamsYaml, task, taskParamYaml)) {
                                 stat.allocated++;
                             }

@@ -22,8 +22,7 @@ import ai.metaheuristic.ai.dispatcher.beans.ExecContextJoin;
 import ai.metaheuristic.ai.dispatcher.beans.TaskImpl;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextCreatorService;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextSyncService;
-import ai.metaheuristic.ai.dispatcher.exec_context_graph.ExecContextGraphSyncService;
-import ai.metaheuristic.ai.dispatcher.exec_context_task_state.ExecContextTaskStateSyncService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentLocks;
 import ai.metaheuristic.ai.dispatcher.repositories.ExecContextJoinRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
 import ai.metaheuristic.ai.dispatcher.test.tx.TxSupportForTestingService;
@@ -113,8 +112,8 @@ public class SegmentSubProcessProductionTest extends PreparingSourceCode {
 
     private void produce(Long ecId) {
         ExecContextSyncService.getWithSyncVoid(ecId, () ->
-                ExecContextGraphSyncService.getWithSyncVoid(ecId, () ->
-                        ExecContextTaskStateSyncService.getWithSyncVoid(ecId, () ->
-                                txSupportForTestingService.produceTasksWithoutStarting(getSourceCode(), ecId))));
+                // 076 Phase 7: the graph and task-state records of every segment; was the ExecContext-keyed graph and task-state locks
+                SegmentLocks.withLocksVoid(segmentReadService.partRecordIdsOfExecContext(ecId, SegmentLocks.PARTS_GRAPH_AND_TASK_STATE), () ->
+                                txSupportForTestingService.produceTasksWithoutStarting(getSourceCode(), ecId)));
     }
 }

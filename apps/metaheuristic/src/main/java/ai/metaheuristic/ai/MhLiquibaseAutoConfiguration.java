@@ -62,6 +62,22 @@ public class MhLiquibaseAutoConfiguration {
 
         private static final String CHANGELOGS_LOCATION = "classpath*:META-INF/liquibase-changelogs.txt";
 
+        /** MH's own changelog - its changeset 00010 is the one DDL changeset of MH (plan 079). */
+        public static final String MH_CHANGELOG = "classpath:database/main-database-change-log.yaml";
+
+        /**
+         * plan 079: MH's own changelog runs first, every other one after it in the order it was found. The classpath
+         * puts an assembly's own resources (BOOT-INF/classes of a fat jar, test-classes of a test run) before srv's,
+         * while every other changelog builds on MH's tables - the self-hosted DML seeds of the password accounts
+         * insert into MH_ACCOUNT, which 00010 creates.
+         */
+        public static List<String> mhChangelogFirst(List<String> changelogs) {
+            final List<String> ordered = new ArrayList<>(changelogs.size());
+            changelogs.stream().filter(MH_CHANGELOG::equals).forEach(ordered::add);
+            changelogs.stream().filter(c -> !MH_CHANGELOG.equals(c)).forEach(ordered::add);
+            return ordered;
+        }
+
         @Override
         public void registerBeanDefinitions(AnnotationMetadata importingClassMetadata, BeanDefinitionRegistry registry) {
             log.info("LiquibaseChangelogRegistrar: scanning for Liquibase changelogs");
@@ -96,6 +112,7 @@ public class MhLiquibaseAutoConfiguration {
                 log.warn("LiquibaseChangelogRegistrar: no changelogs found!");
                 return;
             }
+            allChangelogs = mhChangelogFirst(allChangelogs);
 
             // Register a bean for each changelog
             // First changelog gets the standard name, others are numbered

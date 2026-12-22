@@ -40,7 +40,9 @@ import org.springframework.boot.context.properties.DeprecatedConfigurationProper
 import org.springframework.boot.convert.DataSizeUnit;
 import org.springframework.boot.convert.DurationUnit;
 import org.springframework.boot.convert.PeriodUnit;
+import org.springframework.context.EnvironmentAware;
 import org.springframework.core.convert.converter.Converter;
+import org.springframework.core.env.Environment;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
 import org.springframework.util.unit.DataSize;
@@ -68,7 +70,7 @@ import static ai.metaheuristic.ai.MetaheuristicStatus.APP_UUID;
 @Getter
 @Setter
 @Slf4j
-public class Globals {
+public class Globals implements EnvironmentAware {
 
     // Error code prefix: 01.264. (unique to this class).
 
@@ -629,8 +631,11 @@ public class Globals {
         @Nullable
         public Path defaultDispatcherYamlFile = null;
 
+        /**
+         * plan 081: a location - classpath:..., file:..., or a file path without a prefix
+         */
         @Nullable
-        public Path defaultEnvYamlFile = null;
+        public String defaultEnvYamlFile = null;
 
         public int taskConsoleOutputMaxLines = 1000;
 
@@ -704,11 +709,24 @@ public class Globals {
         public Duration cacheTtl = Duration.ofSeconds(60);
     }
 
-    @Value("${spring.profiles.active}")
+    // plan 081: filled from Environment.getActiveProfiles() in setEnvironment(), which runs before postConstruct().
+    // ${spring.profiles.active} doesn't show a profile added by Environment.addActiveProfile() (an EnvironmentPostProcessor)
     public String[] activeProfiles;
 
-    @Value("${spring.profiles.active}")
     public Set<String> activeProfilesSet;
+
+    @Override
+    public void setEnvironment(Environment environment) {
+        this.activeProfiles = environment.getActiveProfiles();
+        this.activeProfilesSet = Set.copyOf(Arrays.asList(this.activeProfiles));
+    }
+
+    /**
+     * plan 079: the {@code local} 3A mechanism - HTTP Basic against MH's own accounts and the master admin. On by
+     * default; the AWS assembly sets {@code mh.3a.local.enabled=false}, there is no password-based authentication there.
+     */
+    @Value("${mh.3a.local.enabled:true}")
+    public boolean threeALocalEnabled = true;
 
     public final Dispatcher dispatcher = new Dispatcher();
     public final Processor processor = new Processor();
@@ -774,7 +792,8 @@ public class Globals {
         if (dispatcher.asset.mode== EnumsApi.DispatcherAssetMode.replicated && S.b(dispatcher.asset.sourceUrl)) {
             throw new GlobalConfigurationException("Wrong value of assertSourceUrl, must be not null when dispatcherAssetMode==EnumsApi.DispatcherAssetMode.replicate");
         }
-        if (dispatcher.enabled) {
+        // plan 079: the master admin is an account of the local 3A mechanism only - with SSO / IAM there is no password
+        if (dispatcher.enabled && threeALocalEnabled) {
             if (S.b(dispatcher.masterUsername) || S.b(dispatcher.masterPassword)) {
                 throw new GlobalConfigurationException(
                         "if dispatcher.enabled, then mh.dispatcher.master-username, " +
@@ -1048,6 +1067,7 @@ public class Globals {
         log.info("'\tbranding: {}", branding);
         log.info("'\ttesting: {}", testing);
         log.info("'\tsecurity.sslRequired: {}", security.sslRequired);
+        log.info("'\tmh.3a.local.enabled: {}", threeALocalEnabled);
         log.info("'\tdispatcher.enabled: {}", dispatcher.enabled);
         log.info("'\tdispatcher.dir: {}", dispatcherPath.toAbsolutePath().normalize());
         log.info("'\tdispatcher.functionSignatureRequired: {}", dispatcher.functionSignatureRequired);

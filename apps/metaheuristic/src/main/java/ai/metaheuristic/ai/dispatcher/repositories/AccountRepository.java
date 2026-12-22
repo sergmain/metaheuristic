@@ -65,4 +65,9 @@ public interface AccountRepository extends CrudRepository<Account, Long> {
     @Transactional(readOnly = true)
     @Query(value="select a.username from Account a")
     List<String> findAllUsernames();
+
+    /** plan 079: the external account of a subject (NameID, role ARN) in a company - at most one. */
+    @Transactional(readOnly = true)
+    @Nullable
+    Account findByExtSubjectAndCompanyId(String extSubject, Long companyId);
 }

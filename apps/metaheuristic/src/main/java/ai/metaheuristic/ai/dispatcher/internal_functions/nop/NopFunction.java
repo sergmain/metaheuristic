@@ -19,8 +19,8 @@ package ai.metaheuristic.ai.dispatcher.internal_functions.nop;
 import ai.metaheuristic.ai.Consts;
 import ai.metaheuristic.ai.Enums;
 import ai.metaheuristic.ai.dispatcher.data.InternalFunctionData;
-import ai.metaheuristic.ai.dispatcher.exec_context_graph.ExecContextGraphSyncService;
-import ai.metaheuristic.ai.dispatcher.exec_context_task_state.ExecContextTaskStateSyncService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentReadService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentLocks;
 import ai.metaheuristic.ai.dispatcher.internal_functions.InternalFunctionService;
 import ai.metaheuristic.ai.dispatcher.task.TaskProducingService;
 import ai.metaheuristic.ai.exceptions.InternalFunctionException;
@@ -47,6 +47,8 @@ public class NopFunction implements InternalFunction {
     private final SubProcessesTxService subProcessesTxService;
     private final InternalFunctionService internalFunctionService;
     private final TaskProducingService taskProducingService;
+    // 076 Phase 7: the lock set of the sub-process production - the part records of the Function Task's segment
+    private final ExecContextSegmentReadService segmentReadService;
 
     @Override
     public String getCode() {
@@ -81,9 +83,11 @@ public class NopFunction implements InternalFunction {
             ExecContextApiData.SimpleExecContext simpleExecContext, Long taskId, String taskContextId,
             TaskParamsYaml taskParamsYaml) {
 
-        ExecContextGraphSyncService.getWithSync(simpleExecContext.execContextId, ()->
-                ExecContextTaskStateSyncService.getWithSync(simpleExecContext.execContextId, ()->
-                    subProcessesTxService.processSubProcesses(simpleExecContext, taskId, taskParamsYaml)));
+        // 076 Phase 7: graph and task state of the Function Task's segment; the task-state record of its lines' join (partRecordIdsOfProduction); any other record the
+        // production writes come through the retry (SegmentLocks). Was: ExecContextGraphSyncService.getWithSync(ecId, ()->
+        // ExecContextTaskStateSyncService.getWithSync(ecId, ()-> ...))
+        SegmentLocks.withLocks(segmentReadService.partRecordIdsOfProduction(simpleExecContext.execContextId, taskId), ()->
+                    subProcessesTxService.processSubProcesses(simpleExecContext, taskId, taskParamsYaml));
 
         log.debug("055.020 Nop function was invoked");
     }

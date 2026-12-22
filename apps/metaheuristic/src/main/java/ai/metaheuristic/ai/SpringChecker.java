@@ -24,9 +24,13 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.SpringApplication;
 import org.springframework.context.ApplicationContext;
+import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
+import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * Validates the active profile set and logs the Spring wiring.
@@ -57,15 +61,13 @@ public class SpringChecker {
 
     private final ApplicationContext appCtx;
     private final Globals globals;
+    private final Environment environment;
 
     @Value("${server.address:#{null}}")
     public String serverHost;
 
     @Value("${server.port:#{-1}}")
     public Integer serverPort;
-
-    @Value("${spring.profiles.active}")
-    private String activeProfiles;
 
     @Value("${spring.threads.virtual.enabled}")
     private boolean virtualThreads;
@@ -83,12 +85,23 @@ public class SpringChecker {
     }
 
     private void checkProfiles() {
-        List<String> profiles = SpringHelpersUtils.getProfiles(activeProfiles);
+        // plan 081: from the Environment - ${spring.profiles.active} doesn't show a profile added by Environment.addActiveProfile()
+        final String[] activeProfiles = environment.getActiveProfiles();
+        List<String> profiles = SpringHelpersUtils.getProfiles(String.join(",", activeProfiles));
 
         if (!profiles.isEmpty()) {
             globals.state.shutdownInProgress = true;
             log.error("\nUnknown profile(s) was encountered in property spring.profiles.active.\nNeed to be fixed.\n" +
                     "Allowed profiles are: " + SpringHelpersUtils.getPossibleProfiles());
+            System.exit(SpringApplication.exit(appCtx, () -> -501));
+        }
+
+        Set<String> activeProfilesSet = Arrays.stream(activeProfiles).collect(Collectors.toSet());
+        List<String> commErrors = SpringHelpersUtils.checkCommProfiles(activeProfilesSet);
+        if (!commErrors.isEmpty()) {
+            globals.state.shutdownInProgress = true;
+            log.error("\nWrong combination of profiles in property spring.profiles.active.\nNeed to be fixed.\n" +
+                    String.join("\n", commErrors));
             System.exit(SpringApplication.exit(appCtx, () -> -501));
         }
     }

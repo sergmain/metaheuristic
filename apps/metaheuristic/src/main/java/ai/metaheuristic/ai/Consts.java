@@ -194,6 +194,10 @@ public class Consts {
      */
     public static final String SIGNED_FILE_LM_PROFILE = "dispatcher & (internal-lm | mh-test-lm)";
     public static final String WEBSOCKET_PROFILE = "websocket";
+    // Processor -> Dispatcher transport: HTTP + STOMP websocket
+    public static final String COMM_REMOTE_PROFILE = "comm-remote";
+    // Processor -> Dispatcher transport: direct calls inside the Dispatcher's JVM, @Async events instead of websocket
+    public static final String COMM_JVM_PROFILE = "comm-jvm";
     public static final String OPENAI_API_KEY = "OPENAI_API_KEY";
     public static final String ANTHROPIC_API_KEY = "ANTHROPIC_API_KEY";
     public static final String REST_USER = "rest_user";

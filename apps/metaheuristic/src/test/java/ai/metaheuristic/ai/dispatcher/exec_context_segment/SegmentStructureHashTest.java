@@ -16,6 +16,7 @@
 
 package ai.metaheuristic.ai.dispatcher.exec_context_segment;
 
+import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentGraphParams;
 import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentParams;
 import ai.metaheuristic.api.EnumsApi;
 import ai.metaheuristic.api.data.exec_context.ExecContextApiData;
@@ -63,24 +64,27 @@ public class SegmentStructureHashTest {
     @Test
     public void test_hashIs64LowercaseHex() {
         final String h = SegmentStructureHash.structureHash(segments(SegmentFixtureShapes.DOT_S1).getFirst());
-        assertTrue(h.matches("[0-9a-f]{64}"), "a structure hash is 64 lowercase hex characters (MH_EXEC_CONTEXT_SEGMENT.STRUCTURE_HASH), was " + h);
+        // 076 Phase 9: the column is MH_EXEC_CONTEXT_SEGMENT_GRAPH.STRUCTURE_HASH (it left MH_EXEC_CONTEXT_SEGMENT)
+        assertTrue(h.matches("[0-9a-f]{64}"), "a structure hash is 64 lowercase hex characters (MH_EXEC_CONTEXT_SEGMENT_GRAPH.STRUCTURE_HASH), was " + h);
     }
 
     @Test
     public void test_taskStateAndVariableStateEntries_leaveTheHashUnchanged() {
         final SegmentData.Segment seg = segment(segments(SegmentFixtureShapes.DOT_S1), "1,6#1");
-        final ExecContextSegmentParams params = SegmentParamsConverter.params(seg.lines());
+        // 076 Phase 9: the hash is taken over the graph record's params, which cannot hold a task state, a try or a
+        // variable-state entry - those are in the task-state record, the segment record and the variable-state record
+        final ExecContextSegmentGraphParams params = SegmentParamsConverter.graphParams(seg.lines());
         final String before = SegmentStructureHash.structureHash(SegmentParamsConverter.segment(seg.lineCtxId(), seg.forkTaskId(), params));
 
-        params.states.put(191559L, EnumsApi.TaskExecState.OK);
-        params.states.put(191560L, EnumsApi.TaskExecState.ERROR);
-        params.triesWasMade.put(191560L, 2);
-        final ExecContextApiData.VariableState vs = new ExecContextApiData.VariableState();
-        vs.taskId = 191559L;
-        vs.taskContextId = "1,6#1";
-        params.variableStates.add(vs);
+        final String stored = ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentGraphParamsUtils.BASE_UTILS.toString(params);
+        assertFalse(stored.contains("\"states\""), stored);
+        assertFalse(stored.contains("\"triesWasMade\""), stored);
+        assertFalse(stored.contains("\"variableStates\""), stored);
 
-        assertEquals(before, SegmentStructureHash.structureHash(SegmentParamsConverter.segment(seg.lineCtxId(), seg.forkTaskId(), params)),
+        assertEquals(SegmentStructureHash.structureHash(seg), before,
+                "task states, tries and variable-state entries are not structure");
+        assertEquals(before, SegmentStructureHash.structureHash(SegmentParamsConverter.segment(seg.lineCtxId(), seg.forkTaskId(),
+                        ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentGraphParamsUtils.BASE_UTILS.to(stored))),
                 "task states, tries and variable-state entries are not structure");
     }
 
@@ -88,11 +92,12 @@ public class SegmentStructureHashTest {
     @Test
     public void test_refAndAnchor_leaveTheHashUnchanged() {
         final SegmentData.Segment seg = segment(segments(SegmentFixtureShapes.DOT_S1), "1,6#1");
-        final ExecContextSegmentParams params = SegmentParamsConverter.params(seg.lines());
+        // 076 Phase 4: the entries of the segment's graph record
+        final ExecContextSegmentGraphParams params = SegmentParamsConverter.graphParams(seg.lines());
         final String before = SegmentStructureHash.structureHash(SegmentParamsConverter.segment(seg.lineCtxId(), seg.forkTaskId(), params));
 
-        for (ExecContextSegmentParams.Line line : params.lines) {
-            for (ExecContextSegmentParams.Vertex v : line.tasks) {
+        for (ExecContextSegmentGraphParams.Line line : params.lines) {
+            for (ExecContextSegmentGraphParams.Vertex v : line.tasks) {
                 v.ref = true;
             }
             line.tasks.getFirst().anchor = "reset";

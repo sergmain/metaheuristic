@@ -46,6 +46,9 @@ import java.util.Map;
  *
  * <p>072 Phase 15: {@code copySegment} is removed with the copying clone - {@link #copySegmentByReference} is the copy.
  *
+ * <p>076-EXEC-CONTEXT-SEGMENT-SPLIT-PLAN, Phase 3: a copied segment gets its own three part records, copied from the
+ * source segment's ({@link ExecContextSegmentPartTxService}).
+ *
  * <p>Error code prefix: {@code 01.920.} (unique to this class).
  */
 @Service
@@ -56,6 +59,7 @@ public class ExecContextSegmentCloneTxService {
     private final ExecContextSegmentRepository segmentRepository;
     private final ExecContextJoinRepository joinRepository;
     private final ExecContextSegmentIdService idService;
+    private final ExecContextSegmentPartTxService partTxService;
 
     // 072 Phase 15: removed with the copying clone - copySegment(Long, Long, Map, Map): "Copies source segment
     //   sourceSegmentId into ExecContext newExecContextId; returns the new segment's id." (01.920.010 retired)
@@ -76,10 +80,17 @@ public class ExecContextSegmentCloneTxService {
         target.lineCtxId = source.lineCtxId;
         target.forkTaskId = source.forkTaskId;
         target.createdOn = System.currentTimeMillis();
-        final ExecContextSegmentParams p = SegmentClone.reference(source.getExecContextSegmentParams(), inputVariableIdMap);
+        // 076 Phases 4 - 6: the source's content is read from its part records; the copy's tries go to its segment record,
+        // the rest to its own part records (created by this transaction, so they need no lock - decision 2.1.12)
+        final SegmentContent c = SegmentClone.reference(partTxService.content(source), inputVariableIdMap);
+        final ExecContextSegmentParams p = new ExecContextSegmentParams();
+        p.triesWasMade.putAll(c.triesWasMade());
         target.updateParams(p);
-        target.structureHash = SegmentStructureHash.structureHash(SegmentParamsConverter.segment(target.lineCtxId, target.forkTaskId, p));
+        // 076 Phase 9: the hash goes to the copy's graph record only - the segment record has no STRUCTURE_HASH
+        final String structureHash = SegmentStructureHash.structureHash(SegmentParamsConverter.segment(target.lineCtxId, target.forkTaskId, c.graph()));
         segmentRepository.save(target);
+        // 076 Phase 3: the copy's part records, from the source's; the data still lives in the segment's params
+        partTxService.createParts(target, c.graph(), structureHash, c.taskState(), c.variableState());
         return target.id;
     }
 

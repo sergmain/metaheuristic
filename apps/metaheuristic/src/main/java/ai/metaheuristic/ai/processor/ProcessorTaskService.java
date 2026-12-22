@@ -59,7 +59,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.LongAdder;
-import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -488,11 +487,18 @@ public class ProcessorTaskService {
     }
 
     public static void deleteDir(Path f, String info) {
-        log.warn(info + ", file: " + f.toAbsolutePath());
+        if (log.isWarnEnabled()) {
+            String path = f.toAbsolutePath().toString();
+            log.warn(info + ", file: " + path);
+            if (Files.notExists(f)) {
+                log.warn("01.713.178 Path {} doesn't exist.", path);
+                return;
+            }
+        }
         try {
             PathUtils.deleteDirectory(f);
         } catch (IOException e) {
-            log.warn("713.180 Error while deleting dir {}, error: {}", f, e.toString());
+            log.warn("01.713.180 Error while deleting dir {}, error: {}", f, e.toString());
         }
     }
 
@@ -994,6 +1000,9 @@ public class ProcessorTaskService {
             final Path processorTaskDir = processorDir.resolve(Consts.TASK_DIR);
             final Path dispatcherDir = processorTaskDir.resolve(processorState.dispatcherCode);
             final Path taskDir = DirUtils.getPoweredPath(dispatcherDir, taskId);
+            if (Files.notExists(taskDir)) {
+                return Enums.TaskCleaningAction.NONE;
+            }
 
             return ProcessorTaskSyncService.getWithSync(taskYamlKey(core, taskId), () -> {
                 final Enums.TaskCleaningAction action = decideByTaskYaml(taskDir, decision);

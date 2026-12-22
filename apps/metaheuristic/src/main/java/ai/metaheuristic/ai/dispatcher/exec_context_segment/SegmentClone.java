@@ -16,7 +16,7 @@
 
 package ai.metaheuristic.ai.dispatcher.exec_context_segment;
 
-import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentParams;
+import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentGraphParams;
 import ai.metaheuristic.api.data.exec_context.ExecContextApiData;
 import org.jspecify.annotations.Nullable;
 
@@ -38,6 +38,11 @@ import java.util.*;
  * Variables the copy owns, every Task entry a reference.
  *
  * <p>072 Phase 12: {@link #materialized} - the params after some references of the ExecContext became real.
+ *
+ * <p>076-EXEC-CONTEXT-SEGMENT-SPLIT-PLAN, Phases 4 - 6: a segment's content is its {@link SegmentContent} - the lines of
+ * its graph record, the states and registered lines of its task-state record, the entries of its variable-state record,
+ * the tries of the segment record. A line's {@code registered} flag below is its ctx in {@code registeredLines}; a line
+ * keeps its ctx in every copy, so the set is copied as it is.
  */
 public final class SegmentClone {
 
@@ -54,22 +59,22 @@ public final class SegmentClone {
      * states and tries keyed by the new Task ids, variable-state entries with new Task and Variable ids and
      * {@code newExecContextId}.
      */
-    public static ExecContextSegmentParams remap(ExecContextSegmentParams source, Map<Long, Long> taskIdMap,
-                                                 Map<Long, Long> variableIdMap, Long newExecContextId) {
-        final ExecContextSegmentParams target = new ExecContextSegmentParams();
-        for (ExecContextSegmentParams.Line line : source.lines) {
-            final ExecContextSegmentParams.Line copy = new ExecContextSegmentParams.Line(line.ctx,
+    public static SegmentContent remap(SegmentContent source, Map<Long, Long> taskIdMap,
+                                       Map<Long, Long> variableIdMap, Long newExecContextId) {
+        final SegmentContent target = SegmentContent.empty();
+        for (ExecContextSegmentGraphParams.Line line : source.graph().lines) {
+            final ExecContextSegmentGraphParams.Line copy = new ExecContextSegmentGraphParams.Line(line.ctx,
                     line.forkTaskId == null ? null : remapped(line.forkTaskId, taskIdMap));
-            copy.registered = line.registered;
-            for (ExecContextSegmentParams.Vertex v : line.tasks) {
-                copy.tasks.add(new ExecContextSegmentParams.Vertex(remapped(v.taskId, taskIdMap), v.tag, v.ref, v.anchor));
+            for (ExecContextSegmentGraphParams.Vertex v : line.tasks) {
+                copy.tasks.add(new ExecContextSegmentGraphParams.Vertex(remapped(v.taskId, taskIdMap), v.tag, v.ref, v.anchor));
             }
-            target.lines.add(copy);
+            target.graph().lines.add(copy);
         }
-        source.states.forEach((taskId, state) -> target.states.put(remapped(taskId, taskIdMap), state));
-        source.triesWasMade.forEach((taskId, tries) -> target.triesWasMade.put(remapped(taskId, taskIdMap), tries));
-        for (ExecContextApiData.VariableState e : source.variableStates) {
-            target.variableStates.add(entry(e, taskIdMap, variableIdMap, newExecContextId));
+        target.taskState().registeredLines.addAll(source.taskState().registeredLines);
+        source.taskState().states.forEach((taskId, state) -> target.taskState().states.put(remapped(taskId, taskIdMap), state));
+        source.triesWasMade().forEach((taskId, tries) -> target.triesWasMade().put(remapped(taskId, taskIdMap), tries));
+        for (ExecContextApiData.VariableState e : source.variableState().variableStates) {
+            target.variableState().variableStates.add(entry(e, taskIdMap, variableIdMap, newExecContextId));
         }
         return target;
     }
@@ -81,20 +86,20 @@ public final class SegmentClone {
      * owner's - but for the ExecContext-level input Variables the copy owns ({@code inputVariableIdMap}, 2.2.7): a Task of
      * the copy, and a copy of the copy, must read the copy's own inputs.
      */
-    public static ExecContextSegmentParams reference(ExecContextSegmentParams source, Map<Long, Long> inputVariableIdMap) {
-        final ExecContextSegmentParams target = new ExecContextSegmentParams();
-        for (ExecContextSegmentParams.Line line : source.lines) {
-            final ExecContextSegmentParams.Line copy = new ExecContextSegmentParams.Line(line.ctx, line.forkTaskId);
-            copy.registered = line.registered;
-            for (ExecContextSegmentParams.Vertex v : line.tasks) {
-                copy.tasks.add(new ExecContextSegmentParams.Vertex(v.taskId, v.tag, true, v.anchor));
+    public static SegmentContent reference(SegmentContent source, Map<Long, Long> inputVariableIdMap) {
+        final SegmentContent target = SegmentContent.empty();
+        for (ExecContextSegmentGraphParams.Line line : source.graph().lines) {
+            final ExecContextSegmentGraphParams.Line copy = new ExecContextSegmentGraphParams.Line(line.ctx, line.forkTaskId);
+            for (ExecContextSegmentGraphParams.Vertex v : line.tasks) {
+                copy.tasks.add(new ExecContextSegmentGraphParams.Vertex(v.taskId, v.tag, true, v.anchor));
             }
-            target.lines.add(copy);
+            target.graph().lines.add(copy);
         }
-        target.states.putAll(source.states);
-        target.triesWasMade.putAll(source.triesWasMade);
-        for (ExecContextApiData.VariableState e : source.variableStates) {
-            target.variableStates.add(referenceEntry(e, inputVariableIdMap));
+        target.taskState().registeredLines.addAll(source.taskState().registeredLines);
+        target.taskState().states.putAll(source.taskState().states);
+        target.triesWasMade().putAll(source.triesWasMade());
+        for (ExecContextApiData.VariableState e : source.variableState().variableStates) {
+            target.variableState().variableStates.add(referenceEntry(e, inputVariableIdMap));
         }
         return target;
     }
@@ -106,29 +111,29 @@ public final class SegmentClone {
      * {@code execContextId}; every Variable id of every entry through {@code variableIdMap} - the renamed Tasks' outputs,
      * which other Tasks read too. Ids absent from a map stay as they are; the source is not modified.
      */
-    public static ExecContextSegmentParams materialized(ExecContextSegmentParams source, Map<Long, Long> taskIdMap,
-                                                        Map<Long, Long> variableIdMap, Long execContextId) {
-        final ExecContextSegmentParams target = new ExecContextSegmentParams();
-        for (ExecContextSegmentParams.Line line : source.lines) {
-            final ExecContextSegmentParams.Line copy = new ExecContextSegmentParams.Line(line.ctx,
+    public static SegmentContent materialized(SegmentContent source, Map<Long, Long> taskIdMap,
+                                              Map<Long, Long> variableIdMap, Long execContextId) {
+        final SegmentContent target = SegmentContent.empty();
+        for (ExecContextSegmentGraphParams.Line line : source.graph().lines) {
+            final ExecContextSegmentGraphParams.Line copy = new ExecContextSegmentGraphParams.Line(line.ctx,
                     line.forkTaskId == null ? null : remapped(line.forkTaskId, taskIdMap));
-            copy.registered = line.registered;
-            for (ExecContextSegmentParams.Vertex v : line.tasks) {
+            for (ExecContextSegmentGraphParams.Vertex v : line.tasks) {
                 final boolean renamed = taskIdMap.containsKey(v.taskId);
-                copy.tasks.add(new ExecContextSegmentParams.Vertex(remapped(v.taskId, taskIdMap), v.tag, !renamed && v.ref, v.anchor));
+                copy.tasks.add(new ExecContextSegmentGraphParams.Vertex(remapped(v.taskId, taskIdMap), v.tag, !renamed && v.ref, v.anchor));
             }
-            target.lines.add(copy);
+            target.graph().lines.add(copy);
         }
-        source.states.forEach((taskId, state) -> target.states.put(remapped(taskId, taskIdMap), state));
-        source.triesWasMade.forEach((taskId, tries) -> target.triesWasMade.put(remapped(taskId, taskIdMap), tries));
-        for (ExecContextApiData.VariableState e : source.variableStates) {
+        target.taskState().registeredLines.addAll(source.taskState().registeredLines);
+        source.taskState().states.forEach((taskId, state) -> target.taskState().states.put(remapped(taskId, taskIdMap), state));
+        source.triesWasMade().forEach((taskId, tries) -> target.triesWasMade().put(remapped(taskId, taskIdMap), tries));
+        for (ExecContextApiData.VariableState e : source.variableState().variableStates) {
             final boolean renamed = e.taskId != null && taskIdMap.containsKey(e.taskId);
             final ExecContextApiData.VariableState c = referenceEntry(e, variableIdMap);
             if (renamed) {
                 c.taskId = taskIdMap.get(e.taskId);
                 c.execContextId = execContextId;
             }
-            target.variableStates.add(c);
+            target.variableState().variableStates.add(c);
         }
         return target;
     }

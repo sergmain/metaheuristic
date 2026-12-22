@@ -18,10 +18,13 @@ package ai.metaheuristic.ai.sec;
 
 import ai.metaheuristic.ai.Consts;
 import ai.metaheuristic.ai.Globals;
+import ai.metaheuristic.threea.spi.MhAuthenticationMechanism;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpStatus;
 import org.jspecify.annotations.Nullable;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -29,8 +32,13 @@ import org.springframework.security.config.annotation.web.configuration.EnableWe
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.AccessDeniedHandler;
+import org.springframework.security.web.access.AccessDeniedHandlerImpl;
+import org.springframework.security.web.authentication.HttpStatusEntryPoint;
+import org.springframework.security.web.util.matcher.AnyRequestMatcher;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
@@ -53,6 +61,9 @@ public class MultiHttpSecurityConfig {
 
     private final Globals globals;
 //    private final CorsConfigurationSource corsConfigurationSource;
+    // plan 079: every enabled 3A authentication mechanism - password, SSO, IAM - adds its own authentication to the chain
+    private final ObjectProvider<MhAuthenticationMechanism> authenticationMechanisms;
+    private final ThreeAAuditService threeAAuditService;
 
     @SuppressWarnings("MethodMayBeStatic")
     @Bean
@@ -85,7 +96,6 @@ public class MultiHttpSecurityConfig {
     @Bean
     public SecurityFilterChain restFilterChain(HttpSecurity http) {
         http
-            .httpBasic(withDefaults())
             .cors((r)->	r.configurationSource(corsConfigurationSource(globals.corsAllowedOrigins)))
             .sessionManagement((sessionManagement) -> sessionManagement.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests((requests) -> requests
@@ -101,6 +111,8 @@ public class MultiHttpSecurityConfig {
                     .anyRequest().denyAll()
             )
             .csrf(AbstractHttpConfigurer::disable)
+            // plan 079: an authenticated caller refused is a 3A event (ACCESS_DENIED); the answer stays the default 403
+            .exceptionHandling((exceptions) -> exceptions.accessDeniedHandler(auditingAccessDeniedHandler(threeAAuditService)))
             .headers((headers) -> headers
                 .contentTypeOptions(withDefaults())
                 .xssProtection(withDefaults())
@@ -108,10 +120,30 @@ public class MultiHttpSecurityConfig {
                 .httpStrictTransportSecurity(withDefaults())
                 .frameOptions(withDefaults()));
 
+        // plan 079: the common part above is the same for every mechanism; each enabled one adds its own authentication
+        authenticationMechanisms.orderedStream().filter(MhAuthenticationMechanism::enabled).forEach(m -> m.configure(http));
+
+        // plan 079, Phase 22: a request with no usable credential is a 401 whichever mechanisms are on. With password
+        // sign-in, HTTP Basic's entry point answers it, with its challenge; without it (the AWS assembly) nothing would,
+        // and Spring Security's fallback is a 403
+        if (authenticationMechanisms.orderedStream().filter(MhAuthenticationMechanism::enabled)
+                .noneMatch(m -> LocalAuthenticationMechanism.CODE.equals(m.code()))) {
+            http.exceptionHandling((exceptions) -> exceptions.defaultAuthenticationEntryPointFor(
+                    new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED), AnyRequestMatcher.INSTANCE));
+        }
+
         if (globals.security.sslRequired) {
             http.redirectToHttps(withDefaults());
         }
         return http.build();
+    }
+
+    private static AccessDeniedHandler auditingAccessDeniedHandler(ThreeAAuditService audit) {
+        final AccessDeniedHandler delegate = new AccessDeniedHandlerImpl();
+        return (request, response, accessDeniedException) -> {
+            audit.accessDenied(SecurityContextHolder.getContext().getAuthentication(), request.getMethod(), request.getRequestURI());
+            delegate.handle(request, response, accessDeniedException);
+        };
     }
 
 }

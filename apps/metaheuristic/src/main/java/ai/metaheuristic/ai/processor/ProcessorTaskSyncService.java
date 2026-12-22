@@ -33,7 +33,6 @@ import java.util.function.Supplier;
  *
  * <p>Error code prefix: {@code 01.718.} (unique to this class).
  */
-@Slf4j
 public class ProcessorTaskSyncService {
 
     private static final CommonSync<String> commonSync = new CommonSync<>();
@@ -43,29 +42,11 @@ public class ProcessorTaskSyncService {
         return taskYaml.toAbsolutePath().normalize().toString();
     }
 
-    // Was: public static void checkWriteLockPresent(String key) - "01.718.020 Must be locked by WriteLock"; nothing but
-    // applyCleaning() takes the lock now, so there's nothing to check it for (the user, 2026-12-06)
-
-    private static void checkWriteLockNotPresent(String key) {
-        if (getWriteLock(key).isHeldByCurrentThread()) {
-            throw new IllegalStateException("01.718.040 The thread was already locked by WriteLock, key: " + key);
-        }
-    }
-
     private static ReentrantReadWriteLock.WriteLock getWriteLock(String key) {
         return commonSync.getWriteLock(key);
     }
 
-    // Was: public static ReentrantReadWriteLock.ReadLock getReadLock(String key) - the read locks are gone, see below
-
-
-    // Was: getWriteLockNotHeld(key) - "@return the write lock of a Task for locking it - after checking that the current
-    // thread doesn't hold it already". Removed (the user, 2026-12-06): the write lock of a Task is taken only by
-    // getWithSync(), getWithSyncNullable() and getWithSyncVoid(), which check it themselves, as TaskSyncService does.
-
     public static <T> T getWithSync(String key, Supplier<T> supplier) {
-        checkWriteLockNotPresent(key);
-
         final ReentrantReadWriteLock.WriteLock lock = getWriteLock(key);
         try {
             lock.lock();
@@ -74,8 +55,4 @@ public class ProcessorTaskSyncService {
             lock.unlock();
         }
     }
-
-    // Was: getWithSyncNullable(key, supplier), getWithSyncVoid(key, runnable), getWithReadSync(key, supplier) - "Reads a
-    // state of a Task under its read lock. Reading while holding its write lock is allowed." - and getWithReadSyncVoid(key,
-    // runnable). Removed (the user, 2026-12-06): ProcessorTaskSyncService is used only by applyCleaning(), via getWithSync().
 }

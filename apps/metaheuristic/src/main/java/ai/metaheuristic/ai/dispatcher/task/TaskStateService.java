@@ -22,6 +22,8 @@ import ai.metaheuristic.ai.dispatcher.data.ExecContextData;
 import ai.metaheuristic.ai.dispatcher.event.events.ChangeTaskStateToInitForChildrenTasksEvent;
 import ai.metaheuristic.ai.dispatcher.event.events.TaskFinishWithErrorEvent;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextCache;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentData;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentLineView;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
 import ai.metaheuristic.ai.utils.TxUtils;
 import ai.metaheuristic.api.EnumsApi;
@@ -53,7 +55,6 @@ public class TaskStateService {
     private final ExecContextCache execContextCache;
     private final TaskExecStateService taskExecStateService;
     private final TaskRepository taskRepository;
-    private final TaskTxService taskTxService;
 
     @Async
     @EventListener
@@ -78,13 +79,11 @@ public class TaskStateService {
 
     // 041 Phase 10: the parents are passed in - they come from the segments (SegmentStates.parentsOf)
     private boolean allDirectParentsDead(Set<ExecContextData.TaskVertex> parents) {
-        TxUtils.checkTxNotExists();
-
         if (parents.isEmpty()) {
             return false;
         }
         for (ExecContextData.TaskVertex parent : parents) {
-            TaskImpl p = taskTxService.findByIdReadOnly(parent.taskId);
+            TaskImpl p = taskRepository.findByIdReadOnly(parent.taskId);
             if (p == null) {
                 return false;
             }
@@ -99,7 +98,7 @@ public class TaskStateService {
     private void changeTaskStateToInitForChildrenTasksTxEventInternal(ChangeTaskStateToInitForChildrenTasksEvent event) {
         TxUtils.checkTxNotExists();
 
-        TaskImpl task = taskTxService.findByIdReadOnly(event.taskId);
+        TaskImpl task = taskRepository.findByIdReadOnly(event.taskId);
         if (task==null) {
             return;
         }
@@ -117,9 +116,9 @@ public class TaskStateService {
         // 041 Phase 10: direct children and parents come from the segments (a SegmentLineView loads only the lines they
         // touch); the parents' states are read from MH_TASK, as before - join-record counts follow segment states,
         // which lag MH_TASK, and a join decided on them could stay PRE_INIT forever.
-        final ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentLineView view = segmentReadService.lineView(ec.id);
-        final java.util.function.Function<Long, ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentData.Line> lineOf = view::lineOf;
-        final java.util.function.Function<Long, java.util.List<ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentData.Line>> forkedFrom = view::linesForkedFrom;
+        final SegmentLineView view = segmentReadService.lineView(ec.id);
+        final java.util.function.Function<Long, SegmentData.Line> lineOf = view::lineOf;
+        final java.util.function.Function<Long, java.util.List<SegmentData.Line>> forkedFrom = view::linesForkedFrom;
         Set<ExecContextData.TaskVertex> subTasks = new java.util.LinkedHashSet<>();
         for (Long childId : ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentStates.childrenOf(lineOf, forkedFrom, event.taskId)) {
             subTasks.add(new ExecContextData.TaskVertex(childId, view.lineOf(childId).ctx(), view.vertexOf(childId).tag()));
@@ -132,7 +131,7 @@ public class TaskStateService {
             boolean nextState = true;
             boolean anyParentError = false;
             for (ExecContextData.TaskVertex vertex : parents) {
-                TaskImpl t = taskTxService.findByIdReadOnly(vertex.taskId);
+                TaskImpl t = taskRepository.findByIdReadOnly(vertex.taskId);
                 if (t==null) {
                     log.error("189.160 task #{} wasn't found", vertex.taskId);
                     continue;
@@ -165,7 +164,7 @@ public class TaskStateService {
             }
             // F2: a SKIPPED child (e.g. a place-now grafted line = a dormant, objection-reopenable line) is a
             // terminal flow-control decision for THIS run; a completing parent must NOT un-skip it back to INIT.
-            TaskImpl subTaskEntity = taskTxService.findByIdReadOnly(subTask.taskId);
+            TaskImpl subTaskEntity = taskRepository.findByIdReadOnly(subTask.taskId);
             if (subTaskEntity != null && EnumsApi.TaskExecState.from(subTaskEntity.execState) == EnumsApi.TaskExecState.SKIPPED) {
                 continue;
             }

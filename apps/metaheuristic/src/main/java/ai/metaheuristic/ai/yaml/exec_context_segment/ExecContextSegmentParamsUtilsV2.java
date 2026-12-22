@@ -26,12 +26,16 @@ import tools.jackson.core.JacksonException;
 /**
  * V2 of the ExecContextSegmentParams JSON chain, and currently its head (072-EC-REFERENCE-CLONE-AND-ANCHORS-PLAN,
  * Phase 2): it upgrades V2 to the version-less {@link ExecContextSegmentParams}, so {@link #nextUtil()} ends the chain.
+ * 076 Phase 9: superseded - V2 upgrades to {@link ExecContextSegmentParamsV3} (the tries only) and {@link #nextUtil()} is
+ * {@link ExecContextSegmentParamsUtilsV3}. It fails closed (decision 2.2.5): a V2 text whose {@code lines},
+ * {@code states} or {@code variableStates} is not empty is refused ({@code 01.960.060}) - dropping them would lose data
+ * silently; the one-time script moves them into the part records first.
  *
  * <p>Error code prefix: {@code 01.960.} (unique to this class).
  */
 public class ExecContextSegmentParamsUtilsV2
         extends AbstractParamsJsonUtils<
-        ExecContextSegmentParamsV2, ExecContextSegmentParams, Void,
+        ExecContextSegmentParamsV2, ExecContextSegmentParamsV3, ExecContextSegmentParamsUtilsV3,
         Void, Void, Void> {
 
     @Override
@@ -40,19 +44,15 @@ public class ExecContextSegmentParamsUtilsV2
     }
 
     @Override
-    public ExecContextSegmentParams upgradeTo(ExecContextSegmentParamsV2 v2) {
-        ExecContextSegmentParams t = new ExecContextSegmentParams();
-        for (ExecContextSegmentParamsV2.LineV2 lineV2 : v2.lines) {
-            ExecContextSegmentParams.Line line = new ExecContextSegmentParams.Line(lineV2.ctx, lineV2.forkTaskId);
-            line.registered = lineV2.registered;
-            for (ExecContextSegmentParamsV2.VertexV2 vertexV2 : lineV2.tasks) {
-                line.tasks.add(new ExecContextSegmentParams.Vertex(vertexV2.taskId, vertexV2.tag, vertexV2.ref, vertexV2.anchor));
-            }
-            t.lines.add(line);
+    public ExecContextSegmentParamsV3 upgradeTo(ExecContextSegmentParamsV2 v2) {
+        // 076 Phase 9 (decision 2.2.5): the lines, states and variable-state entries live in the part records now
+        if (!v2.lines.isEmpty() || !v2.states.isEmpty() || !v2.variableStates.isEmpty()) {
+            throw new ParamsProcessingException("01.960.060 ExecContextSegmentParamsV2 still holds " + v2.lines.size() + " line(s), "
+                    + v2.states.size() + " state(s), " + v2.variableStates.size() + " variable-state entry(ies) - they belong in the "
+                    + "segment's part records; run the split script (plan 076) before this code reads the record");
         }
-        t.states.putAll(v2.states);
+        final ExecContextSegmentParamsV3 t = new ExecContextSegmentParamsV3();
         t.triesWasMade.putAll(v2.triesWasMade);
-        t.variableStates.addAll(v2.variableStates);
         return t;
     }
 
@@ -62,8 +62,8 @@ public class ExecContextSegmentParamsUtilsV2
     }
 
     @Override
-    public @Nullable Void nextUtil() {
-        return null;
+    public @Nullable ExecContextSegmentParamsUtilsV3 nextUtil() {
+        return (ExecContextSegmentParamsUtilsV3) ExecContextSegmentParamsUtils.BASE_UTILS.getForVersion(3);
     }
 
     @Override

@@ -111,6 +111,9 @@ public abstract class PreparingCore extends MhSharedItTest {
             sharedCodeData = preparingCoreService.beforePreparingCore();
         }
         preparingCodeData = sharedCodeData;
+        // the shared Processor's Function readiness is in-memory state of this context's ExecutionGateService, while the
+        // shared infra is built once per JVM - a test class running in another Spring context needs the report too
+        preparingCoreService.recordSharedFunctionReadiness(preparingCodeData.processor.getId());
     }
 
     @AfterEach

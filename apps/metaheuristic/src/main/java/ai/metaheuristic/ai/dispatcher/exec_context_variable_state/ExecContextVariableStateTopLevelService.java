@@ -22,7 +22,9 @@ import ai.metaheuristic.ai.dispatcher.event.events.TaskCreatedEvent;
 import ai.metaheuristic.ai.dispatcher.event.events.VariableUploadedEvent;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextCache;
 import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentVariableStateTxService;
-import ai.metaheuristic.ai.dispatcher.exec_context_task_state.ExecContextTaskStateSyncService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentReadService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentLocks;
+import ai.metaheuristic.ai.spi.ExecContextSegmentSpi.Part;
 import ai.metaheuristic.ai.shutdown.ShutdownInterface;
 import ai.metaheuristic.api.data.exec_context.ExecContextApiData;
 import lombok.RequiredArgsConstructor;
@@ -48,6 +50,10 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
  * writer of a segment holds - instead of the variable-state lock. A flush holds no other lock, so taking it adds no
  * lock order. Write entries only through the flush: a caller already holding a Task or ExecContext lock must enqueue
  * ({@link #registerVariableState}) rather than write.
+ *
+ * <p>076-EXEC-CONTEXT-SEGMENT-SPLIT-PLAN, Phase 7 (decision 2.3.11): no ExecContext-keyed lock any more - a flush groups its
+ * events by the variable-state record of each event's Task's segment and writes each group in its own transaction under
+ * that record's lock only; no graph or task-state lock is taken. Error code prefix: {@code 01.934.}
  */
 @Service
 @Profile("dispatcher")
@@ -57,6 +63,8 @@ public class ExecContextVariableStateTopLevelService implements ShutdownInterfac
 
     private final ExecContextCache execContextCache;
     private final ExecContextSegmentVariableStateTxService segmentVariableStateTxService;
+    // 076 Phase 7: the variable-state record of each event's Task's segment
+    private final ExecContextSegmentReadService segmentReadService;
 
     private static Map<Long, List<ExecContextApiData.VariableState>> taskCreatedEvents = new HashMap<>();
     private static Map<Long, List<VariableUploadedEvent>> variableUploadedEvents = new HashMap<>();
@@ -154,8 +162,8 @@ public class ExecContextVariableStateTopLevelService implements ShutdownInterfac
             if (execContextTaskStateId == null) {
                 continue;
             }
-            ExecContextTaskStateSyncService.getWithSyncVoid(execContextTaskStateId,
-                    () -> segmentVariableStateTxService.updateInputVariableStates(entry.getKey(), entry.getValue()));
+            // 076 Phase 7: per variable-state record (2.3.11). Was: ExecContextTaskStateSyncService.getWithSyncVoid(execContextTaskStateId, ...)
+            writePerRecord(entry.getKey(), entry.getValue(), e -> e.taskId, segmentVariableStateTxService::updateInputVariableStates);
         }
         for (Map.Entry<Long, List<InputVariablesInitedEvent>> entry : eventsTemp.entrySet()) {
             entry.getValue().clear();
@@ -189,8 +197,8 @@ public class ExecContextVariableStateTopLevelService implements ShutdownInterfac
             if (execContextTaskStateId == null) {
                 return;
             }
-            ExecContextTaskStateSyncService.getWithSyncVoid(execContextTaskStateId,
-                    () -> segmentVariableStateTxService.registerCreatedTasks(entry.getKey(), entry.getValue()));
+            // 076 Phase 7: per variable-state record (2.3.11). Was: ExecContextTaskStateSyncService.getWithSyncVoid(execContextTaskStateId, ...)
+            writePerRecord(entry.getKey(), entry.getValue(), e -> e.taskId, segmentVariableStateTxService::registerCreatedTasks);
         }
     }
 
@@ -210,8 +218,31 @@ public class ExecContextVariableStateTopLevelService implements ShutdownInterfac
         if (execContextTaskStateId == null) {
             return;
         }
-        ExecContextTaskStateSyncService.getWithSyncVoid(execContextTaskStateId,
-                () -> registerVariableStateInternal(execContextId, execContextVariableStateId, event));
+        // 076 Phase 7: per variable-state record (2.3.11). Was: ExecContextTaskStateSyncService.getWithSyncVoid(execContextTaskStateId, ...)
+        writePerRecord(execContextId, event, e -> e.taskId,
+                (ecId, group) -> registerVariableStateInternal(ecId, execContextVariableStateId, group));
+    }
+
+    /**
+     * 076 Phase 7 (decision 2.3.11): writes {@code events} grouped by the variable-state record of each event's Task's
+     * segment, each group in its own transaction under that record's lock only. The events of a Task that no segment holds
+     * any more (its line was removed) are dropped.
+     */
+    private <E> void writePerRecord(Long execContextId, List<E> events, java.util.function.Function<E, Long> taskIdOf,
+                                    java.util.function.BiConsumer<Long, List<E>> write) {
+        final Map<Long, Long> recordOfTask = segmentReadService.recordIdOfTasks(execContextId,
+                events.stream().map(taskIdOf).distinct().toList(), Part.VARIABLE_STATE);
+        final Map<Long, List<E>> groups = new java.util.TreeMap<>();
+        for (E e : events) {
+            final Long recordId = recordOfTask.get(taskIdOf.apply(e));
+            if (recordId == null) {
+                log.warn("01.934.010 no segment holds Task #{} of ExecContext #{} - its variable-state event is dropped", taskIdOf.apply(e), execContextId);
+                continue;
+            }
+            groups.computeIfAbsent(recordId, k -> new ArrayList<>()).add(e);
+        }
+        groups.forEach((recordId, group) -> SegmentLocks.withLocksVoid(Map.of(Part.VARIABLE_STATE, List.of(recordId)),
+                () -> write.accept(execContextId, group)));
     }
 
     @Nullable

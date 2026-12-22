@@ -19,6 +19,7 @@ package ai.metaheuristic.ai.dispatcher.internal_functions;
 import ai.metaheuristic.ai.Enums;
 import ai.metaheuristic.ai.dispatcher.beans.SourceCodeImpl;
 import ai.metaheuristic.ai.dispatcher.data.InternalFunctionData;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentLineView;
 import ai.metaheuristic.commons.graph.ExecContextProcessGraphService;
 import ai.metaheuristic.ai.dispatcher.source_code.SourceCodeCache;
 import ai.metaheuristic.api.data.exec_context.ExecContextApiData;
@@ -62,7 +63,7 @@ public class InternalFunctionService {
                     "994.200 sourceCode wasn't found, sourceCodeId: " + simpleExecContext.sourceCodeId));
         }
         // 041 Phase 10: the Task's direct children come from the segments; only the root line's last Task has none
-        final ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentLineView view = segmentReadService.lineView(simpleExecContext.execContextId);
+        final SegmentLineView view = segmentReadService.lineView(simpleExecContext.execContextId);
         Set<TaskVertex> descendants = new java.util.LinkedHashSet<>();
         for (Long childId : ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentStates.childrenOf(view::lineOf, view::linesForkedFrom, taskId)) {
             descendants.add(new TaskVertex(childId, view.lineOf(childId).ctx(), view.vertexOf(childId).tag()));

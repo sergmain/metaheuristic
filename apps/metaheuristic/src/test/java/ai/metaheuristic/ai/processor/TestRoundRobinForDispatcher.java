@@ -20,10 +20,13 @@ import ai.metaheuristic.ai.yaml.dispatcher_lookup.DispatcherLookupExtendedParams
 import ai.metaheuristic.commons.dispatcher_schedule.DispatcherSchedule;
 import ai.metaheuristic.ai.processor.dispatcher_selection.RoundRobinDispatcherSelection;
 import ai.metaheuristic.ai.yaml.dispatcher_lookup.DispatcherLookupParamsYaml;
+import ai.metaheuristic.ai.sec.DispatcherCredentialService;
+import ai.metaheuristic.ai.sec.PasswordDispatcherCredentialProvider;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 
 import static ai.metaheuristic.ai.processor.ProcessorAndCoreData.*;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -34,6 +37,7 @@ class TestRoundRobinForDispatcher {
 
     @Test
     public void test() {
+        final DispatcherCredentialService credentials = new DispatcherCredentialService(List.of(new PasswordDispatcherCredentialProvider()));
 
         LinkedHashMap<DispatcherUrl, DispatcherLookupExtendedParams.DispatcherLookupExtended> lookupExtendedMap = new LinkedHashMap<>();
 
@@ -42,7 +46,7 @@ class TestRoundRobinForDispatcher {
         lookup1.restUsername = "username";
         lookup1.restPassword = "password";
         DispatcherLookupExtendedParams.DispatcherLookupExtended lle1 = new DispatcherLookupExtendedParams.DispatcherLookupExtended(
-                url1, lookup1, DispatcherSchedule.createDispatcherSchedule(null));
+                url1, lookup1, DispatcherSchedule.createDispatcherSchedule(null), credentials::authorizationHeader);
         lle1.dispatcherLookup.url = url1.url;
         lookupExtendedMap.put( url1, lle1);
 
@@ -51,7 +55,7 @@ class TestRoundRobinForDispatcher {
         lookup2.restUsername = "username";
         lookup2.restPassword = "password";
         DispatcherLookupExtendedParams.DispatcherLookupExtended lle2 = new DispatcherLookupExtendedParams.DispatcherLookupExtended(
-                url2, lookup2, DispatcherSchedule.createDispatcherSchedule(null));
+                url2, lookup2, DispatcherSchedule.createDispatcherSchedule(null), credentials::authorizationHeader);
         lle2.dispatcherLookup.url = url2.url;
         lookupExtendedMap.put( url2, lle2);
 

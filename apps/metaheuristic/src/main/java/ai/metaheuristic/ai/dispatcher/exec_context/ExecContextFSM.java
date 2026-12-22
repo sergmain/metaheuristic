@@ -21,6 +21,7 @@ import ai.metaheuristic.ai.dispatcher.beans.TaskImpl;
 import ai.metaheuristic.ai.dispatcher.data.ExecContextData;
 import ai.metaheuristic.ai.dispatcher.event.EventPublisherService;
 import ai.metaheuristic.ai.dispatcher.event.events.CheckTaskCanBeFinishedTxEvent;
+import ai.metaheuristic.ai.dispatcher.event.events.InternalFunctionQueueCleanByExecContextIdTxEvent;
 import ai.metaheuristic.ai.dispatcher.event.events.RegisterFunctionCodesForStartedExecContextTxEvent;
 import ai.metaheuristic.ai.dispatcher.event.events.UpdateExecContextStatusEvent;
 import ai.metaheuristic.ai.dispatcher.signal_bus.ScopeRef;
@@ -98,6 +99,12 @@ public class ExecContextFSM {
         if (execState== EnumsApi.ExecContextState.STARTED) {
             eventPublisherService.publishRegisterFunctionCodesForStartedExecContextTxEvent(
                 new RegisterFunctionCodesForStartedExecContextTxEvent(execContextId));
+        }
+        else if (execState== EnumsApi.ExecContextState.STOPPED) {
+            // the Tasks of a stopped ExecContext, waiting in the internal-function queue, are taken out of it once this
+            // transaction has committed - TaskWithInternalContextEventService.handleInternalFunctionQueueCleanByExecContextIdEvent
+            eventPublisherService.publishInternalFunctionQueueCleanByExecContextIdTxEvent(
+                new InternalFunctionQueueCleanByExecContextIdTxEvent(execContextId));
         }
         return changeExecContextState(execState, execContextId, companyUniqueId);
     }

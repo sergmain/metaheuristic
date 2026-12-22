@@ -91,15 +91,6 @@ public class TestFindVariableInAllInternalContexts extends MhSharedItTest {
     }
 
     /**
-     * The lookup under test, in this class's transaction - the Variables a test creates are not committed, so
-     * VariableReadOnlyTxService (a new transaction) would not see them.
-     */
-    @org.jspecify.annotations.Nullable
-    private Variable findVariableInAllInternalContexts(String variable, String taskContextId, Long execContextId) {
-        return variableTxService.findVariableInAllInternalContextsAsVariableSearch(variable, taskContextId, execContextId).variable();
-    }
-
-    /**
      * Creates an ExecContextVariableState with VariableState entries, then creates
      * an ExecContext pointing to it. Returns the execContextId.
      */
@@ -151,7 +142,7 @@ public class TestFindVariableInAllInternalContexts extends MhSharedItTest {
         ExecContextApiData.ExecContextVariableStates info = new ExecContextApiData.ExecContextVariableStates();
         info.states.add(makeVariableState("1,2", created.id, currentVarName));
 
-        Variable found = findVariableInAllInternalContexts(currentVarName, "1,2,5", execContextId);
+        Variable found = variableTxService.findVariableInAllInternalContexts(currentVarName, "1,2,5", execContextId);
         assertNotNull(found, "Variable at '1,2' should be found when searching from '1,2,5'");
         assertEquals(created.id, found.id);
     }
@@ -170,7 +161,7 @@ public class TestFindVariableInAllInternalContexts extends MhSharedItTest {
         ExecContextApiData.ExecContextVariableStates info = new ExecContextApiData.ExecContextVariableStates();
         info.states.add(makeVariableState("1", created.id, currentVarName));
 
-        Variable found = findVariableInAllInternalContexts(currentVarName, "1,2,5", execContextId);
+        Variable found = variableTxService.findVariableInAllInternalContexts(currentVarName, "1,2,5", execContextId);
         assertNotNull(found, "Variable at '1' should be found when searching from '1,2,5'");
         assertEquals(created.id, found.id);
     }
@@ -188,7 +179,7 @@ public class TestFindVariableInAllInternalContexts extends MhSharedItTest {
         ExecContextApiData.ExecContextVariableStates info = new ExecContextApiData.ExecContextVariableStates();
         info.states.add(makeVariableState("1,2,5", created.id, currentVarName));
 
-        Variable found = findVariableInAllInternalContexts(currentVarName, "1,2,5", execContextId);
+        Variable found = variableTxService.findVariableInAllInternalContexts(currentVarName, "1,2,5", execContextId);
         assertNotNull(found, "Variable at '1,2,5' should be found when searching from '1,2,5'");
         assertEquals(created.id, found.id);
     }
@@ -212,7 +203,7 @@ public class TestFindVariableInAllInternalContexts extends MhSharedItTest {
         ExecContextApiData.ExecContextVariableStates info = new ExecContextApiData.ExecContextVariableStates();
         info.states.add(makeVariableState("1,2#1", created.id, currentVarName));
 
-        Variable found = findVariableInAllInternalContexts(currentVarName, "1,2,5", execContextId);
+        Variable found = variableTxService.findVariableInAllInternalContexts(currentVarName, "1,2,5", execContextId);
         assertNotNull(found,
                 "Variable at '1,2#1' should be found when searching from '1,2,5'. " +
                 "Both share processContextId '1,2'.");
@@ -233,7 +224,7 @@ public class TestFindVariableInAllInternalContexts extends MhSharedItTest {
         ExecContextApiData.ExecContextVariableStates info = new ExecContextApiData.ExecContextVariableStates();
         info.states.add(makeVariableState("1,2#1", created.id, currentVarName));
 
-        Variable found = findVariableInAllInternalContexts(currentVarName, "1,2#1", execContextId);
+        Variable found = variableTxService.findVariableInAllInternalContexts(currentVarName, "1,2#1", execContextId);
         assertNotNull(found, "Variable at '1,2#1' should be found when searching from '1,2#1'");
         assertEquals(created.id, found.id);
     }
@@ -252,7 +243,7 @@ public class TestFindVariableInAllInternalContexts extends MhSharedItTest {
         ExecContextApiData.ExecContextVariableStates info = new ExecContextApiData.ExecContextVariableStates();
         info.states.add(makeVariableState("1", created.id, currentVarName));
 
-        Variable found = findVariableInAllInternalContexts(currentVarName, "1,2#1", execContextId);
+        Variable found = variableTxService.findVariableInAllInternalContexts(currentVarName, "1,2#1", execContextId);
         assertNotNull(found, "Variable at '1' should be found when searching from '1,2#1'");
         assertEquals(created.id, found.id);
     }
@@ -270,7 +261,7 @@ public class TestFindVariableInAllInternalContexts extends MhSharedItTest {
         ExecContextApiData.ExecContextVariableStates info = new ExecContextApiData.ExecContextVariableStates();
         info.states.add(makeVariableState("1,3", created.id, currentVarName));
 
-        Variable found = findVariableInAllInternalContexts(currentVarName, "1,2,5", execContextId);
+        Variable found = variableTxService.findVariableInAllInternalContexts(currentVarName, "1,2,5", execContextId);
         assertNull(found, "Variable at '1,3' should NOT be found when searching from '1,2,5'");
     }
 
@@ -289,7 +280,7 @@ public class TestFindVariableInAllInternalContexts extends MhSharedItTest {
         Variable created = createVariable("1", execContextId);
 
         // Search from context "1" — should find via DB fallback
-        Variable found = findVariableInAllInternalContexts(currentVarName, "1", execContextId);
+        Variable found = variableTxService.findVariableInAllInternalContexts(currentVarName, "1", execContextId);
         assertNotNull(found,
                 "Top-level variable at '1' with no VariableState entry should be found via DB fallback");
         assertEquals(created.id, found.id);
@@ -306,7 +297,7 @@ public class TestFindVariableInAllInternalContexts extends MhSharedItTest {
 
         // Search from "1,2#1" — walk goes "1,2#1" -> "1" -> null
         // At "1", the in-memory lookup finds nothing, but DB fallback should find it
-        Variable found = findVariableInAllInternalContexts(currentVarName, "1,2#1", execContextId);
+        Variable found = variableTxService.findVariableInAllInternalContexts(currentVarName, "1,2#1", execContextId);
         assertNotNull(found,
                 "Top-level variable at '1' should be found from '1,2#1' via DB fallback");
         assertEquals(created.id, found.id);
@@ -323,7 +314,7 @@ public class TestFindVariableInAllInternalContexts extends MhSharedItTest {
         Variable created = createVariable("1", execContextId);
 
         // Search from "1,2,5" — walk: "1,2,5" -> "1,2" -> "1" -> null
-        Variable found = findVariableInAllInternalContexts(currentVarName, "1,2,5", execContextId);
+        Variable found = variableTxService.findVariableInAllInternalContexts(currentVarName, "1,2,5", execContextId);
         assertNotNull(found,
                 "Top-level variable at '1' should be found from '1,2,5' via DB fallback at walk step '1'");
         assertEquals(created.id, found.id);
@@ -341,7 +332,7 @@ public class TestFindVariableInAllInternalContexts extends MhSharedItTest {
         Long execContextId = setupExecContext(List.of());
         Variable created = createVariable("1,2#1", execContextId);
 
-        Variable found = findVariableInAllInternalContexts(currentVarName, "1,2,5", execContextId);
+        Variable found = variableTxService.findVariableInAllInternalContexts(currentVarName, "1,2,5", execContextId);
         assertNotNull(found,
                 "Variable at '1,2#1' should be found from '1,2,5' even when ExecContextVariableState is empty, " +
                 "via full DB fallback with LIKE query for #-suffixed siblings");
@@ -367,7 +358,7 @@ public class TestFindVariableInAllInternalContexts extends MhSharedItTest {
                 1L, 0L, 0L, "1", "some-process", "some-function",
                 null, List.of(unrelatedVi)));
 
-        Variable found = findVariableInAllInternalContexts(currentVarName, "1,2,5", execContextId);
+        Variable found = variableTxService.findVariableInAllInternalContexts(currentVarName, "1,2,5", execContextId);
         assertNotNull(found,
                 "Variable at '1,2#1' should be found from '1,2,5' via DB fallback " +
                 "when VariableState doesn't contain the relevant entry");
@@ -388,7 +379,7 @@ public class TestFindVariableInAllInternalContexts extends MhSharedItTest {
                 1L, 0L, 0L, "1", "some-process", "some-function",
                 null, List.of(unrelatedVi)));
 
-        Variable found = findVariableInAllInternalContexts(currentVarName, "1,2,5,6,7,10", execContextId);
+        Variable found = variableTxService.findVariableInAllInternalContexts(currentVarName, "1,2,5,6,7,10", execContextId);
         assertNotNull(found,
                 "Variable at '1,2,5,6,7|0#1' should be found from '1,2,5,6,7,10' via DB fallback " +
                 "when VariableState doesn't contain the relevant entry");
@@ -428,7 +419,7 @@ public class TestFindVariableInAllInternalContexts extends MhSharedItTest {
         info.states.add(makeVariableState("1,2,5,6,7|1|0|0#2", varBranch2.id, currentVarName));
 
         // Search from #2's context — should get varBranch2, but due to bug gets varBranch1
-        Variable found = findVariableInAllInternalContexts(
+        Variable found = variableTxService.findVariableInAllInternalContexts(
                 currentVarName, "1,2,5,6,7|1|0|0#2", execContextId);
 
         assertNotNull(found);
@@ -456,7 +447,7 @@ public class TestFindVariableInAllInternalContexts extends MhSharedItTest {
         ExecContextApiData.ExecContextVariableStates info = new ExecContextApiData.ExecContextVariableStates();
         info.states.add(makeVariableState("1,2,5,6,7|0#1", created.id, currentVarName));
 
-        Variable found = findVariableInAllInternalContexts(currentVarName, "1,2,5,6,7,10", execContextId);
+        Variable found = variableTxService.findVariableInAllInternalContexts(currentVarName, "1,2,5,6,7,10", execContextId);
         assertNotNull(found,
                 "Variable at '1,2,5,6,7|0#1' should be found from '1,2,5,6,7,10' via in-memory ExecContextVariableState. " +
                 "processContextId '1,2,5,6,7' matches for both.");
@@ -506,7 +497,7 @@ public class TestFindVariableInAllInternalContexts extends MhSharedItTest {
         Variable varAtBranch0 = createAndRegisterVariable("1,2#0", execContextId);
 
         // Search from a context under branch #1
-        Variable found = findVariableInAllInternalContexts(
+        Variable found = variableTxService.findVariableInAllInternalContexts(
                 currentVarName, "1,2,5|1#0", execContextId);
 
         assertNull(found,
@@ -525,7 +516,7 @@ public class TestFindVariableInAllInternalContexts extends MhSharedItTest {
         Long execContextId = setupExecContext(List.of());
         Variable created = createAndRegisterVariable("1,2#1", execContextId);
 
-        Variable found = findVariableInAllInternalContexts(
+        Variable found = variableTxService.findVariableInAllInternalContexts(
                 currentVarName, "1,2,5,6,7|1|0|0#2", execContextId);
 
         assertNotNull(found,
@@ -545,7 +536,7 @@ public class TestFindVariableInAllInternalContexts extends MhSharedItTest {
         Long execContextId = setupExecContext(List.of());
         Variable created = createAndRegisterVariable("1", execContextId);
 
-        Variable found = findVariableInAllInternalContexts(
+        Variable found = variableTxService.findVariableInAllInternalContexts(
                 currentVarName, "1,2,5,6,7|1|0|0#2", execContextId);
 
         assertNotNull(found,
@@ -570,7 +561,7 @@ public class TestFindVariableInAllInternalContexts extends MhSharedItTest {
         Variable varAtInstance0 = createAndRegisterVariable("1,2,5|1#0", execContextId);
 
         // Search from a context under instance #1 at the same intermediate level
-        Variable found = findVariableInAllInternalContexts(
+        Variable found = variableTxService.findVariableInAllInternalContexts(
                 currentVarName, "1,2,5,6|1|1#0", execContextId);
 
         assertNull(found,
@@ -595,7 +586,7 @@ public class TestFindVariableInAllInternalContexts extends MhSharedItTest {
         Variable varFromBranch1 = createAndRegisterVariable("1,2,5,6,7|1|0|0#1", execContextId);
 
         // Search from a context with same processCtxId but different ancestor chain
-        Variable found = findVariableInAllInternalContexts(
+        Variable found = variableTxService.findVariableInAllInternalContexts(
                 currentVarName, "1,2,5,6,7|2|0|0#1", execContextId);
 
         assertNull(found,
@@ -639,7 +630,7 @@ public class TestFindVariableInAllInternalContexts extends MhSharedItTest {
         info2.states.add(makeVariableState("1,2#2", var2.id, currentVarName));
 
         // Search from deep child of branch #1
-        Variable found = findVariableInAllInternalContexts(
+        Variable found = variableTxService.findVariableInAllInternalContexts(
                 currentVarName, "1,2,5|1#0", execContextId);
 
         assertNotNull(found,
@@ -677,7 +668,7 @@ public class TestFindVariableInAllInternalContexts extends MhSharedItTest {
         // nearer: in DB ONLY, NOT registered (the injected graft-bind 'depth' at the line root)
         Variable nearerVar = createVariable("1,2#1", execContextId);
 
-        Variable found = findVariableInAllInternalContexts(
+        Variable found = variableTxService.findVariableInAllInternalContexts(
                 currentVarName, "1,2,5|1#0", execContextId);
 
         assertNotNull(found);

@@ -120,4 +120,10 @@ public class EventPublisherService {
         TxUtils.checkTxExists();
         eventPublisher.publishEvent(event);
     }
+
+    public void publishInternalFunctionQueueCleanByExecContextIdTxEvent(InternalFunctionQueueCleanByExecContextIdTxEvent event) {
+        TxUtils.checkTxExists();
+        // it will land at ai.metaheuristic.ai.dispatcher.event.EventsBoundedToTx.handleInternalFunctionQueueCleanByExecContextIdTxEvent
+        eventPublisher.publishEvent(event);
+    }
 }

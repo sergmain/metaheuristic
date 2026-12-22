@@ -62,7 +62,7 @@ public class AssetController {
     public DispatcherData.DispatcherContextInfo contextInfo(
             @SuppressWarnings("unused") @PathVariable("random-part") String randomPart
     ) {
-        return new DispatcherData.DispatcherContextInfo(globals.dispatcher.chunkSize.toBytes(), Consts.PROCESSOR_COMM_VERSION);
+        return serverService.contextInfo();
     }
 
     @GetMapping(value="/function/{random-part}", produces = MediaType.APPLICATION_OCTET_STREAM_VALUE)

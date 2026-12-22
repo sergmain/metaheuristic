@@ -31,11 +31,9 @@ import java.time.Duration;
 import ai.metaheuristic.ai.dispatcher.repositories.CacheProcessRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.ExecContextRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
-import ai.metaheuristic.ai.dispatcher.task.TaskTxService;
 import ai.metaheuristic.ai.dispatcher.task.TaskCheckCachingService;
 import ai.metaheuristic.ai.dispatcher.task.TaskCheckCachingTxService;
 import ai.metaheuristic.ai.dispatcher.task.TaskSyncService;
-import ai.metaheuristic.ai.utils.TxUtils;
 import ai.metaheuristic.ai.yaml.communication.processor.ProcessorCommParamsYaml;
 import ai.metaheuristic.api.EnumsApi;
 import ai.metaheuristic.api.data.OperationStatusRest;
@@ -81,7 +79,6 @@ public class ExecContextTopLevelService implements ShutdownInterface {
     private final ExecContextFSM execContextFSM;
     private final ExecContextCache execContextCache;
     private final TaskRepository taskRepository;
-    private final TaskTxService taskTxService;
     private final ExecContextReconciliationTopLevelService execContextReconciliationTopLevelService;
     private final DispatcherParamsTopLevelService dispatcherParamsTopLevelService;
     private final TaskCheckCachingService taskCheckCachingTopLevelService;
@@ -275,9 +272,7 @@ public class ExecContextTopLevelService implements ShutdownInterface {
 
     @Nullable
     private Long storeExecResult(ProcessorCommParamsYaml.ReportTaskProcessingResult.SimpleTaskExecResult result) {
-        TxUtils.checkTxNotExists();
-
-        TaskImpl task = taskTxService.findByIdReadOnly(result.taskId);
+        TaskImpl task = taskRepository.findByIdReadOnly(result.taskId);
         if (task == null) {
             log.warn("210.150 Reporting about non-existed task #{}", result.taskId);
             return result.taskId;
@@ -368,7 +363,7 @@ public class ExecContextTopLevelService implements ShutdownInterface {
             return new ExecContextApiData.TaskExecInfo(sourceCodeId, execContextId, taskId, EnumsApi.TaskExecState.ERROR, S.f("ExecContext #%s wasn't found", execContextId));
         }
 
-        TaskImpl task = taskTxService.findByIdReadOnly(taskId);
+        TaskImpl task = taskRepository.findByIdReadOnly(taskId);
         if (task == null) {
             log.warn("210.360 Reporting about non-existed task #{}", taskId);
             return new ExecContextApiData.TaskExecInfo(sourceCodeId, execContextId, taskId, EnumsApi.TaskExecState.ERROR, S.f("Task #%s wasn't found", taskId));
@@ -382,7 +377,7 @@ public class ExecContextTopLevelService implements ShutdownInterface {
     }
 
     public OperationStatusRest resetCache(Long taskId, UserContext context) {
-        TaskImpl task = taskTxService.findByIdReadOnly(taskId);
+        TaskImpl task = taskRepository.findByIdReadOnly(taskId);
         if (task == null) {
             String es = S.f("210.420 Task #%s wasn't found", taskId);
             log.warn(es);

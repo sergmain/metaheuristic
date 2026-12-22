@@ -19,6 +19,7 @@ package ai.metaheuristic.ai.profiles;
 import ai.metaheuristic.ai.Consts;
 import ai.metaheuristic.ai.Globals;
 import ai.metaheuristic.ai.MhComplexTestConfig;
+import ai.metaheuristic.ai.processor.DispatcherRequestorHolderService;
 import ai.metaheuristic.ai.spi.MhSpi;
 import ai.metaheuristic.api.ConstsApi;
 import ch.qos.logback.classic.LoggerContext;
@@ -76,6 +77,27 @@ public class TestProcessorProfile {
     }
 
     @Autowired private Globals globals;
+    @Autowired private DispatcherRequestorHolderService dispatcherRequestorHolderService;
+
+    /**
+     * Schedulers and ProcessorEventBusService read dispatcherRequestorMap straight off the injected bean. When Spring
+     * proxies the class (an @Async method on it makes it do so) the injected bean is the proxy, whose own copy of the
+     * field is never initialized.
+     */
+    /**
+     * plan 081, Phase 14 - a Processor launched without the Dispatcher and without a comm profile gets comm-remote.
+     */
+    @Test
+    public void test_commRemoteDerived() {
+        assertTrue(globals.activeProfilesSet.contains(Consts.COMM_REMOTE_PROFILE), "" + globals.activeProfilesSet);
+        assertFalse(globals.activeProfilesSet.contains(Consts.COMM_JVM_PROFILE), "" + globals.activeProfilesSet);
+    }
+
+    @Test
+    public void test_dispatcherRequestorMap_readableThroughInjectedBean() {
+        assertNotNull(dispatcherRequestorHolderService.dispatcherRequestorMap);
+        assertFalse(dispatcherRequestorHolderService.dispatcherRequestorMap.isEmpty());
+    }
 
     @Test
     public void simpleTest() {

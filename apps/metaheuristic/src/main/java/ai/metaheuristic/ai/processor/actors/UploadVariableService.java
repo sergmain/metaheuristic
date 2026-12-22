@@ -23,11 +23,16 @@ import ai.metaheuristic.ai.processor.CurrentExecState;
 import ai.metaheuristic.ai.processor.ProcessorTaskService;
 import ai.metaheuristic.ai.processor.net.HttpClientExecutor;
 import ai.metaheuristic.ai.processor.tasks.UploadVariableTask;
+import ai.metaheuristic.ai.sec.DispatcherCredentialService;
 import ai.metaheuristic.ai.utils.HttpUtils;
 import ai.metaheuristic.ai.utils.RestUtils;
 import ai.metaheuristic.ai.yaml.processor_task.ProcessorCoreTask;
 import ai.metaheuristic.api.EnumsApi;
 import ai.metaheuristic.commons.CommonConsts;
+import ai.metaheuristic.commons.comm.CommResult;
+import ai.metaheuristic.commons.comm.CommStatus;
+import ai.metaheuristic.commons.comm.UploadOutcome;
+import ai.metaheuristic.commons.comm.VariableTransfer;
 import ai.metaheuristic.commons.yaml.task.TaskParamsYaml;
 import ai.metaheuristic.commons.yaml.task.TaskParamsYamlUtils;
 import tools.jackson.databind.ObjectMapper;
@@ -71,33 +76,21 @@ import java.util.List;
 import java.util.Random;
 import java.util.concurrent.locks.ReentrantLock;
 
+/**
+ * <p>Error code prefix: {@code 01.311.} (unique to this class).
+ */
 @Service
 @Slf4j
 @Profile("processor")
 @RequiredArgsConstructor(onConstructor_={@Autowired})
 public class UploadVariableService extends AbstractTaskQueue<UploadVariableTask> implements QueueProcessor {
 
-    private static final ObjectMapper mapper;
     private final CurrentExecState currentExecState;
-
-    static {
-        mapper = JsonMapper.builder()
-                .configure(SerializationFeature.FAIL_ON_EMPTY_BEANS, false)
-                .build();
-    }
 
     private final Globals globals;
     private final ProcessorTaskService processorTaskService;
-    private static final Random R = new Random();
-
-    private static UploadResult fromJson(String json) {
-        try {
-            UploadResult result = mapper.readValue(json, UploadResult.class);
-            return result;
-        } catch (JacksonException e) {
-            throw new RuntimeException("311.010 error", e);
-        }
-    }
+    // plan 081: the transport of Variable data - auth, multipart, http status codes are VariableTransfer's
+    private final VariableTransfer variableTransfer;
 
     // key - variableId, value -stub value
     private final HashMap<Long, Boolean> variableIds = new HashMap<>();
@@ -173,9 +166,16 @@ public class UploadVariableService extends AbstractTaskQueue<UploadVariableTask>
                     }
                     Enums.UploadVariableStatus status = null;
                     try {
-                        final Executor executor = HttpClientExecutor.getExecutor(task.getDispatcherUrl().url, task.dispatcher.restUsername, task.dispatcher.restPassword);
-
-                        final Boolean readyForUploading = isVariableReadyForUploading(task.getDispatcherUrl().url, task.variableId, executor);
+                        final String dispatcherUrl = task.getDispatcherUrl().url;
+                        CommResult<String> variableStatus;
+                        try {
+                            variableStatus = variableTransfer.variableStatus(dispatcherUrl, task.variableId);
+                        }
+                        catch (Throwable th) {
+                            log.error("Error", th);
+                            variableStatus = CommResult.unreachable(th);
+                        }
+                        final Boolean readyForUploading = isVariableReadyForUploading(variableStatus);
                         if (readyForUploading == null) {
                             log.info("variable #{} in task #{} doesn't exist at dispatcher", task.variableId, task.taskId);
                             processorTaskService.setVariableUploadedAndCompleted(task.core, task.taskId, finalTask.variableId);
@@ -187,85 +187,32 @@ public class UploadVariableService extends AbstractTaskQueue<UploadVariableTask>
                             return;
                         }
 
-                        final String uploadRestUrl = task.getDispatcherUrl().url + CommonConsts.REST_V1_URL + Consts.UPLOAD_REST_URL;
-                        String randonPart = "/" + R.nextInt(100_000, 1_000_000) + '-' + task.core.processorId + '-' + task.taskId;
-                        final String uri = uploadRestUrl + randonPart;
-
-                        final MultipartEntityBuilder builder = MultipartEntityBuilder.create()
-                            .setMode(HttpMultipartMode.EXTENDED)
-                            .setCharset(StandardCharsets.UTF_8)
-                            .addTextBody("processorId", "" + task.core.processorId)
-                            .addTextBody("taskId", Long.toString(task.taskId))
-                            .addTextBody("variableId", Long.toString(task.variableId))
-                            .addTextBody("nullified", String.valueOf(task.nullified));
-
-                        if (!task.nullified) {
-                            if (task.file == null) {
+                        final CommResult<UploadOutcome> uploadResult;
+                        if (task.nullified) {
+                            uploadResult = variableTransfer.uploadNull(dispatcherUrl, task.taskId, task.variableId);
+                        }
+                        else {
+                            final java.nio.file.Path file = task.file;
+                            if (file == null) {
                                 // TODO 2020-11-26 in case that ai.metaheuristic.ai.processor.tasks.UploadVariableTask.file is @Nullable
                                 //  what is the problem with this state? Should we handle this state in more sophisticated way?
                                 throw new IllegalStateException("311.043 (task.file==null)");
                             }
-                            log.info("variable #{} has length {}", task.variableId, Files.size(task.file));
-                            builder.addBinaryBody("file", task.file.toFile(), ContentType.APPLICATION_OCTET_STREAM, task.file.getFileName().toString());
+                            uploadResult = variableTransfer.upload(dispatcherUrl, task.taskId, task.variableId, file);
                         }
-                        HttpEntity entity = builder.build();
 
-                        Request request = Request.post(uri)
-                            .connectTimeout(Timeout.ofSeconds(5))
-                            .responseTimeout(Timeout.ofSeconds(60))
-//                        .socketTimeout(20000)
-                            .body(entity);
-
-                        log.info("Start uploading a variable to rest-server, {}", randonPart);
-                        Response response;
-                        long mills = System.currentTimeMillis();
-                        try {
-                            response = executor.execute(request);
-                        } finally {
-                            log.info("executor.execute() took {} mills", System.currentTimeMillis() - mills);
-                        }
-                        String json = response.returnContent().asString(StandardCharsets.UTF_8);
-                        UploadResult result = fromJson(json);
-                        log.info("Server response: {}", result);
-
-                        if (result.status != Enums.UploadVariableStatus.OK) {
-                            log.error("311.050 Error uploading file, server's error : " + result.error);
-                        }
-                        status = result.status;
-
-                    } catch (HttpResponseException e) {
-                        if (e.getStatusCode() == 401) {
-                            log.error("311.055 Error uploading variable to server, code: 401, error: {}", e.getMessage());
-                        } else if (e.getStatusCode() == 500) {
-                            log.error("311.056 Server error, code: 500, error: {}", e.getMessage());
-                        } else {
-                            String s;
-                            if (task.file != null) {
-                                try {
-                                    s = Long.toString(Files.size(task.file));
-                                } catch (IOException ex) {
-                                    s = "IOException, size is unknown";
-                                }
+                        final UploadOutcome outcome = uploadResult.value();
+                        if (uploadResult.status()==CommStatus.OK && outcome!=null) {
+                            final Enums.UploadVariableStatus resultStatus = Enums.UploadVariableStatus.valueOf(outcome.status());
+                            if (resultStatus != Enums.UploadVariableStatus.OK) {
+                                log.error("01.311.050 Error uploading file, server's error : " + outcome.error());
                             }
-                            else {
-                                s = "file is null";
-                            }
-                            log.error("311.060 Error uploading variable to server, code: " + e.getStatusCode() + ", " +
-                                "size: " + s, e);
+                            status = resultStatus;
                         }
-                    } catch (ConnectException e) {
-                        log.error("311.073 ConnectException, {}", e.toString());
-                    } catch (NoHttpResponseException e) {
-                        log.error("311.075 org.apache.http.NoHttpResponseException, {}", e.toString());
-                    } catch (ConnectTimeoutException e) {
-                        log.warn("311.076 org.apache.http.conn.ConnectTimeoutException, {}", e.toString());
-                    } catch (SocketTimeoutException e) {
-                        log.error("311.070 SocketTimeoutException, {}", e.toString());
-                    } catch (java.net.UnknownHostException e) {
-                        log.warn("311.077 java.net.UnknownHostException, {}", e.toString());
-                    }
-                    catch (IOException e) {
-                        log.error("311.080 IOException", e);
+                        else {
+                            logUploadError(task, uploadResult);
+                        }
+
                     } catch (Throwable th) {
                         log.error("311.090 Throwable", th);
                     }
@@ -313,60 +260,57 @@ public class UploadVariableService extends AbstractTaskQueue<UploadVariableTask>
         }
     }
 
+    /**
+     * @return true - the Variable isn't inited yet, or its status couldn't be read: let's try to upload it anyway;
+     *      false - the Variable is already inited; null - the Variable doesn't exist at the Dispatcher
+     */
     @Nullable
-    private static Boolean isVariableReadyForUploading(String dispatcherUrl, Long variableId, Executor executor) {
-        final String variableStatusRestUrl = dispatcherUrl + CommonConsts.REST_V1_URL + Consts.VARIABLE_STATUS_REST_URL;
-
-        try {
-            final URI build = new URIBuilder(variableStatusRestUrl).setCharset(StandardCharsets.UTF_8).build();
-            final Request request = Request.post(build)
-                    .bodyForm(Form.form().add("variableId", variableId.toString()).build(), StandardCharsets.UTF_8)
-                    .connectTimeout(Timeout.ofSeconds(5));
-                    //.socketTimeout(20000);
-
-            RestUtils.addHeaders(request);
-            Response response = executor.execute(request);
-
-            final HttpResponse httpResponse = response.returnResponse();
-            if (!(httpResponse instanceof ClassicHttpResponse classicHttpResponse)) {
-                throw new IllegalStateException("(!(httpResponse instanceof ClassicHttpResponse classicHttpResponse))");
-            }
-            final int statusCode = classicHttpResponse.getCode();
-            if (statusCode!=200) {
-                ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                final HttpEntity entity = classicHttpResponse.getEntity();
-                if (entity != null) {
-                    entity.writeTo(baos);
-                }
-
-                log.error("Server response:\n{}", baos.toString());
-                // let's try to upload variable anyway
-                return true;
-            }
-            final HttpEntity entity = classicHttpResponse.getEntity();
-            if (entity != null) {
-                String value;
-                try (final InputStream content = entity.getContent()) {
-                    value = IOUtils.toString(content, StandardCharsets.UTF_8);
-                }
-                // right now uri /variable-status returns value of 'inited' field
-
-                return switch (value) {
-                    case "false" -> true;
-                    case "true" -> false;
-                    default -> null;
-                };
-            }
-            else {
-                return true;
-            }        }
-        catch (UnknownHostException | HttpHostConnectException | SocketTimeoutException th) {
-            log.error("Error: {}", th.getMessage());
+    static Boolean isVariableReadyForUploading(CommResult<String> variableStatus) {
+        if (variableStatus.status()!=CommStatus.OK) {
+            // let's try to upload variable anyway
             return true;
         }
-        catch (Throwable th) {
-            log.error("Error", th);
+        final String value = variableStatus.value();
+        if (value==null) {
             return true;
+        }
+        // right now uri /variable-status returns value of 'inited' field
+        return switch (value) {
+            case "false" -> true;
+            case "true" -> false;
+            default -> null;
+        };
+    }
+
+    private static void logUploadError(UploadVariableTask task, CommResult<UploadOutcome> uploadResult) {
+        switch (uploadResult.status()) {
+            case UNAUTHORIZED -> log.error("01.311.055 Error uploading variable to server, code: 401");
+            case SERVER_ERROR -> log.error("01.311.056 Server error, code: 500");
+            case UNREACHABLE -> {
+                final String detail = uploadResult.detail()==null ? "" : uploadResult.detail();
+                switch (detail) {
+                    case "java.net.ConnectException", "org.apache.hc.client5.http.HttpHostConnectException" -> log.error("01.311.073 ConnectException, {}", detail);
+                    case "org.apache.hc.core5.http.NoHttpResponseException" -> log.error("01.311.075 org.apache.http.NoHttpResponseException, {}", detail);
+                    case "org.apache.hc.client5.http.ConnectTimeoutException" -> log.warn("01.311.076 org.apache.http.conn.ConnectTimeoutException, {}", detail);
+                    case "java.net.SocketTimeoutException" -> log.error("01.311.070 SocketTimeoutException, {}", detail);
+                    case "java.net.UnknownHostException" -> log.warn("01.311.077 java.net.UnknownHostException, {}", detail);
+                    default -> log.error("01.311.080 IOException, {}", detail);
+                }
+            }
+            default -> {
+                String s;
+                if (task.file != null) {
+                    try {
+                        s = Long.toString(Files.size(task.file));
+                    } catch (IOException ex) {
+                        s = "IOException, size is unknown";
+                    }
+                }
+                else {
+                    s = "file is null";
+                }
+                log.error("01.311.060 Error uploading variable to server, status: {}, detail: {}, size: {}", uploadResult.status(), uploadResult.detail(), s);
+            }
         }
     }
 

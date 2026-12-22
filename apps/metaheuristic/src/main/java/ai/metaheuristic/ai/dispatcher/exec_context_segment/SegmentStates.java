@@ -231,6 +231,30 @@ public final class SegmentStates {
     }
 
     /**
+     * 076-ANALYSIS-SEGMENT-READS § 4.2: every Task from which one of {@code taskIds} is reachable, over line lookups - the
+     * union of {@link #ancestors(Adjacency, long)} of each, over all lines (the walk follows
+     * {@link #parentsOf(Function, Function, long)}, which equals {@link Adjacency#parentsOf}). It asks only for the lines
+     * on the way up - a Task's line, the line of that line's fork, and so on to the root - and, for a join on that way, the
+     * lines resolving into it.
+     *
+     * @param lineOf          the line holding a Task
+     * @param linesForkedFrom the lines whose fork is a Task
+     */
+    public static Set<Long> ancestors(Function<Long, SegmentData.Line> lineOf,
+                                      Function<Long, List<SegmentData.Line>> linesForkedFrom, Collection<Long> taskIds) {
+        final Set<Long> seen = new TreeSet<>();
+        final Deque<Long> queue = new ArrayDeque<>();
+        taskIds.forEach(id -> queue.addAll(parentsOf(lineOf, linesForkedFrom, id)));
+        while (!queue.isEmpty()) {
+            final long p = queue.poll();
+            if (seen.add(p)) {
+                queue.addAll(parentsOf(lineOf, linesForkedFrom, p));
+            }
+        }
+        return seen;
+    }
+
+    /**
      * The direct children of a Task over line lookups, as storage loads lines on demand (Phase 10): its chain
      * successor, the heads of the lines it forks, and - for the tail of a non-root line - the line's derived join.
      * Equal to {@link Adjacency#childrenOf} over all lines.

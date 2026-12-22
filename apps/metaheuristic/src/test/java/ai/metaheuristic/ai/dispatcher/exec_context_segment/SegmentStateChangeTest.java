@@ -65,6 +65,8 @@ public class SegmentStateChangeTest extends PreparingSourceCode {
     @Autowired private PreparingSourceCodeInitService preparingSourceCodeInitService;
     @Autowired private ExecContextBaselineSupport support;
     @Autowired private SegmentInvariantAsserts invariants;
+    // 076 Phases 5 - 6: a segment's states and entries are read from its part records
+    @Autowired private ExecContextSegmentPartTxService partTxService;
     @Autowired private ExecContextGraftService execContextGraftService;
     @Autowired private ExecContextGraftTxService graftTxService;
     @Autowired private ExecContextSegmentLineCtxService lineCtxService;
@@ -72,6 +74,8 @@ public class SegmentStateChangeTest extends PreparingSourceCode {
     @Autowired private ExecContextSegmentVariableStateTxService segmentVariableStateTxService;
     @Autowired private ExecContextSegmentRepository segmentRepository;
     @Autowired private ExecContextJoinRepository joinRepository;
+    // 076 Phase 7: the lock set of each transaction of the test (locked)
+    @Autowired private ExecContextSegmentReadService segmentReadService;
 
     @Override
     public SourceCodeUriAndLang getSourceCodeAndLang() {
@@ -83,6 +87,10 @@ public class SegmentStateChangeTest extends PreparingSourceCode {
                 preparingSourceCodeInitService.beforePreparingSourceCode(SegmentFixtureShapes.S1.mhsc(), EnumsApi.SourceCodeLang.mhsc);
         final ExecContextImpl ec = support.createAndStart(data, SegmentFixtureShapes.S1.items());
         setExecContextForTest(ec);
+        // 076 Phase 9 (fixture): the scheduler's initTaskVariables moves the root's first Task INIT -> NONE on its own
+        // thread after the start - a write of the root's task-state record that could land between a test's VERSION
+        // snapshots and be counted as the operation's (observed: root ts v4 -> v5, Task INIT -> NONE). Settle first.
+        support.settle(ec.id);
         return ec;
     }
 
@@ -100,9 +108,14 @@ public class SegmentStateChangeTest extends PreparingSourceCode {
                 .collect(Collectors.toMap(s -> s.lineCtxId, s -> s, (a, b) -> a, TreeMap::new));
     }
 
-    private static Map<String, Integer> versions(Map<String, ExecContextSegment> segments) {
+    // 076 Phases 4 - 6: a segment is written when its row or one of its part records is; VERSIONs only grow, so their sum
+    // moves exactly when one of them does. The part VERSIONs are read now, so call this right after loading {@code segments}.
+    private Map<String, Integer> versions(Map<String, ExecContextSegment> segments) {
         final Map<String, Integer> m = new TreeMap<>();
-        segments.forEach((ctx, s) -> m.put(ctx, s.version));
+        segments.forEach((ctx, s) -> {
+            final ExecContextSegmentPartTxService.Parts p = partTxService.parts(s.id);
+            m.put(ctx, s.version + p.graph().version + p.taskState().version + p.variableState().version);
+        });
         return m;
     }
 
@@ -118,22 +131,31 @@ public class SegmentStateChangeTest extends PreparingSourceCode {
         final ExecContextGraftService.GraftSetup gs = execContextGraftService.graftSetup(ecId, splitterId, new ExecContextGraftService.GroupRef("line"));
         final ExecContextSegmentLineCtxService.AllocatedLine line = lineCtxService.allocateOutOfBand(ecId, gs.lineBaseCtxId());
         final List<Long> created = new ArrayList<>();
-        graftTxService.createGroupTasksTx(gs.sec(), gs.ecd(), splitterId, line.lineCtxId(), gs.rootProcessCode(), List.of(),
-                new ArrayList<>(), created, ExecContextSegmentTxService.SegmentStart.own(line.segmentId()), true);
+        locked(ecId, () -> graftTxService.createGroupTasksTx(gs.sec(), gs.ecd(), splitterId, line.lineCtxId(), gs.rootProcessCode(), List.of(),
+                new ArrayList<>(), created, ExecContextSegmentTxService.SegmentStart.own(line.segmentId()), true));
         assertEquals(2, created.size(), "the line is lineHead -> lineTail");
         return new LiveLine(line.lineCtxId(), created.get(0), created.get(1));
     }
 
     private ExecContextOperationStatusWithTaskList change(Long ecId, Long taskId, String ctx, EnumsApi.TaskExecState state) {
-        return segmentStateTxService.updateTaskExecStates(ecId, List.of(new TaskData.TaskWithStateAndTaskContextId(taskId, state, ctx)));
+        return SegmentLocks.withLocks(segmentReadService.partRecordIdsOfExecContext(ecId, SegmentLocks.PARTS_ALL),
+                () -> segmentStateTxService.updateTaskExecStates(ecId, List.of(new TaskData.TaskWithStateAndTaskContextId(taskId, state, ctx))));
+    }
+
+    /**
+     * 076 Phase 7: one transaction under every part record of the ExecContext's segments, as they are before it - the
+     * lock set a writer takes (SegmentLocks); the test is single-threaded, so the widest set costs nothing.
+     */
+    private void locked(Long ecId, Runnable tx) {
+        SegmentLocks.withLocksVoid(segmentReadService.partRecordIdsOfExecContext(ecId, SegmentLocks.PARTS_ALL), tx);
     }
 
     private ExecContextJoin joinOf(Long ecId, Long joinTaskId) {
         return Objects.requireNonNull(joinRepository.findByExecContextIdAndJoinTaskId(ecId, joinTaskId), "join record of #" + joinTaskId);
     }
 
-    private static EnumsApi.TaskExecState stateIn(ExecContextSegment s, Long taskId) {
-        return s.getExecContextSegmentParams().states.getOrDefault(taskId, EnumsApi.TaskExecState.NONE);
+    private EnumsApi.TaskExecState stateIn(ExecContextSegment s, Long taskId) {
+        return partTxService.content(s).taskState().states.getOrDefault(taskId, EnumsApi.TaskExecState.NONE);
     }
 
     @Test
@@ -237,7 +259,7 @@ public class SegmentStateChangeTest extends PreparingSourceCode {
         entry.inputs = new ArrayList<>(List.of(info(inputId, "in")));
         entry.outputs = new ArrayList<>(List.of(info(outputId, "out")));
         Map<String, Integer> before = versions(segmentsByCtx(ec.id));
-        segmentVariableStateTxService.registerCreatedTasks(ec.id, List.of(entry));
+        locked(ec.id, () -> segmentVariableStateTxService.registerCreatedTasks(ec.id, List.of(entry)));
         assertEquals(Set.of(line.ctx()), written(before, versions(segmentsByCtx(ec.id))), "the entry lands in the Task's segment only");
         ExecContextApiData.VariableState stored = entryOf(ec.id, line);
         assertEquals(List.of(inputId), stored.inputs.stream().map(v -> v.id).toList());
@@ -246,7 +268,7 @@ public class SegmentStateChangeTest extends PreparingSourceCode {
 
         // the Task's output uploaded
         before = versions(segmentsByCtx(ec.id));
-        segmentVariableStateTxService.registerVariableStates(ec.id, List.of(new VariableUploadedEvent(ec.id, line.head(), outputId, true)));
+        locked(ec.id, () -> segmentVariableStateTxService.registerVariableStates(ec.id, List.of(new VariableUploadedEvent(ec.id, line.head(), outputId, true))));
         assertEquals(Set.of(line.ctx()), written(before, versions(segmentsByCtx(ec.id))), "an upload writes the producer's segment only");
         stored = entryOf(ec.id, line);
         assertTrue(stored.outputs.getFirst().inited, "the output is inited");
@@ -255,8 +277,8 @@ public class SegmentStateChangeTest extends PreparingSourceCode {
 
         // the Task's input variables initialized
         before = versions(segmentsByCtx(ec.id));
-        segmentVariableStateTxService.updateInputVariableStates(ec.id,
-                List.of(new InputVariablesInitedEvent(ec.id, line.head(), List.of(new InputVariablesInitedEvent.InputVariableState(inputId, false)))));
+        locked(ec.id, () -> segmentVariableStateTxService.updateInputVariableStates(ec.id,
+                List.of(new InputVariablesInitedEvent(ec.id, line.head(), List.of(new InputVariablesInitedEvent.InputVariableState(inputId, false))))));
         assertEquals(Set.of(line.ctx()), written(before, versions(segmentsByCtx(ec.id))), "input flags write the Task's segment only");
         stored = entryOf(ec.id, line);
         assertTrue(stored.inputs.getFirst().inited, "the input is inited");
@@ -270,8 +292,8 @@ public class SegmentStateChangeTest extends PreparingSourceCode {
         again.process = "lineHead";
         again.inputs = new ArrayList<>();
         again.outputs = new ArrayList<>(List.of(info(outputId + 1, "out2")));
-        segmentVariableStateTxService.registerCreatedTasks(ec.id, List.of(again));
-        final List<ExecContextApiData.VariableState> all = segmentsByCtx(ec.id).get(line.ctx()).getExecContextSegmentParams().variableStates;
+        locked(ec.id, () -> segmentVariableStateTxService.registerCreatedTasks(ec.id, List.of(again)));
+        final List<ExecContextApiData.VariableState> all = partTxService.content(segmentsByCtx(ec.id).get(line.ctx())).variableState().variableStates;
         assertEquals(1, all.size(), "one entry per Task");
         assertEquals(List.of(outputId + 1), all.getFirst().outputs.stream().map(v -> v.id).toList());
 
@@ -279,7 +301,7 @@ public class SegmentStateChangeTest extends PreparingSourceCode {
     }
 
     private ExecContextApiData.VariableState entryOf(Long ecId, LiveLine line) {
-        return segmentsByCtx(ecId).get(line.ctx()).getExecContextSegmentParams().variableStates.stream()
+        return partTxService.content(segmentsByCtx(ecId).get(line.ctx())).variableState().variableStates.stream()
                 .filter(v -> line.head().equals(v.taskId)).findFirst().orElseThrow();
     }
 }

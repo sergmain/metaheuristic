@@ -1,0 +1,16 @@
+// One external Function, simple-app on env java-25. Its Task downloads the input Variable, downloads the Function
+// and its config, and uploads the output Variable - the whole Processor-Dispatcher exchange, whichever comm profile
+// (comm-remote or comm-jvm) the Processor runs with.
+// Launched with POST /rest/v1/dispatcher/source-code/exec-context-with-variables-add-commit and a value for sourceText.
+source "mh-simple-app-1.0" {
+
+    variables {
+        <- sourceText
+    }
+
+    simple-app := mh.simple-app-1.1 {
+        <- sourceText
+        -> processed-file: ext=".txt"
+        timeout 300
+    }
+}

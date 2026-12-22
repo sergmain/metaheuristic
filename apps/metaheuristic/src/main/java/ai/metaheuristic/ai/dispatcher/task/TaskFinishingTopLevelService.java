@@ -54,7 +54,6 @@ import java.util.function.BiConsumer;
 public class TaskFinishingTopLevelService {
 
     private final TaskRepository taskRepository;
-    private final TaskTxService taskTxService;
     private final TaskFinishingTxService taskFinishingTxService;
     private final ExecContextCache execContextCache;
     private final ApplicationEventPublisher eventPublisher;
@@ -66,7 +65,7 @@ public class TaskFinishingTopLevelService {
 
     private void checkTaskCanBeFinishedInternal(Long taskId, BiConsumer<Long, ExecContextParams> finishAndStoreVariableFunction) {
         TxUtils.checkTxNotExists();
-        TaskImpl task = taskTxService.findByIdReadOnly(taskId);
+        TaskImpl task = taskRepository.findByIdReadOnly(taskId);
         if (task == null) {
             log.warn("318.010 Reporting about non-existed task #{}", taskId);
             return;

@@ -31,8 +31,7 @@ import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextCreatorService;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextStatusService;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextSyncService;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextTaskResettingTopLevelService;
-import ai.metaheuristic.ai.dispatcher.exec_context_graph.ExecContextGraphSyncService;
-import ai.metaheuristic.ai.dispatcher.exec_context_task_state.ExecContextTaskStateSyncService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentLocks;
 import ai.metaheuristic.ai.dispatcher.repositories.ExecutionGateRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
 import ai.metaheuristic.ai.dispatcher.task.*;
@@ -93,6 +92,7 @@ public class ExecutionGateEndToEndTest extends PreparingSourceCode {
     private static final Long CORE_ID = 778_101L;
 
     @Autowired private TxSupportForTestingService txSupportForTestingService;
+    @Autowired private ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentReadService segmentReadService;
     @Autowired private TxTestingService txTestingService;
     @Autowired private ExecContextTaskResettingTopLevelService execContextTaskResettingTopLevelService;
     @Autowired private ExecutionGateService executionGateService;
@@ -155,14 +155,14 @@ public class ExecutionGateEndToEndTest extends PreparingSourceCode {
         final TaskParamsYaml tpy = taskParams(execContextId, functionCode);
         final TaskImpl task = txTestingService.create(execContextId, TaskParamsYamlUtils.UTILS.toString(tpy));
 
+        // 076 Phase 7: the graph and task-state records of every segment; was the ExecContext-keyed graph and task-state locks
         ExecContextSyncService.getWithSyncVoid(execContextId, () ->
-                ExecContextGraphSyncService.getWithSyncVoid(getExecContextForTest().id, () ->
-                        ExecContextTaskStateSyncService.getWithSyncVoid(getExecContextForTest().id, () -> {
+                SegmentLocks.withLocksVoid(segmentReadService.partRecordIdsOfExecContext(getExecContextForTest().id, SegmentLocks.PARTS_GRAPH_AND_TASK_STATE), () -> {
                             final OperationStatusRest osr = txSupportForTestingService.addTasksToGraphWithTx(
                                     execContextId, List.of(),
                                     List.of(new TaskApiData.TaskWithContext(task.id, CommonConsts.TOP_LEVEL_CONTEXT_ID)));
                             assertEquals(EnumsApi.OperationStatus.OK, osr.status);
-                        })));
+                        }));
 
         assertNull(executionGateService.blockedUntil(EnumsApi.GateScope.function, functionCode),
                 "setup failed: nothing may be blocked before the Task fails");
@@ -245,14 +245,14 @@ public class ExecutionGateEndToEndTest extends PreparingSourceCode {
         tpy.task.function.api = new TaskParamsYaml.Api(keyCode);
         final TaskImpl task = txTestingService.create(execContextId, TaskParamsYamlUtils.UTILS.toString(tpy));
 
+        // 076 Phase 7: the graph and task-state records of every segment; was the ExecContext-keyed graph and task-state locks
         ExecContextSyncService.getWithSyncVoid(execContextId, () ->
-                ExecContextGraphSyncService.getWithSyncVoid(getExecContextForTest().id, () ->
-                        ExecContextTaskStateSyncService.getWithSyncVoid(getExecContextForTest().id, () -> {
+                SegmentLocks.withLocksVoid(segmentReadService.partRecordIdsOfExecContext(getExecContextForTest().id, SegmentLocks.PARTS_GRAPH_AND_TASK_STATE), () -> {
                             final OperationStatusRest osr = txSupportForTestingService.addTasksToGraphWithTx(
                                     execContextId, List.of(),
                                     List.of(new TaskApiData.TaskWithContext(task.id, CommonConsts.TOP_LEVEL_CONTEXT_ID)));
                             assertEquals(EnumsApi.OperationStatus.OK, osr.status);
-                        })));
+                        }));
 
         assertNull(executionGateService.blockedUntil(EnumsApi.GateScope.api, apiKey),
                 "setup failed: nothing may be blocked before the Task fails");
@@ -309,14 +309,14 @@ public class ExecutionGateEndToEndTest extends PreparingSourceCode {
         tpy.task.triesAfterError = 0;
         final TaskImpl task = txTestingService.create(execContextId, TaskParamsYamlUtils.UTILS.toString(tpy));
 
+        // 076 Phase 7: the graph and task-state records of every segment; was the ExecContext-keyed graph and task-state locks
         ExecContextSyncService.getWithSyncVoid(execContextId, () ->
-                ExecContextGraphSyncService.getWithSyncVoid(getExecContextForTest().id, () ->
-                        ExecContextTaskStateSyncService.getWithSyncVoid(getExecContextForTest().id, () -> {
+                SegmentLocks.withLocksVoid(segmentReadService.partRecordIdsOfExecContext(getExecContextForTest().id, SegmentLocks.PARTS_GRAPH_AND_TASK_STATE), () -> {
                             final OperationStatusRest osr = txSupportForTestingService.addTasksToGraphWithTx(
                                     execContextId, List.of(),
                                     List.of(new TaskApiData.TaskWithContext(task.id, CommonConsts.TOP_LEVEL_CONTEXT_ID)));
                             assertEquals(EnumsApi.OperationStatus.OK, osr.status);
-                        })));
+                        }));
 
         TaskSyncService.getWithSyncVoid(task.id, () -> taskFinishingTxService.finishWithErrorWithTx(
                 task.id, "API response status: 429\nsome-api call failed with status 429; body={\"error\":\"too many requests\"}"));

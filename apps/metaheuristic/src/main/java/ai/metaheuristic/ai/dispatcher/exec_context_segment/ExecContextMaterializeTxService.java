@@ -28,7 +28,11 @@ import ai.metaheuristic.ai.dispatcher.repositories.VariableRepository;
 import ai.metaheuristic.ai.dispatcher.task.TaskSyncService;
 import ai.metaheuristic.ai.dispatcher.task.TaskTxService;
 import ai.metaheuristic.ai.utils.TxUtils;
+import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentGraphParams;
+import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentGraphParamsUtils;
 import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentParams;
+import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentTaskStateParamsUtils;
+import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentVariableStateParamsUtils;
 import ai.metaheuristic.api.EnumsApi;
 import ai.metaheuristic.api.data.exec_context.ExecContextApiData;
 import ai.metaheuristic.commons.yaml.task.TaskParamsYaml;
@@ -59,6 +63,10 @@ import java.util.*;
  *
  * <p>The caller holds the ExecContext's write lock and runs in a transaction.
  *
+ * <p>076-EXEC-CONTEXT-SEGMENT-SPLIT-PLAN, Phases 4 - 6: a segment's content is read from its part records
+ * ({@link SegmentContent}); a materialization writes each part record - graph (with its structure hash), task state,
+ * variable state - and the segment record (fork, tries) only when that record changed.
+ *
  * <p>Error code prefix: {@code 01.965.} (unique to this class).
  */
 @Service
@@ -72,6 +80,9 @@ public class ExecContextMaterializeTxService {
     private final VariableRepository variableRepository;
     private final ExecContextSegmentRepository segmentRepository;
     private final ExecContextJoinRepository joinRepository;
+    private final ExecContextSegmentPartTxService partTxService;
+    // 076 Phase 7: the segment owning a renamed join Task, for its task-state lock
+    private final ExecContextSegmentTxService segmentTxService;
 
     /** What became real: reference Task id -> real Task id, owner's output Variable id -> this ExecContext's copy. */
     public record Materialized(Map<Long, Long> taskIdMap, Map<Long, Long> variableIdMap) {
@@ -111,15 +122,15 @@ public class ExecContextMaterializeTxService {
         final Set<Long> refs = new TreeSet<>();
         final Map<Long, ExecContextApiData.VariableState> entryOf = new HashMap<>();
         for (ExecContextSegment s : segments) {
-            final ExecContextSegmentParams p = s.getExecContextSegmentParams();
-            for (ExecContextSegmentParams.Line line : p.lines) {
-                for (ExecContextSegmentParams.Vertex v : line.tasks) {
+            // 076 Phases 4, 6: the lines of the segment's graph record, the entries of its variable-state record
+            for (ExecContextSegmentGraphParams.Line line : partTxService.graph(s.id).getExecContextSegmentGraphParams().lines) {
+                for (ExecContextSegmentGraphParams.Vertex v : line.tasks) {
                     if (v.ref && candidates.contains(v.taskId)) {
                         refs.add(v.taskId);
                     }
                 }
             }
-            for (ExecContextApiData.VariableState e : p.variableStates) {
+            for (ExecContextApiData.VariableState e : partTxService.variableState(s.id).getExecContextSegmentVariableStateParams().variableStates) {
                 if (e.taskId != null) {
                     entryOf.putIfAbsent(e.taskId, e);
                 }
@@ -132,7 +143,7 @@ public class ExecContextMaterializeTxService {
         // the owners' records
         final Map<Long, TaskImpl> owners = new LinkedHashMap<>();
         for (Long id : refs) {
-            final TaskImpl t = taskRepository.findById(id).orElse(null);
+            final TaskImpl t = taskRepository.findByIdReadOnly(id);
             if (t == null) {
                 throw new IllegalStateException("01.965.020 reference Task #" + id + " of ExecContext #" + execContextId + " has no record");
             }
@@ -173,19 +184,72 @@ public class ExecContextMaterializeTxService {
             e.getValue().updateParams(tpy);
         }
 
+        // 076 Phase 7: every record the materialization writes, checked at once before the first write, so one retry adds
+        // them all - the changed parts of the changed segments (a segment's tries are guarded by its task-state record,
+        // 2.3.13) and the task-state record of the segment owning each join whose record is renamed (2.1.11)
+        final Map<ai.metaheuristic.ai.spi.ExecContextSegmentSpi.Part, Set<Long>> needed = new EnumMap<>(ai.metaheuristic.ai.spi.ExecContextSegmentSpi.Part.class);
+        for (ExecContextSegment s : segments) {
+            final ExecContextSegmentPartTxService.Parts parts = partTxService.parts(s.id);
+            final SegmentContent nc = SegmentClone.materialized(partTxService.content(s), taskIdMap, variableIdMap, execContextId);
+            final Long fork = s.forkTaskId == null ? null : SegmentClone.remapped(s.forkTaskId, taskIdMap);
+            final ExecContextSegmentParams sp = new ExecContextSegmentParams();
+            sp.triesWasMade.putAll(nc.triesWasMade());
+            final boolean segmentChanged = !Objects.equals(fork, s.forkTaskId)
+                    || !ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentParamsUtils.BASE_UTILS.toString(sp).equals(s.getParams());
+            if (segmentChanged || !ExecContextSegmentGraphParamsUtils.BASE_UTILS.toString(nc.graph()).equals(parts.graph().getParams())) {
+                needed.computeIfAbsent(ai.metaheuristic.ai.spi.ExecContextSegmentSpi.Part.GRAPH, p -> new TreeSet<>()).add(parts.graph().id);
+            }
+            if (segmentChanged || !ExecContextSegmentTaskStateParamsUtils.BASE_UTILS.toString(nc.taskState()).equals(parts.taskState().getParams())) {
+                needed.computeIfAbsent(ai.metaheuristic.ai.spi.ExecContextSegmentSpi.Part.TASK_STATE, p -> new TreeSet<>()).add(parts.taskState().id);
+            }
+            if (!ExecContextSegmentVariableStateParamsUtils.BASE_UTILS.toString(nc.variableState()).equals(parts.variableState().getParams())) {
+                needed.computeIfAbsent(ai.metaheuristic.ai.spi.ExecContextSegmentSpi.Part.VARIABLE_STATE, p -> new TreeSet<>()).add(parts.variableState().id);
+            }
+        }
+        for (Long joinId : joinRepository.findIdsByExecContextId(execContextId)) {
+            final ExecContextJoin j = joinRepository.findById(joinId).orElse(null);
+            if (j != null && taskIdMap.containsKey(j.joinTaskId)) {
+                final String joinCtx = created.get(j.joinTaskId).getTaskParamsYaml().task.taskContextId;
+                final ExecContextSegment owner = segmentTxService.findSegmentOfCtx(execContextId, joinCtx);
+                if (owner != null) {
+                    needed.computeIfAbsent(ai.metaheuristic.ai.spi.ExecContextSegmentSpi.Part.TASK_STATE, p -> new TreeSet<>()).add(partTxService.taskState(owner.id).id);
+                }
+            }
+        }
+        SegmentLocks.checkLocked(needed);
+
         // the segments
         int segmentsWritten = 0;
         for (ExecContextSegment s : segments) {
-            final ExecContextSegmentParams np = SegmentClone.materialized(s.getExecContextSegmentParams(), taskIdMap, variableIdMap, execContextId);
+            // 076 Phases 4 - 6: the content across the part records; each record is written only when it changed
+            final ExecContextSegmentPartTxService.Parts parts = partTxService.parts(s.id);
+            final SegmentContent nc = SegmentClone.materialized(partTxService.content(s), taskIdMap, variableIdMap, execContextId);
             final Long fork = s.forkTaskId == null ? null : SegmentClone.remapped(s.forkTaskId, taskIdMap);
-            final String before = s.getParams();
-            s.updateParams(np);
-            if (before.equals(s.getParams()) && Objects.equals(fork, s.forkTaskId)) {
+            final ExecContextSegmentParams sp = new ExecContextSegmentParams();
+            sp.triesWasMade.putAll(nc.triesWasMade());
+            final boolean segmentChanged = !Objects.equals(fork, s.forkTaskId)
+                    || !ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentParamsUtils.BASE_UTILS.toString(sp).equals(s.getParams());
+            final boolean graphChanged = segmentChanged
+                    || !ExecContextSegmentGraphParamsUtils.BASE_UTILS.toString(nc.graph()).equals(parts.graph().getParams());
+            final boolean taskStateChanged = !ExecContextSegmentTaskStateParamsUtils.BASE_UTILS.toString(nc.taskState()).equals(parts.taskState().getParams());
+            final boolean variableStateChanged = !ExecContextSegmentVariableStateParamsUtils.BASE_UTILS.toString(nc.variableState()).equals(parts.variableState().getParams());
+            if (!segmentChanged && !graphChanged && !taskStateChanged && !variableStateChanged) {
                 continue;
             }
-            s.forkTaskId = fork;
-            s.structureHash = SegmentStructureHash.structureHash(SegmentParamsConverter.segment(s.lineCtxId, s.forkTaskId, np));
-            segmentRepository.save(s);
+            if (segmentChanged) {
+                s.forkTaskId = fork;
+                s.updateParams(sp);
+                segmentRepository.save(s);
+            }
+            if (graphChanged) {
+                partTxService.saveGraph(s, parts.graph(), nc.graph());
+            }
+            if (taskStateChanged) {
+                partTxService.saveTaskState(parts.taskState(), nc.taskState());
+            }
+            if (variableStateChanged) {
+                partTxService.saveVariableState(parts.variableState(), nc.variableState());
+            }
             segmentsWritten++;
         }
 
@@ -233,9 +297,10 @@ public class ExecContextMaterializeTxService {
         final Set<Long> refIds = new HashSet<>();
         final List<ExecContextApiData.VariableState> entries = new ArrayList<>();
         for (ExecContextSegment s : segments(execContextId)) {
-            final ExecContextSegmentParams p = s.getExecContextSegmentParams();
-            p.lines.forEach(line -> line.tasks.stream().filter(v -> v.ref).forEach(v -> refIds.add(v.taskId)));
-            entries.addAll(p.variableStates);
+            // 076 Phases 4, 6: the lines of the graph record, the entries of the variable-state record
+            partTxService.graph(s.id).getExecContextSegmentGraphParams().lines
+                    .forEach(line -> line.tasks.stream().filter(v -> v.ref).forEach(v -> refIds.add(v.taskId)));
+            entries.addAll(partTxService.variableState(s.id).getExecContextSegmentVariableStateParams().variableStates);
         }
         Long ownerTaskId = null;
         for (ExecContextApiData.VariableState e : entries) {

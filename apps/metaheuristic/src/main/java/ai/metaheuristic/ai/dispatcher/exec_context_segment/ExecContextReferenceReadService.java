@@ -17,16 +17,21 @@
 package ai.metaheuristic.ai.dispatcher.exec_context_segment;
 
 import ai.metaheuristic.ai.dispatcher.beans.ExecContextSegment;
+import ai.metaheuristic.ai.dispatcher.beans.ExecContextSegmentGraph;
+import ai.metaheuristic.ai.dispatcher.beans.ExecContextSegmentVariableState;
 import ai.metaheuristic.ai.dispatcher.beans.Variable;
+import ai.metaheuristic.ai.dispatcher.repositories.ExecContextSegmentGraphRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.ExecContextSegmentRepository;
+import ai.metaheuristic.ai.dispatcher.repositories.ExecContextSegmentVariableStateRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.VariableRepository;
-import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentParams;
+import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentGraphParams;
 import ai.metaheuristic.api.data.exec_context.ExecContextApiData;
 import ai.metaheuristic.commons.utils.ContextUtils;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Profile;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 
 import java.util.*;
@@ -43,6 +48,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * ({@link #markHasReferences}) right after its segments are written; becoming real never adds one, so a cached answer
  * stays true or turns stale-true (costing a read, never a wrong answer).
  *
+ * <p>076-EXEC-CONTEXT-SEGMENT-SPLIT-PLAN, Phases 4, 6: reference entries are read from the graph records, variable-state
+ * entries from the variable-state records.
+ *
  * <p>Error code prefix: {@code 01.966.} (unique to this class).
  */
 @Service
@@ -52,6 +60,9 @@ public class ExecContextReferenceReadService {
 
     private final ExecContextSegmentRepository segmentRepository;
     private final VariableRepository variableRepository;
+    private final ExecContextSegmentGraphRepository graphRepository;
+    private final ExecContextSegmentVariableStateRepository variableStateRepository;
+    private final ExecContextSegmentPartTxService partTxService;
 
     private final Map<Long, Boolean> hasReferences = new ConcurrentHashMap<>();
 
@@ -79,9 +90,9 @@ public class ExecContextReferenceReadService {
             return Set.of();
         }
         final Set<Long> ids = new HashSet<>();
-        for (ExecContextSegment s : segmentRepository.findAllById(segmentRepository.findIdsByExecContextId(execContextId))) {
-            for (ExecContextSegmentParams.Line line : s.getExecContextSegmentParams().lines) {
-                for (ExecContextSegmentParams.Vertex v : line.tasks) {
+        for (ExecContextSegmentGraph g : graphs(execContextId)) {
+            for (ExecContextSegmentGraphParams.Line line : g.getExecContextSegmentGraphParams().lines) {
+                for (ExecContextSegmentGraphParams.Vertex v : line.tasks) {
                     if (v.ref) {
                         ids.add(v.taskId);
                     }
@@ -92,9 +103,9 @@ public class ExecContextReferenceReadService {
     }
 
     private boolean scan(Long execContextId) {
-        for (ExecContextSegment s : segmentRepository.findAllById(segmentRepository.findIdsByExecContextId(execContextId))) {
-            for (ExecContextSegmentParams.Line line : s.getExecContextSegmentParams().lines) {
-                for (ExecContextSegmentParams.Vertex v : line.tasks) {
+        for (ExecContextSegmentGraph g : graphs(execContextId)) {
+            for (ExecContextSegmentGraphParams.Line line : g.getExecContextSegmentGraphParams().lines) {
+                for (ExecContextSegmentGraphParams.Vertex v : line.tasks) {
                     if (v.ref) {
                         return true;
                     }
@@ -102,6 +113,11 @@ public class ExecContextReferenceReadService {
             }
         }
         return false;
+    }
+
+    /** 076 Phase 4: every graph record of the ExecContext. */
+    private Iterable<ExecContextSegmentGraph> graphs(Long execContextId) {
+        return graphRepository.findAllById(graphRepository.findIdsPageByExecContextId(Pageable.unpaged(), execContextId));
     }
 
     /**
@@ -120,7 +136,8 @@ public class ExecContextReferenceReadService {
             return null;
         }
         final Set<Long> ids = new LinkedHashSet<>();
-        for (ExecContextApiData.VariableState e : s.getExecContextSegmentParams().variableStates) {
+        // 076 Phase 6: from the segment's variable-state record
+        for (ExecContextApiData.VariableState e : partTxService.variableState(s.id).getExecContextSegmentVariableStateParams().variableStates) {
             if (taskContextId.equals(e.taskContextId)) {
                 addIds(e.outputs, name, ids);
                 addIds(e.inputs, name, ids);
@@ -155,8 +172,10 @@ public class ExecContextReferenceReadService {
             return List.of();
         }
         final Set<Long> ids = new LinkedHashSet<>();
-        for (ExecContextSegment s : segmentRepository.findAllById(segmentRepository.findIdsByExecContextId(execContextId))) {
-            for (ExecContextApiData.VariableState e : s.getExecContextSegmentParams().variableStates) {
+        // 076 Phase 6: every variable-state record of the ExecContext
+        for (ExecContextSegmentVariableState vs : variableStateRepository.findAllById(
+                variableStateRepository.findIdsPageByExecContextId(Pageable.unpaged(), execContextId))) {
+            for (ExecContextApiData.VariableState e : vs.getExecContextSegmentVariableStateParams().variableStates) {
                 addIds(e.outputs, named, ids);
                 addIds(e.inputs, named, ids);
             }

@@ -30,8 +30,7 @@ import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextCache;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextCreatorService;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextCreatorTopLevelService;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextSyncService;
-import ai.metaheuristic.ai.dispatcher.exec_context_graph.ExecContextGraphSyncService;
-import ai.metaheuristic.ai.dispatcher.exec_context_task_state.ExecContextTaskStateSyncService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentLocks;
 import ai.metaheuristic.ai.dispatcher.repositories.BatchRepository;
 import ai.metaheuristic.ai.dispatcher.source_code.SourceCodeCache;
 import ai.metaheuristic.ai.dispatcher.source_code.SourceCodeSelectorService;
@@ -349,10 +348,13 @@ public class BatchTopLevelService {
                 variableTxService.createInitializedTx(is, file.getSize(), variable.name, originFilename, creationResult.execContext.id, CommonConsts.TOP_LEVEL_CONTEXT_ID, EnumsApi.VariableType.zip);
             }
             final BatchData.UploadingStatus uploadingStatus;
+            // 076 Phase 7: graph and task state of the new ExecContext's root segment, created by an earlier transaction;
+            // any other record the production writes comes through the retry (SegmentLocks). Was:
+            // ExecContextGraphSyncService.getWithSync(ecId, ()-> ExecContextTaskStateSyncService.getWithSync(ecId, ()-> ...))
             uploadingStatus = ExecContextSyncService.getWithSync(creationResult.execContext.id, ()->
-                    ExecContextGraphSyncService.getWithSync(creationResult.execContext.id, ()->
-                            ExecContextTaskStateSyncService.getWithSync(creationResult.execContext.id, ()->
-                                    batchTxService.createBatchForFile(sc, creationResult.execContext.id, userContext))));
+                    SegmentLocks.withLocks(segmentReadService.partRecordIdsOfCtx(creationResult.execContext.id,
+                                    CommonConsts.TOP_LEVEL_CONTEXT_ID, SegmentLocks.PARTS_GRAPH_AND_TASK_STATE), ()->
+                                    batchTxService.createBatchForFile(sc, creationResult.execContext.id, userContext)));
 
             verifyGraph = segmentReadService.verifyGraph(creationResult.execContext.id);
             if (!verifyGraph) {

@@ -30,6 +30,7 @@ import ai.metaheuristic.ai.dispatcher.repositories.VariableRepository;
 import ai.metaheuristic.ai.preparing.PreparingData;
 import ai.metaheuristic.ai.preparing.PreparingSourceCode;
 import ai.metaheuristic.ai.preparing.PreparingSourceCodeInitService;
+import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentGraphParams;
 import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentParams;
 import ai.metaheuristic.api.EnumsApi;
 import ai.metaheuristic.api.data.exec_context.ExecContextApiData;
@@ -136,6 +137,8 @@ public class ExecContextCloneByReferenceTest extends PreparingSourceCode {
     @Autowired private ExecContextAnchorService anchorService;
     @Autowired private ExecContextRepository execContextRepository;
     @Autowired private ExecContextSegmentRepository segmentRepository;
+    // 076 Phases 4 - 6: a segment's content is read from its part records
+    @Autowired private ExecContextSegmentPartTxService partTxService;
     @Autowired private ExecContextJoinRepository joinRepository;
     @Autowired private ExecContextSegmentReadService segmentReadService;
     @Autowired private TaskRepository taskRepository;
@@ -169,7 +172,12 @@ public class ExecContextCloneByReferenceTest extends PreparingSourceCode {
 
     private Map<String, String> rawParamsByCtx(Long ecId) {
         final Map<String, String> m = new TreeMap<>();
-        segmentsByCtx(ecId).forEach((ctx, s) -> m.put(ctx, s.getParams() + "|fork=" + s.forkTaskId + "|hash=" + s.structureHash));
+        // 076 Phases 4 - 6: and the segment's part records
+        segmentsByCtx(ecId).forEach((ctx, s) -> {
+            final ExecContextSegmentPartTxService.Parts p = partTxService.parts(s.id);
+            m.put(ctx, s.getParams() + "|fork=" + s.forkTaskId + "|hash=" + p.graph().structureHash + "|graph=" + p.graph().getParams()
+                    + "|taskState=" + p.taskState().getParams() + "|variableState=" + p.variableState().getParams());
+        });
         return m;
     }
 
@@ -198,13 +206,13 @@ public class ExecContextCloneByReferenceTest extends PreparingSourceCode {
     }
 
     /** The lines of {@code p} with every Task entry marked {@code ref} - what a copy by reference must hold. */
-    private static List<ExecContextSegmentParams.Line> asReferences(ExecContextSegmentParams p) {
-        final List<ExecContextSegmentParams.Line> out = new ArrayList<>();
-        for (ExecContextSegmentParams.Line line : p.lines) {
-            final ExecContextSegmentParams.Line l = new ExecContextSegmentParams.Line(line.ctx, line.forkTaskId);
-            l.registered = line.registered;
-            for (ExecContextSegmentParams.Vertex v : line.tasks) {
-                l.tasks.add(new ExecContextSegmentParams.Vertex(v.taskId, v.tag, true, v.anchor));
+    // 076 Phase 4: the lines of a graph record; the registration is task state and is compared on its own
+    private static List<ExecContextSegmentGraphParams.Line> asReferences(SegmentContent p) {
+        final List<ExecContextSegmentGraphParams.Line> out = new ArrayList<>();
+        for (ExecContextSegmentGraphParams.Line line : p.graph().lines) {
+            final ExecContextSegmentGraphParams.Line l = new ExecContextSegmentGraphParams.Line(line.ctx, line.forkTaskId);
+            for (ExecContextSegmentGraphParams.Vertex v : line.tasks) {
+                l.tasks.add(new ExecContextSegmentGraphParams.Vertex(v.taskId, v.tag, true, v.anchor));
             }
             out.add(l);
         }
@@ -232,8 +240,8 @@ public class ExecContextCloneByReferenceTest extends PreparingSourceCode {
     private Map<ExecContextAnchor, Long> anchoredEntries(Long ecId) {
         final Map<ExecContextAnchor, Long> out = new LinkedHashMap<>();
         for (ExecContextSegment s : segmentsByCtx(ecId).values()) {
-            for (ExecContextSegmentParams.Line line : s.getExecContextSegmentParams().lines) {
-                for (ExecContextSegmentParams.Vertex v : line.tasks) {
+            for (ExecContextSegmentGraphParams.Line line : partTxService.graph(s.id).getExecContextSegmentGraphParams().lines) {
+                for (ExecContextSegmentGraphParams.Vertex v : line.tasks) {
                     if (v.anchor != null) {
                         out.put(new ExecContextAnchor(line.ctx, v.anchor), v.taskId);
                     }
@@ -323,13 +331,14 @@ public class ExecContextCloneByReferenceTest extends PreparingSourceCode {
             final ExecContextSegment c = copy.get(ctx);
             assertEquals(copyId, c.execContextId);
             assertEquals(s.forkTaskId, c.forkTaskId, ctx + ": the fork is the source's Task");
-            assertEquals(s.structureHash, c.structureHash, ctx + ": the structure hash ignores ref - equal to the source's");
-            final ExecContextSegmentParams sp = s.getExecContextSegmentParams();
-            final ExecContextSegmentParams cp = c.getExecContextSegmentParams();
-            assertEquals(asReferences(sp), cp.lines, ctx + ": the source's lines, every Task entry a reference");
-            assertEquals(sp.states, cp.states, ctx + ": the states of the source's Tasks");
-            assertEquals(sp.triesWasMade, cp.triesWasMade, ctx + ": the tries of the source's Tasks");
-            assertEquals(entriesDescribed(sp.variableStates, itemsToCopy), entriesDescribed(cp.variableStates, Map.of()),
+            assertEquals(partTxService.graph(s.id).structureHash, partTxService.graph(c.id).structureHash, ctx + ": the structure hash ignores ref - equal to the source's");
+            final SegmentContent sp = partTxService.content(s);
+            final SegmentContent cp = partTxService.content(c);
+            assertEquals(asReferences(sp), cp.graph().lines, ctx + ": the source's lines, every Task entry a reference");
+            assertEquals(sp.taskState().registeredLines, cp.taskState().registeredLines, ctx + ": the source's registered lines");
+            assertEquals(sp.taskState().states, cp.taskState().states, ctx + ": the states of the source's Tasks");
+            assertEquals(sp.triesWasMade(), cp.triesWasMade(), ctx + ": the tries of the source's Tasks");
+            assertEquals(entriesDescribed(sp.variableState().variableStates, itemsToCopy), entriesDescribed(cp.variableState().variableStates, Map.of()),
                     ctx + ": the owner's Task ids, ExecContext id and Variable ids, but the copy's 'items'");
         }
         assertEquals(sourceJoinsBefore, joinsDescribed(copyId), "the join records, under the source's join Tasks");
@@ -373,11 +382,11 @@ public class ExecContextCloneByReferenceTest extends PreparingSourceCode {
         assertEquals(source.keySet(), c2.keySet());
         final Map<Long, Long> itemsToCopy2 = Map.of(items.id, copy2Items.id);
         for (String ctx : source.keySet()) {
-            final ExecContextSegmentParams sp = source.get(ctx).getExecContextSegmentParams();
-            final ExecContextSegmentParams cp = c2.get(ctx).getExecContextSegmentParams();
-            assertEquals(asReferences(sp), cp.lines, ctx + ": still the original's Task ids, every entry a reference");
-            assertEquals(source.get(ctx).structureHash, c2.get(ctx).structureHash, ctx);
-            assertEquals(entriesDescribed(sp.variableStates, itemsToCopy2), entriesDescribed(cp.variableStates, Map.of()),
+            final SegmentContent sp = partTxService.content(source.get(ctx));
+            final SegmentContent cp = partTxService.content(c2.get(ctx));
+            assertEquals(asReferences(sp), cp.graph().lines, ctx + ": still the original's Task ids, every entry a reference");
+            assertEquals(partTxService.graph(source.get(ctx).id).structureHash, partTxService.graph(c2.get(ctx).id).structureHash, ctx);
+            assertEquals(entriesDescribed(sp.variableState().variableStates, itemsToCopy2), entriesDescribed(cp.variableState().variableStates, Map.of()),
                     ctx + ": the entries name the original owner's Tasks and ExecContext, and the second copy's 'items'");
         }
 

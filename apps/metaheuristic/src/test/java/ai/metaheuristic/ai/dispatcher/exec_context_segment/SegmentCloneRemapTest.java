@@ -16,7 +16,7 @@
 
 package ai.metaheuristic.ai.dispatcher.exec_context_segment;
 
-import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentParams;
+import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentGraphParams;
 import ai.metaheuristic.api.EnumsApi;
 import ai.metaheuristic.api.data.exec_context.ExecContextApiData;
 import org.junit.jupiter.api.Test;
@@ -30,6 +30,9 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * 041-EXEC-CONTEXT-SEGMENTS-PLAN Phase 13: {@link SegmentClone} - the segment params of a cloned ExecContext. Structures come
  * from the real DOT fixtures (S1 = ExecContext 325, S3 = a clone with two line bases); ids are shifted by a fixed offset.
+ *
+ * <p>076-EXEC-CONTEXT-SEGMENT-SPLIT-PLAN, Phases 4 - 6: a segment's content is a {@link SegmentContent} - lines in its
+ * graph params, states and registered lines in its task-state params, entries in its variable-state params, tries.
  */
 @Execution(ExecutionMode.CONCURRENT)
 public class SegmentCloneRemapTest {
@@ -57,6 +60,12 @@ public class SegmentCloneRemapTest {
                 l.tasks().stream().map(v -> new SegmentData.Vertex(v.taskId() + OFFSET, v.tag())).toList())).toList();
     }
 
+    /** 076 Phase 4: a segment content holding only the structure of {@code lines}. */
+    private static SegmentContent contentOf(List<SegmentData.Line> lines) {
+        return new SegmentContent(SegmentParamsConverter.graphParams(lines), new ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentTaskStateParams(),
+                new ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentVariableStateParams(), new HashMap<>());
+    }
+
     private static ExecContextApiData.VariableInfo info(Long id, boolean inited, boolean nullified) {
         final ExecContextApiData.VariableInfo v = new ExecContextApiData.VariableInfo(id, "v" + id, EnumsApi.VariableContext.local, ".x");
         v.inited = inited;
@@ -66,13 +75,13 @@ public class SegmentCloneRemapTest {
 
     private static void assertStructureShifted(SegmentFixtureShapes.DotShape shape) {
         final List<SegmentData.Line> lines = linesOf(shape);
-        final ExecContextSegmentParams remapped = SegmentClone.remap(SegmentParamsConverter.params(lines), shifted(lines), Map.of(), NEW_EC);
-        assertEquals(shiftedLines(lines), SegmentParamsConverter.lines(remapped),
+        final SegmentContent remapped = SegmentClone.remap(contentOf(lines), shifted(lines), Map.of(), NEW_EC);
+        assertEquals(shiftedLines(lines), SegmentParamsConverter.lines(remapped.graph()),
                 shape.id() + ": every Task id and fork shifted; ctx, order and tags kept");
         final SegmentData.Line root = lines.getFirst();
         assertEquals(
                 SegmentStructureHash.structureHash(new SegmentData.Segment(root.ctx(), null, shiftedLines(lines))),
-                SegmentStructureHash.structureHash(SegmentParamsConverter.segment(root.ctx(), null, remapped)),
+                SegmentStructureHash.structureHash(SegmentParamsConverter.segment(root.ctx(), null, remapped.graph())),
                 shape.id() + ": the hash of the remapped params is the hash of the shifted structure");
     }
 
@@ -83,23 +92,23 @@ public class SegmentCloneRemapTest {
     @Test
     public void test_terminalTagKept_S1() {
         final List<SegmentData.Line> lines = linesOf(SegmentFixtureShapes.DOT_S1);
-        final ExecContextSegmentParams remapped = SegmentClone.remap(SegmentParamsConverter.params(lines), shifted(lines), Map.of(), NEW_EC);
-        final List<Long> tagged = remapped.lines.stream().flatMap(l -> l.tasks.stream())
+        final SegmentContent remapped = SegmentClone.remap(contentOf(lines), shifted(lines), Map.of(), NEW_EC);
+        final List<Long> tagged = remapped.graph().lines.stream().flatMap(l -> l.tasks.stream())
                 .filter(v -> "terminal".equals(v.tag)).map(v -> v.taskId).toList();
         assertEquals(List.of(191554L + OFFSET), tagged, "the join keeps tag terminal under its new id");
     }
 
     @Test
     public void test_statesTriesRegisteredAndEntries() {
-        final ExecContextSegmentParams source = new ExecContextSegmentParams();
-        final ExecContextSegmentParams.Line line = new ExecContextSegmentParams.Line("1,2#1", 10L);
-        line.tasks.add(new ExecContextSegmentParams.Vertex(11L, null));
-        line.tasks.add(new ExecContextSegmentParams.Vertex(12L, "terminal"));
-        line.registered = true;
-        source.lines.add(line);
-        source.states.put(11L, EnumsApi.TaskExecState.OK);
-        source.states.put(12L, EnumsApi.TaskExecState.SKIPPED);
-        source.triesWasMade.put(11L, 2);
+        final SegmentContent source = SegmentContent.empty();
+        final ExecContextSegmentGraphParams.Line line = new ExecContextSegmentGraphParams.Line("1,2#1", 10L);
+        line.tasks.add(new ExecContextSegmentGraphParams.Vertex(11L, null));
+        line.tasks.add(new ExecContextSegmentGraphParams.Vertex(12L, "terminal"));
+        source.taskState().registeredLines.add("1,2#1");
+        source.graph().lines.add(line);
+        source.taskState().states.put(11L, EnumsApi.TaskExecState.OK);
+        source.taskState().states.put(12L, EnumsApi.TaskExecState.SKIPPED);
+        source.triesWasMade().put(11L, 2);
         final ExecContextApiData.VariableState e = new ExecContextApiData.VariableState();
         e.taskId = 11L;
         e.processorId = 5L;
@@ -109,20 +118,20 @@ public class SegmentCloneRemapTest {
         e.functionCode = "f";
         e.inputs = new ArrayList<>(List.of(info(100L, true, false)));
         e.outputs = new ArrayList<>(List.of(info(101L, true, true), info(102L, false, false)));
-        source.variableStates.add(e);
+        source.variableState().variableStates.add(e);
 
-        final ExecContextSegmentParams r = SegmentClone.remap(source,
+        final SegmentContent r = SegmentClone.remap(source,
                 Map.of(10L, 20L, 11L, 21L, 12L, 22L), Map.of(100L, 200L, 101L, 201L), NEW_EC);
 
-        final ExecContextSegmentParams.Line rl = r.lines.getFirst();
+        final ExecContextSegmentGraphParams.Line rl = r.graph().lines.getFirst();
         assertEquals("1,2#1", rl.ctx, "ctx kept");
         assertEquals(20L, rl.forkTaskId, "fork remapped");
-        assertTrue(rl.registered, "registered flag kept");
+        assertTrue(r.taskState().registeredLines.contains(rl.ctx), "registered flag kept");
         assertEquals(List.of(21L, 22L), rl.tasks.stream().map(v -> v.taskId).toList());
-        assertEquals(Map.of(21L, EnumsApi.TaskExecState.OK, 22L, EnumsApi.TaskExecState.SKIPPED), r.states);
-        assertEquals(Map.of(21L, 2), r.triesWasMade);
+        assertEquals(Map.of(21L, EnumsApi.TaskExecState.OK, 22L, EnumsApi.TaskExecState.SKIPPED), r.taskState().states);
+        assertEquals(Map.of(21L, 2), r.triesWasMade());
 
-        final ExecContextApiData.VariableState re = r.variableStates.getFirst();
+        final ExecContextApiData.VariableState re = r.variableState().variableStates.getFirst();
         assertEquals(21L, re.taskId, "entry Task remapped");
         assertEquals(NEW_EC, re.execContextId, "entry carries the clone's ExecContext id");
         assertEquals(List.of(5L, "1,2#1", "p", "f"), List.of(re.processorId, re.taskContextId, re.process, re.functionCode));
@@ -135,19 +144,19 @@ public class SegmentCloneRemapTest {
 
     @Test
     public void test_unmappedTaskIdsStay_sourceUntouched() {
-        final ExecContextSegmentParams source = new ExecContextSegmentParams();
-        final ExecContextSegmentParams.Line line = new ExecContextSegmentParams.Line("1", null);
-        line.tasks.add(new ExecContextSegmentParams.Vertex(1L, null));
-        line.tasks.add(new ExecContextSegmentParams.Vertex(2L, null));
-        source.lines.add(line);
-        source.states.put(2L, EnumsApi.TaskExecState.NONE);
+        final SegmentContent source = SegmentContent.empty();
+        final ExecContextSegmentGraphParams.Line line = new ExecContextSegmentGraphParams.Line("1", null);
+        line.tasks.add(new ExecContextSegmentGraphParams.Vertex(1L, null));
+        line.tasks.add(new ExecContextSegmentGraphParams.Vertex(2L, null));
+        source.graph().lines.add(line);
+        source.taskState().states.put(2L, EnumsApi.TaskExecState.NONE);
 
-        final ExecContextSegmentParams r = SegmentClone.remap(source, Map.of(1L, 9L), Map.of(), NEW_EC);
-        assertEquals(List.of(9L, 2L), r.lines.getFirst().tasks.stream().map(v -> v.taskId).toList(), "an unmapped Task id stays");
-        assertNull(r.lines.getFirst().forkTaskId, "the root line keeps no fork");
-        assertEquals(Map.of(2L, EnumsApi.TaskExecState.NONE), r.states);
-        assertEquals(List.of(1L, 2L), source.lines.getFirst().tasks.stream().map(v -> v.taskId).toList(), "the source is untouched");
-        assertNotSame(source.lines.getFirst(), r.lines.getFirst());
+        final SegmentContent r = SegmentClone.remap(source, Map.of(1L, 9L), Map.of(), NEW_EC);
+        assertEquals(List.of(9L, 2L), r.graph().lines.getFirst().tasks.stream().map(v -> v.taskId).toList(), "an unmapped Task id stays");
+        assertNull(r.graph().lines.getFirst().forkTaskId, "the root line keeps no fork");
+        assertEquals(Map.of(2L, EnumsApi.TaskExecState.NONE), r.taskState().states);
+        assertEquals(List.of(1L, 2L), source.graph().lines.getFirst().tasks.stream().map(v -> v.taskId).toList(), "the source is untouched");
+        assertNotSame(source.graph().lines.getFirst(), r.graph().lines.getFirst());
     }
 
     @Test

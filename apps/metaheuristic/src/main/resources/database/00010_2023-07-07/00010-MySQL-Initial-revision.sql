@@ -13,6 +13,18 @@
 --  You should have received a copy of the GNU General Public License
 --  along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+-- Plan 079, Phase 6: the seeds of the password accounts 'rest_user' and 'qqq' (their envelopes, first revisions and
+-- HEAD_REVISION_ID updates) moved to the DML-only changelog
+-- apps/metaheuristic-cli/src/main/resources/database/self-hosted/self-hosted-changelog.yaml, which only the self-hosted
+-- assembly (and srv's tests) list. No schema change, so no update script: a database that has the rows keeps them.
+
+-- Plan 079, Phase 8: external accounts (MH_ACCOUNT.PASSWORD nullable, EXT_SUBJECT, EXT_PROVIDER_ID, unique on
+-- EXT_SUBJECT + COMPANY_ID) and the SSO tables MH_SSO_PROVIDER, MH_SSO_GROUP_MAPPING. Additive; a PostgreSQL database is
+-- brought here once by java/legal/sql/update-postgresql/sql-026-26-12-15.sql (doc-processing-angular).
+
+-- Plan 079, Phase 20: MH_IAM_ROLE_MAPPING - an IAM role -> (company, roles) for machines on AWS. Additive; a PostgreSQL
+-- database is brought here once by java/legal/sql/update-postgresql/sql-027-26-12-15.sql (doc-processing-angular).
+
 
 -- !!!!! names of tables must be in lower case !!!!!!
 
@@ -160,7 +172,7 @@ create table mh_account
     VERSION             INT UNSIGNED   NOT NULL,
     COMPANY_ID          INT UNSIGNED   NOT NULL,
     USERNAME            varchar(50)    NOT NULL,
-    PASSWORD            varchar(100)   NOT NULL,
+    PASSWORD            varchar(100),          -- plan 079: NULL for an external account (no local password)
     ROLES               varchar(100),
     is_acc_not_expired  BOOLEAN        not null default true,
     is_not_locked       BOOLEAN        not null default false,
@@ -174,7 +186,9 @@ create table mh_account
     -- Locks ROLES only -- never IS_ENABLED, because disabling an account is
     -- the revocation lever and locking that would leave an operator with no
     -- way to shut a mechanism-owned account down without a redeploy.
-    MANAGED_BY          varchar(50)
+    MANAGED_BY          varchar(50),
+    EXT_SUBJECT         varchar(512),          -- plan 079: NameID (sso) or role ARN (iam) of an external account
+    EXT_PROVIDER_ID     INT UNSIGNED           -- plan 079: mh_sso_provider.ID of the last SSO sign-in
 );
 
 CREATE INDEX mh_account_company_id_idx
@@ -185,6 +199,9 @@ CREATE UNIQUE INDEX mh_account_username_unq_idx
 
 CREATE INDEX mh_account_head_revision_id_idx
     ON mh_account (HEAD_REVISION_ID);
+
+-- plan 079: one external account per (subject, company); NULL subjects (local accounts) never collide
+CREATE UNIQUE INDEX mh_account_ext_subject_company_unq_idx ON mh_account (EXT_SUBJECT, COMPANY_ID);
 
 CREATE TABLE mh_account_revision
 (
@@ -210,37 +227,45 @@ CREATE UNIQUE INDEX mh_account_revision_account_id_revision_unq_idx
 CREATE INDEX mh_account_revision_account_id_idx
     ON mh_account_revision (ACCOUNT_ID);
 
--- Seed: 'rest_user' - envelope + first revision
-insert into mh_account
-(id, version, COMPANY_ID, is_acc_not_expired, is_not_locked, is_cred_not_expired, is_enabled, USERNAME, PASSWORD, ROLES, CREATED_ON, IS_DELETED, HEAD_REVISION_ID)
-VALUES
-(1, 0, 1, true, true, true, true, 'rest_user',
- '$2a$10$jaQkP.gqwgenn.xKtjWIbeP4X.LDJx92FKaQ9VfrN2jgdOUTPTMIu',
- 'ROLE_ASSET_REST_ACCESS, ROLE_SERVER_REST_ACCESS',
- UNIX_TIMESTAMP() * 1000, false, null);
+-- plan 079: the SSO identity providers - global, managed by the management company; disabled, never removed
+create table mh_sso_provider
+(
+    ID                  INT UNSIGNED   NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    VERSION             INT UNSIGNED   NOT NULL,
+    ENTITY_ID           varchar(512)   NOT NULL,
+    DISPLAY_NAME        varchar(250)   NOT NULL,
+    METADATA_XML        MEDIUMTEXT     NOT NULL,
+    ALLOWED_DOMAINS     varchar(1024)  NOT NULL,   -- comma-separated, at least one
+    IS_ENABLED          BOOLEAN        NOT NULL default true,
+    CREATED_ON          bigint         NOT NULL,
+    UPDATED_ON          bigint         NOT NULL
+);
+CREATE UNIQUE INDEX mh_sso_provider_entity_id_unq_idx ON mh_sso_provider (ENTITY_ID);
 
-insert into mh_account_revision
-(id, version, ACCOUNT_ID, REVISION, PUBLIC_NAME, UPDATED_ON, IS_DELETED, CREATED_ON)
-VALUES
-(1, 0, 1, 1, 'Rest user', UNIX_TIMESTAMP() * 1000, false, UNIX_TIMESTAMP() * 1000);
+-- plan 079: (provider, group value as the provider sends it) -> (MH company UNIQUE_ID, roles)
+create table mh_sso_group_mapping
+(
+    ID                  INT UNSIGNED   NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    VERSION             INT UNSIGNED   NOT NULL,
+    PROVIDER_ID         INT UNSIGNED   NOT NULL,   -- mh_sso_provider.ID
+    GROUP_VALUE         varchar(250)   NOT NULL,   -- as the provider sends it
+    COMPANY_ID          INT UNSIGNED   NOT NULL,   -- mh_company.UNIQUE_ID
+    ROLES               varchar(250)   NOT NULL,
+    CREATED_ON          bigint         NOT NULL
+);
+CREATE UNIQUE INDEX mh_sso_group_mapping_unq_idx ON mh_sso_group_mapping (PROVIDER_ID, GROUP_VALUE, COMPANY_ID);
 
-update mh_account set HEAD_REVISION_ID = 1 where ID = 1;
-
--- Seed: 'qqq' - envelope + first revision
-insert into mh_account
-(id, version, COMPANY_ID, is_acc_not_expired, is_not_locked, is_cred_not_expired, is_enabled, USERNAME, PASSWORD, ROLES, CREATED_ON, IS_DELETED, HEAD_REVISION_ID)
-VALUES
-(2, 0, 2, true, true, true, true, 'qqq',
- '$2a$10$jaQkP.gqwgenn.xKtjWIbeP4X.LDJx92FKaQ9VfrN2jgdOUTPTMIu',
- 'ROLE_ADMIN',
- UNIX_TIMESTAMP() * 1000, false, null);
-
-insert into mh_account_revision
-(id, version, ACCOUNT_ID, REVISION, PUBLIC_NAME, UPDATED_ON, IS_DELETED, CREATED_ON)
-VALUES
-(2, 0, 2, 1, 'admin for company #1', UNIX_TIMESTAMP() * 1000, false, UNIX_TIMESTAMP() * 1000);
-
-update mh_account set HEAD_REVISION_ID = 2 where ID = 2;
+-- plan 079: an IAM role, as STS's GetCallerIdentity names it once normalized -> (MH company UNIQUE_ID, roles)
+create table mh_iam_role_mapping
+(
+    ID                  INT UNSIGNED   NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    VERSION             INT UNSIGNED   NOT NULL,
+    ROLE_ARN            varchar(512)   NOT NULL,   -- arn:aws:iam::<account>:role/<name>
+    COMPANY_ID          INT UNSIGNED   NOT NULL,   -- mh_company.UNIQUE_ID
+    ROLES               varchar(250)   NOT NULL,
+    CREATED_ON          bigint         NOT NULL
+);
+CREATE UNIQUE INDEX mh_iam_role_mapping_unq_idx ON mh_iam_role_mapping (ROLE_ARN, COMPANY_ID);
 
 CREATE TABLE mh_processor
 (
@@ -377,6 +402,10 @@ CREATE TABLE mh_task
 CREATE INDEX mh_task_core_id_idx
     ON mh_task (CORE_ID);
 
+-- TaskRepository.findExecStateByCoreId (core_id + exec_state) - without it the core's whole Task history is read
+CREATE INDEX mh_task_core_id_exec_state_idx
+    ON mh_task (CORE_ID, EXEC_STATE);
+
 CREATE INDEX mh_task_exec_context_id_idx
     ON mh_task (EXEC_CONTEXT_ID);
 
@@ -441,6 +470,9 @@ CREATE INDEX mh_exec_context_root_exec_context_id_idx
     ON mh_exec_context (ROOT_EXEC_CONTEXT_ID);
 
 # 041 ExecContext segments: one record per grafted line (with its nested subtree) plus the root segment
+# 076: the record keeps only the tries of its Tasks (PARAMS); the lines and STRUCTURE_HASH are in
+# mh_exec_context_segment_graph, the states in mh_exec_context_segment_task_state, the variable states in
+# mh_exec_context_segment_variable_state
 CREATE TABLE mh_exec_context_segment
 (
     ID                  bigint          NOT NULL PRIMARY KEY,
@@ -448,7 +480,6 @@ CREATE TABLE mh_exec_context_segment
     EXEC_CONTEXT_ID     INT UNSIGNED    NOT NULL,
     LINE_CTX_ID         VARCHAR(250)    NOT NULL,
     FORK_TASK_ID        INT UNSIGNED    default NULL,
-    STRUCTURE_HASH      VARCHAR(64)     NOT NULL,
     CREATED_ON          bigint not null,
     PARAMS              LONGTEXT NOT NULL
 );
@@ -461,6 +492,55 @@ CREATE INDEX mh_exec_context_segment_ec_fork_idx
 
 # ID is assigned: the writer allocates it from mh_ids (ExecContextSegmentIdService) before building the row, so
 # LINE_CTX_ID (seed + id, decision 10) is in the one INSERT.
+
+# 076 ExecContext segment parts: the graph (lines) of one segment; one record per segment
+CREATE TABLE mh_exec_context_segment_graph
+(
+    ID                          INT UNSIGNED    NOT NULL AUTO_INCREMENT  PRIMARY KEY,
+    VERSION                     INT UNSIGNED    NOT NULL,
+    EXEC_CONTEXT_SEGMENT_ID     bigint          NOT NULL,
+    EXEC_CONTEXT_ID             INT UNSIGNED    NOT NULL,
+    STRUCTURE_HASH              VARCHAR(64)     NOT NULL,
+    PARAMS                      LONGTEXT NOT NULL
+);
+
+CREATE UNIQUE INDEX mh_exec_context_segment_graph_seg_unq_idx
+    ON mh_exec_context_segment_graph (EXEC_CONTEXT_SEGMENT_ID);
+
+CREATE INDEX mh_exec_context_segment_graph_ec_idx
+    ON mh_exec_context_segment_graph (EXEC_CONTEXT_ID);
+
+# 076 ExecContext segment parts: the exec states of one segment's Tasks; one record per segment
+CREATE TABLE mh_exec_context_segment_task_state
+(
+    ID                          INT UNSIGNED    NOT NULL AUTO_INCREMENT  PRIMARY KEY,
+    VERSION                     INT UNSIGNED    NOT NULL,
+    EXEC_CONTEXT_SEGMENT_ID     bigint          NOT NULL,
+    EXEC_CONTEXT_ID             INT UNSIGNED    NOT NULL,
+    PARAMS                      LONGTEXT NOT NULL
+);
+
+CREATE UNIQUE INDEX mh_exec_context_segment_task_state_seg_unq_idx
+    ON mh_exec_context_segment_task_state (EXEC_CONTEXT_SEGMENT_ID);
+
+CREATE INDEX mh_exec_context_segment_task_state_ec_idx
+    ON mh_exec_context_segment_task_state (EXEC_CONTEXT_ID);
+
+# 076 ExecContext segment parts: the variable-state entries of one segment's Tasks; one record per segment
+CREATE TABLE mh_exec_context_segment_variable_state
+(
+    ID                          INT UNSIGNED    NOT NULL AUTO_INCREMENT  PRIMARY KEY,
+    VERSION                     INT UNSIGNED    NOT NULL,
+    EXEC_CONTEXT_SEGMENT_ID     bigint          NOT NULL,
+    EXEC_CONTEXT_ID             INT UNSIGNED    NOT NULL,
+    PARAMS                      LONGTEXT NOT NULL
+);
+
+CREATE UNIQUE INDEX mh_exec_context_segment_variable_state_seg_unq_idx
+    ON mh_exec_context_segment_variable_state (EXEC_CONTEXT_SEGMENT_ID);
+
+CREATE INDEX mh_exec_context_segment_variable_state_ec_idx
+    ON mh_exec_context_segment_variable_state (EXEC_CONTEXT_ID);
 
 # 041 ExecContext segments: one record per join vertex
 CREATE TABLE mh_exec_context_join

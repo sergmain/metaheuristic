@@ -52,9 +52,9 @@ import ai.metaheuristic.ai.dispatcher.beans.MetaStorageRegistry;
 import ai.metaheuristic.api.data.meta_storage.MetaStorageRegistryParams;
 import ai.metaheuristic.ai.dispatcher.source_code.SourceCodeTxService;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
-import ai.metaheuristic.ai.dispatcher.task.TaskTxService;
 import ai.metaheuristic.ai.dispatcher.processor.ProcessorTopLevelService;
 import ai.metaheuristic.ai.dispatcher.task.TaskResetService;
+import ai.metaheuristic.ai.dispatcher.task.TaskResetStepwiseService;
 import ai.metaheuristic.ai.dispatcher.variable.VariableTxService;
 import ai.metaheuristic.api.EnumsApi;
 import ai.metaheuristic.api.data.BundleData;
@@ -172,7 +172,8 @@ public class MhMcpToolDefinitions {
     private final ai.metaheuristic.ai.dispatcher.vault.VaultService vaultService;
     private final DispatcherEventQueryService dispatcherEventQueryService;
     private final MetaStorageCloneService metaStorageCloneService;
-    private final TaskTxService taskTxService;
+    // 2026-12-12: mh_reset_task resets in steps; the last constructor argument
+    private final TaskResetStepwiseService taskResetStepwiseService;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -1313,7 +1314,7 @@ public class MhMcpToolDefinitions {
     private CallToolResult handleGetTaskInfo(McpSyncServerExchange exchange, CallToolRequest request) {
         Long taskId = getRequiredLong(request.arguments(), "taskId");
         log.info("260.120 MCP getTaskInfo({})", taskId);
-        TaskImpl task = taskTxService.findByIdReadOnly(taskId);
+        TaskImpl task = taskRepository.findByIdReadOnly(taskId);
         if (task == null) {
             return errorResult("Task #" + taskId + " not found");
         }
@@ -1338,21 +1339,28 @@ public class MhMcpToolDefinitions {
                             Map.of("taskId", Map.of("type", "integer", "description", "Numeric id of the Task")),
                             List.of("taskId")))
             .title("Reset Task")
-            .description("Reset a specific Task by id. Resets the task to INIT state and, if the parent "
-                    + "ExecContext was FINISHED, transitions it back to STARTED. Delegates to "
-                    + "TaskResetService.resetTaskAndExecContext which acquires the required write locks.")
+            // 2026-12-12: the reset in steps. Was:
+            // .description("Reset a specific Task by id. Resets the task to INIT state and, if the parent "
+            //         + "ExecContext was FINISHED, transitions it back to STARTED. Delegates to "
+            //         + "TaskResetService.resetTaskAndExecContext which acquires the required write locks.")
+            .description("Reset a specific Task by id, and every Task downstream of it. Resets the task to INIT state and, "
+                    + "if the parent ExecContext was FINISHED, transitions it back to STARTED. Resets in steps "
+                    + "(TaskResetStepwiseService): the downstream Tasks first, one transaction each, the Task itself last; "
+                    + "the ExecContext's lock is released between two Tasks, so a stop or another operation on the "
+                    + "ExecContext is not held up for the whole reset. Not atomic: if it fails part-way, reset the Task again.")
             .build();
 
     private CallToolResult handleResetTask(McpSyncServerExchange exchange, CallToolRequest request) {
         Long taskId = getRequiredLong(request.arguments(), "taskId");
         log.info("260.140 MCP resetTask({})", taskId);
-        TaskImpl task = taskTxService.findByIdReadOnly(taskId);
+        TaskImpl task = taskRepository.findByIdReadOnly(taskId);
         if (task == null) {
             return toCallToolResult(new OperationResultDto(false, "Task #" + taskId + " not found"));
         }
         Long execContextId = task.execContextId;
         try {
-            taskResetService.resetTaskAndExecContext(execContextId, taskId);
+            // 2026-12-12: in steps. Was: taskResetService.resetTaskAndExecContext(execContextId, taskId);
+            taskResetStepwiseService.resetTaskAndExecContext(execContextId, taskId);
             return toCallToolResult(new OperationResultDto(true,
                     "Task #" + taskId + " reset in execContext #" + execContextId));
         }
@@ -1440,7 +1448,8 @@ public class MhMcpToolDefinitions {
             return errorResult("ExecContext #" + execContextId + " not found");
         }
         final Map<Long, String> states = new java.util.TreeMap<>();
-        segmentReadService.snapshot(execContextId).states().forEach((taskId, state) -> states.put(taskId, state.name()));
+        // 076-ANALYSIS-SEGMENT-READS § 4.1: the task-state records only. Was: segmentReadService.snapshot(execContextId).states()
+        segmentReadService.states(execContextId).forEach((taskId, state) -> states.put(taskId, state.name()));
         return toCallToolResult(new ExecContextTaskStateDto(execContextId, states));
     }
 
@@ -2027,7 +2036,8 @@ public class MhMcpToolDefinitions {
         final ExecContextWaitUtils.WaitResult r = ExecContextWaitUtils.await(
                 until, sinceVersion, maxSeconds * 1000L, WAIT_POLL_MILLIS,
                 () -> probeExecContext(execContextId),
-                () -> segmentReadService.snapshot(execContextId).states(),
+                // 076-ANALYSIS-SEGMENT-READS § 4.1: the task-state records only. Was: segmentReadService.snapshot(execContextId).states()
+                () -> segmentReadService.states(execContextId),
                 System::currentTimeMillis,
                 MhMcpToolDefinitions::sleepWhileWaiting);
         return toCallToolResult(new WaitExecContextDto(execContextId, until.name(), r.met(), r.terminal(), r.timedOut(),

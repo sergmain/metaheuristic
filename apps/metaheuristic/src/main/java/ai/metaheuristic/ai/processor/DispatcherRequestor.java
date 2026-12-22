@@ -36,6 +36,8 @@ import ai.metaheuristic.ai.yaml.processor_task.ProcessorCoreTask;
 import ai.metaheuristic.ai.yaml.ws_event.WebsocketEventParams;
 import ai.metaheuristic.ai.yaml.ws_event.WebsocketEventParamsUtils;
 import ai.metaheuristic.api.ConstsApi;
+import ai.metaheuristic.commons.comm.CommResult;
+import ai.metaheuristic.commons.comm.DispatcherExchange;
 import ai.metaheuristic.commons.exceptions.CustomInterruptedException;
 import ai.metaheuristic.commons.utils.threads.MultiTenantedQueue;
 import lombok.extern.slf4j.Slf4j;
@@ -71,15 +73,13 @@ public class DispatcherRequestor implements ShutdownInterface {
     private final MetadataParams metadataService;
     private final CurrentExecState currentExecState;
     private final ProcessorCommandProcessor processorCommandProcessor;
+    // plan 081: the transport of the srv-v2 channel
+    private final DispatcherExchange dispatcherExchange;
 
-    private static final HttpComponentsClientHttpRequestFactory REQUEST_FACTORY = DispatcherUtils.getHttpRequestFactory();
-
-    private final RestTemplate restTemplate;
     private final DispatcherLookupExtendedParams.DispatcherLookupExtended dispatcher;
     private final String dispatcherRestUrl;
     private final String dispatcherWsUrl;
     private final ProcessorWebsocketService.@Nullable WebSocketInfra wsInfra;
-    private static final Random R = new Random();
     private Enums.RequestToDispatcherType defaultTaskRequest = Enums.RequestToDispatcherType.both;
 
     private final MultiTenantedQueue<Enums.WebsocketEventType, RequestDispatcherForNewTaskEvent> DISPATCHER_REQUESTOR_MTQ =
@@ -89,7 +89,7 @@ public class DispatcherRequestor implements ShutdownInterface {
         DispatcherUrl dispatcherUrl, Globals globals, ProcessorTaskService processorTaskService,
         ProcessorService processorService, MetadataParams metadataService, CurrentExecState currentExecState,
         DispatcherLookupExtendedParams dispatcherLookupExtendedService, ProcessorCommandProcessor processorCommandProcessor,
-        boolean websocketEnabled) {
+        DispatcherExchange dispatcherExchange, boolean websocketEnabled) {
 
         this.dispatcherUrl = dispatcherUrl;
         this.globals = globals;
@@ -98,11 +98,8 @@ public class DispatcherRequestor implements ShutdownInterface {
         this.metadataService = metadataService;
         this.currentExecState = currentExecState;
         this.processorCommandProcessor = processorCommandProcessor;
+        this.dispatcherExchange = dispatcherExchange;
 
-        this.restTemplate = new RestTemplate(REQUEST_FACTORY);
-        // in Spring Boot 2.2.4 it should be working without this call
-        // in some cases it isn't working even with 2.2.4 without this call
-        this.restTemplate.getMessageConverters().add(0, new StringHttpMessageConverter(StandardCharsets.UTF_8));
         this.dispatcher = dispatcherLookupExtendedService.lookupExtendedMap.get(dispatcherUrl);
         if (dispatcher == null) {
             throw new IllegalStateException("777.030 Can't find dispatcher config for url " + dispatcherUrl);
@@ -115,6 +112,7 @@ public class DispatcherRequestor implements ShutdownInterface {
                 dispatcherWsUrl,
                 dispatcher.dispatcherLookup.getRestUsername(),
                 dispatcher.dispatcherLookup.getRestPassword(),
+                dispatcher::authHeader,
                 this::consumeDispatcherEvent);
             wsInfra.runInfra();
         }
@@ -170,6 +168,14 @@ public class DispatcherRequestor implements ShutdownInterface {
 
     private void consumeDispatcherEvent(String event) {
         WebsocketEventParams params = WebsocketEventParamsUtils.BASE_UTILS.to(event);
+        consumeDispatcherEvent(params);
+    }
+
+    /**
+     * plan 081: an event from the Dispatcher - a STOMP frame after parsing (comm-remote), or the in-JVM @Async event
+     * routed by DispatcherRequestorHolderService (comm-jvm)
+     */
+    public void consumeDispatcherEvent(WebsocketEventParams params) {
         DISPATCHER_REQUESTOR_MTQ.putToQueue(new RequestDispatcherForNewTaskEvent(params, messageId++));
     }
 
@@ -223,17 +229,17 @@ public class DispatcherRequestor implements ShutdownInterface {
                 return;
             }
 
-            final String url = dispatcherRestUrl + '/' + R.nextInt(100_000, 1_000_000);
             String yaml = ProcessorCommParamsYamlUtils.BASE_YAML_UTILS.toString(pcpy);
 
             if (isShutdown()) {
                 return;
             }
-            log.info("Start to request a dispatcher at {}, quotas: {}", url, pcpy.request.currentQuota);
-            final String result = RestUtils.makeRequest(restTemplate, url, yaml, dispatcher.authHeader, dispatcherRestUrl);
+            log.info("Start to request a dispatcher at {}, quotas: {}", dispatcherRestUrl, pcpy.request.currentQuota);
+            final CommResult<String> commResult = dispatcherExchange.exchange(dispatcherUrl.url, yaml);
             if (isShutdown()) {
                 return;
             }
+            final String result = commResult.value();
 
             if (result == null) {
                 log.warn("777.210 Dispatcher returned null as a result");
@@ -247,7 +253,7 @@ public class DispatcherRequestor implements ShutdownInterface {
             }
             processDispatcherCommParamsYaml(pcpy, dispatcherUrl, dispatcherYaml);
         }
-        catch (CustomInterruptedException | InterruptedException e) {
+        catch (CustomInterruptedException e) {
             //
         }
         catch (Throwable e) {

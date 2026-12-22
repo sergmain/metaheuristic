@@ -38,13 +38,17 @@ public class SourceCodeSyncService {
     private static final CommonSync<Long> commonSync = new CommonSync<>();
 
     public static void checkWriteLockPresent(Long sourceCodeId) {
-        if (!getWriteLock(sourceCodeId).isHeldByCurrentThread()) {
+        // 2026-12-08: getWriteLock() counts a user of id in CommonSync, and nothing here unlocks it. Was:
+        // if (!getWriteLock(sourceCodeId).isHeldByCurrentThread()) {
+        if (!commonSync.isWriteLockedByCurrentThread(sourceCodeId)) {
             throw new IllegalStateException("969.020 Must be locked by WriteLock");
         }
     }
 
     public static void checkWriteLockNotPresent(Long sourceCodeId) {
-        if (getWriteLock(sourceCodeId).isHeldByCurrentThread()) {
+        // 2026-12-08: getWriteLock() counts a user of id in CommonSync, and nothing here unlocks it. Was:
+        // if (getWriteLock(sourceCodeId).isHeldByCurrentThread()) {
+        if (commonSync.isWriteLockedByCurrentThread(sourceCodeId)) {
             throw new IllegalStateException("969.025 The thread was already locked by WriteLock");
         }
     }

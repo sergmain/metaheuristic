@@ -71,7 +71,6 @@ public class TaskProviderUnassignedTaskService {
 
     private final TaskProviderTransactionalService taskProviderTransactionalService;
     private final TaskRepository taskRepository;
-    private final TaskTxService taskTxService;
     private final ExecContextStatusService execContextStatusService;
     private final TaskCheckCachingService taskCheckCachingTopLevelService;
     private final FunctionService functionService;
@@ -147,7 +146,7 @@ public class TaskProviderUnassignedTaskService {
 
                 final EnumsApi.ExecContextState execContextState = execContextStatusService.getExecContextState(queuedTask.execContextId);
                 if ((execContextState == EnumsApi.ExecContextState.STOPPED || execContextState == EnumsApi.ExecContextState.FINISHED)) {
-                    log.warn("317.036 task #{} in execContext #{} has a status as {}", queuedTask.taskId, queuedTask.execContextId, execContextState);
+                    log.info("317.036 task #{} in execContext #{} has a status as {}", queuedTask.taskId, queuedTask.execContextId, execContextState);
                     forRemoving.add(queuedTask);
                     reject(searching, queuedTask, processorAndCoreParams, exec_context_stopped_or_finished, null);
                     continue;
@@ -265,7 +264,7 @@ public class TaskProviderUnassignedTaskService {
             return searching;
         }
 
-        TaskImpl t = taskTxService.findByIdReadOnly(resultTask.queuedTask.task.id);
+        TaskImpl t = taskRepository.findByIdReadOnly(resultTask.queuedTask.task.id);
         if (t==null) {
             log.warn("317.180 Can't assign task #{}, task doesn't exist", resultTask.queuedTask.task.id);
             searching.status = task_doesnt_exist;

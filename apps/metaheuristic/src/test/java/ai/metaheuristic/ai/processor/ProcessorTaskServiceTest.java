@@ -25,6 +25,8 @@ import ai.metaheuristic.ai.processor.event.CleanTaskDirEvent;
 import ai.metaheuristic.ai.processor.processor_environment.MetadataParams;
 import ai.metaheuristic.ai.processor.processor_environment.ProcessorEnvironment;
 import ai.metaheuristic.ai.sec.AdditionalCustomUserDetails;
+import ai.metaheuristic.ai.sec.DispatcherCredentialService;
+import ai.metaheuristic.ai.sec.PasswordDispatcherCredentialProvider;
 import ai.metaheuristic.ai.yaml.communication.dispatcher.DispatcherCommParamsYaml;
 import ai.metaheuristic.ai.yaml.communication.processor.ProcessorCommParamsYaml;
 import ai.metaheuristic.ai.yaml.function_exec.FunctionExecUtils;
@@ -123,7 +125,8 @@ class ProcessorTaskServiceTest {
 
         final AdditionalCustomUserDetails userDetails = new AdditionalCustomUserDetails(PasswordEncoderFactories.createDelegatingPasswordEncoder());
         userDetails.init();
-        final ProcessorEnvironment processorEnvironment = new ProcessorEnvironment(globals, userDetails, null);
+        final ProcessorEnvironment processorEnvironment = new ProcessorEnvironment(globals, userDetails, null,
+                new DispatcherCredentialService(List.of(new PasswordDispatcherCredentialProvider())));
 
         // as Spring does it: the dependency is post-constructed - its files are read - before ProcessorTaskService
         final FinishedExecContextsService finishedExecContextsService = new FinishedExecContextsService(globals, processorEnvironment);

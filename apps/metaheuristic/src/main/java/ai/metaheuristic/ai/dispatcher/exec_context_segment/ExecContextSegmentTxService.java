@@ -18,12 +18,19 @@ package ai.metaheuristic.ai.dispatcher.exec_context_segment;
 
 import ai.metaheuristic.ai.dispatcher.beans.ExecContextJoin;
 import ai.metaheuristic.ai.dispatcher.beans.ExecContextSegment;
+import ai.metaheuristic.ai.dispatcher.beans.ExecContextSegmentGraph;
+import ai.metaheuristic.ai.dispatcher.beans.ExecContextSegmentTaskState;
+import ai.metaheuristic.ai.dispatcher.beans.ExecContextSegmentVariableState;
 import ai.metaheuristic.ai.dispatcher.beans.TaskImpl;
 import ai.metaheuristic.ai.dispatcher.repositories.ExecContextJoinRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.ExecContextSegmentRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
+import ai.metaheuristic.ai.spi.ExecContextSegmentSpi.Part;
 import ai.metaheuristic.ai.utils.TxUtils;
+import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentGraphParams;
 import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentParams;
+import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentTaskStateParams;
+import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentVariableStateParams;
 import ai.metaheuristic.api.EnumsApi;
 import ai.metaheuristic.api.data.exec_context.ExecContextApiData;
 import ai.metaheuristic.api.data.task.TaskApiData;
@@ -43,6 +50,7 @@ import java.util.TreeMap;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Set;
+import java.util.EnumSet;
 
 /**
  * The one writer of ExecContext segments and join records (041-EXEC-CONTEXT-SEGMENTS-PLAN, Phase 7): Task production
@@ -64,6 +72,14 @@ import java.util.Set;
  * <p>Grafts (Phase 8): {@link SegmentStart#own(Long)} makes the new line's segment take an id allocated before its Tasks
  * were built (decision 10: the line ctx is derived from that id); {@link #lineTaskIds}, {@link #addVariableStates} and
  * {@link #markLineSkipped} read and write only the grafted line's own segment.
+ *
+ * <p>076-EXEC-CONTEXT-SEGMENT-SPLIT-PLAN, Phase 3: a segment is created with its three part records - graph, task state,
+ * variable state ({@link ExecContextSegmentPartTxService}) - and a segment {@link #removeLines} deletes goes with them.
+ *
+ * <p>076 Phases 4 - 6: a line lives in its segment's graph record (with {@code STRUCTURE_HASH}, decision 2.3.2), a Task's
+ * state and a line's registration ({@code registeredLines}, decision 2.3.3) in its task-state record, a Task's
+ * variable-state entry in its variable-state record; the segment record keeps the tries. Each write saves only the
+ * records it changed.
  *
  * <p>Error code prefix: {@code 01.913.} (unique to this class).
  */
@@ -94,7 +110,7 @@ public class ExecContextSegmentTxService {
     private final ExecContextJoinRepository joinRepository;
     private final ExecContextSegmentIdService idService;
     private final TaskRepository taskRepository;
-    private final ExecContextSegmentReadOnlyTxService segmentReadOnlyTxService;
+    private final ExecContextSegmentPartTxService partTxService;
 
     /**
      * Adds newly created Tasks, each with the same parents - the segment counterpart of adding vertices and edges to the
@@ -116,8 +132,10 @@ public class ExecContextSegmentTxService {
                          EnumsApi.TaskExecState state, @Nullable String tag, @Nullable String anchor, SegmentStart start) {
         final ExecContextSegment owning = findSegmentOfCtx(execContextId, ctx);
         if (owning != null) {
-            final ExecContextSegmentParams p = owning.getExecContextSegmentParams();
-            final ExecContextSegmentParams.Line line = lineAt(p, ctx);
+            // 076 Phases 4 - 5: the line in the segment's graph record, the state in its task-state record
+            final ExecContextSegmentGraph graph = partTxService.graph(owning.id);
+            final ExecContextSegmentGraphParams p = graph.getExecContextSegmentGraphParams();
+            final ExecContextSegmentGraphParams.Line line = lineAt(p, ctx);
             if (line != null) {
                 final Long tail = line.tasks.getLast().taskId;
                 // 041 Phase 22: besides the line's tail, the parents may be tails of lines that now resolve to this Task -
@@ -127,9 +145,9 @@ public class ExecContextSegmentTxService {
                     throw new IllegalStateException("01.913.020 Task #" + taskId + " at ctx " + ctx + " of ExecContext #"
                             + execContextId + " must follow the line's tail #" + tail + ", its parents are " + parentTaskIds);
                 }
-                line.tasks.add(new ExecContextSegmentParams.Vertex(taskId, tag, false, anchor));
-                p.states.put(taskId, state);
-                save(owning, p);
+                line.tasks.add(new ExecContextSegmentGraphParams.Vertex(taskId, tag, false, anchor));
+                save(owning, graph, p);
+                putState(owning, taskId, state);
                 registerJoinedLines(execContextId, taskId, parentTaskIds.stream().filter(id -> !tail.equals(id)).distinct().toList());
                 return;
             }
@@ -158,17 +176,26 @@ public class ExecContextSegmentTxService {
             throw new IllegalStateException("01.913.050 no segment holds fork #" + fork + " (ctx " + forkCtx + ") of line " + ctx
                     + ", ExecContext #" + execContextId);
         }
-        final ExecContextSegmentParams p = owner.getExecContextSegmentParams();
-        final ExecContextSegmentParams.Line forkLine = lineAt(p, forkCtx);
+        final ExecContextSegmentGraph ownerGraph = partTxService.graph(owner.id);
+        final ExecContextSegmentGraphParams p = ownerGraph.getExecContextSegmentGraphParams();
+        final ExecContextSegmentGraphParams.Line forkLine = lineAt(p, forkCtx);
         if (forkLine == null || forkLine.tasks.stream().noneMatch(v -> fork.equals(v.taskId))) {
             throw new IllegalStateException("01.913.055 segment " + owner.lineCtxId + " does not hold fork #" + fork + " at ctx " + forkCtx
                     + ", ExecContext #" + execContextId);
         }
-        final ExecContextSegmentParams.Line line = new ExecContextSegmentParams.Line(ctx, fork);
-        line.tasks.add(new ExecContextSegmentParams.Vertex(taskId, tag, false, anchor));
+        final ExecContextSegmentGraphParams.Line line = new ExecContextSegmentGraphParams.Line(ctx, fork);
+        line.tasks.add(new ExecContextSegmentGraphParams.Vertex(taskId, tag, false, anchor));
         p.lines.add(line);
-        p.states.put(taskId, state);
-        save(owner, p);
+        save(owner, ownerGraph, p);
+        putState(owner, taskId, state);
+    }
+
+    /** 076 Phase 5: the state of a Task, in the task-state record of its segment {@code s}. */
+    private void putState(ExecContextSegment s, Long taskId, EnumsApi.TaskExecState state) {
+        final ExecContextSegmentTaskState ts = partTxService.taskState(s.id);
+        final ExecContextSegmentTaskStateParams tp = ts.getExecContextSegmentTaskStateParams();
+        tp.states.put(taskId, state);
+        partTxService.saveTaskState(ts, tp);
     }
 
     /**
@@ -182,8 +209,8 @@ public class ExecContextSegmentTxService {
         for (Long tail : lastIds) {
             final String ctx = ctxOf(tail);
             final ExecContextSegment seg = findSegmentOfCtx(execContextId, ctx);
-            final ExecContextSegmentParams.Line line = seg == null ? null : lineAt(seg.getExecContextSegmentParams(), ctx);
-            if (line == null || !tail.equals(line.tasks.getLast().taskId)) {
+            final ExecContextSegmentGraphParams.Line line = seg == null ? null : lineAt(partTxService.graph(seg.id).getExecContextSegmentGraphParams(), ctx);
+            if (seg == null || line == null || !tail.equals(line.tasks.getLast().taskId)) {
                 throw new IllegalStateException("01.913.060 Task #" + tail + " is not the tail of a line at ctx " + ctx
                         + ", ExecContext #" + execContextId);
             }
@@ -193,13 +220,18 @@ public class ExecContextSegmentTxService {
             }
             // 041 Phase 11: the line knows it is counted, so a reset reviving a never-registered line can tell the two apart
             // - and a line already counted is not counted twice
-            if (line.registered) {
+            // 076 Phase 5: the registration is the line's ctx in its segment's task-state record (decision 2.3.3)
+            final ExecContextSegmentTaskState ts = partTxService.taskState(seg.id);
+            final ExecContextSegmentTaskStateParams tp = ts.getExecContextSegmentTaskStateParams();
+            if (tp.registeredLines.contains(ctx)) {
                 continue;
             }
             perJoin.merge(join, 1, Integer::sum);
-            line.registered = true;
-            save(seg, seg.getExecContextSegmentParams());
+            tp.registeredLines.add(ctx);
+            partTxService.saveTaskState(ts, tp);
         }
+        // 076 Phase 7: a join record is written under the task-state lock of the segment owning the join Task (2.1.11)
+        SegmentLocks.checkLocked(Part.TASK_STATE, perJoin.keySet().stream().map(joinTaskId -> taskStateIdOfTask(execContextId, joinTaskId)).toList());
         perJoin.forEach((joinTaskId, n) -> {
             ExecContextJoin j = joinRepository.findByExecContextIdAndJoinTaskId(execContextId, joinTaskId);
             if (j == null) {
@@ -225,7 +257,7 @@ public class ExecContextSegmentTxService {
         for (Long t : lineTails) {
             final String ctx = ctxOf(t);
             final ExecContextSegment seg = findSegmentOfCtx(execContextId, ctx);
-            final ExecContextSegmentParams.Line line = seg == null ? null : lineAt(seg.getExecContextSegmentParams(), ctx);
+            final ExecContextSegmentGraphParams.Line line = seg == null ? null : lineAt(partTxService.graph(seg.id).getExecContextSegmentGraphParams(), ctx);
             if (line == null || !t.equals(line.tasks.getLast().taskId) || !joinTaskId.equals(derivedJoin(execContextId, line))) {
                 throw new IllegalStateException("01.913.025 Task #" + joinTaskId + " of ExecContext #" + execContextId + " has Task #" + t
                         + " (ctx " + ctx + ") as a parent, which is neither its chain predecessor nor the tail of a line joining it");
@@ -239,8 +271,8 @@ public class ExecContextSegmentTxService {
      * Task - the derived join of the fork's line. Null for the root line.
      */
     @Nullable
-    public Long derivedJoin(Long execContextId, ExecContextSegmentParams.Line line) {
-        ExecContextSegmentParams.Line current = line;
+    public Long derivedJoin(Long execContextId, ExecContextSegmentGraphParams.Line line) {
+        ExecContextSegmentGraphParams.Line current = line;
         while (true) {
             final Long fork = current.forkTaskId;
             if (fork == null) {
@@ -248,7 +280,7 @@ public class ExecContextSegmentTxService {
             }
             final String forkCtx = ctxOf(fork);
             final ExecContextSegment seg = findSegmentOfCtx(execContextId, forkCtx);
-            final ExecContextSegmentParams.Line forkLine = seg == null ? null : lineAt(seg.getExecContextSegmentParams(), forkCtx);
+            final ExecContextSegmentGraphParams.Line forkLine = seg == null ? null : lineAt(partTxService.graph(seg.id).getExecContextSegmentGraphParams(), forkCtx);
             if (forkLine == null) {
                 throw new IllegalStateException("01.913.080 fork #" + fork + " at ctx " + forkCtx + " is in no line, ExecContext #" + execContextId);
             }
@@ -262,6 +294,15 @@ public class ExecContextSegmentTxService {
             }
             current = forkLine;
         }
+    }
+
+    /**
+     * 076 Phase 7: the derived join of a line forked at {@code forkTaskId} ({@link #derivedJoin}) - the join the lines a
+     * production under that Task forks are registered with; null when there is none.
+     */
+    @Nullable
+    public Long derivedJoinOfLinesForkedAt(Long execContextId, Long forkTaskId) {
+        return derivedJoin(execContextId, new ExecContextSegmentGraphParams.Line(ctxOf(forkTaskId), forkTaskId));
     }
 
     /** The segment owning {@code ctx}: the nearest segment start walking the ctx up; null when there is none yet. */
@@ -278,8 +319,8 @@ public class ExecContextSegmentTxService {
         return null;
     }
 
-    private static ExecContextSegmentParams.@Nullable Line lineAt(ExecContextSegmentParams p, String ctx) {
-        for (ExecContextSegmentParams.Line l : p.lines) {
+    private static ExecContextSegmentGraphParams.@Nullable Line lineAt(ExecContextSegmentGraphParams p, String ctx) {
+        for (ExecContextSegmentGraphParams.Line l : p.lines) {
             if (ctx.equals(l.ctx)) {
                 return l;
             }
@@ -295,12 +336,20 @@ public class ExecContextSegmentTxService {
         s.lineCtxId = ctx;
         s.forkTaskId = fork;
         s.createdOn = System.currentTimeMillis();
-        final ExecContextSegmentParams p = new ExecContextSegmentParams();
-        final ExecContextSegmentParams.Line line = new ExecContextSegmentParams.Line(ctx, fork);
-        line.tasks.add(new ExecContextSegmentParams.Vertex(taskId, tag, false, anchor));
+        // 076 Phases 4 - 6: the line goes to the graph record, the state to the task-state record; the segment record
+        // keeps only the tries (none yet). Records created by this transaction need no lock (decision 2.1.12).
+        final ExecContextSegmentGraphParams p = new ExecContextSegmentGraphParams();
+        final ExecContextSegmentGraphParams.Line line = new ExecContextSegmentGraphParams.Line(ctx, fork);
+        line.tasks.add(new ExecContextSegmentGraphParams.Vertex(taskId, tag, false, anchor));
         p.lines.add(line);
-        p.states.put(taskId, state);
-        save(s, p);
+        final ExecContextSegmentTaskStateParams tp = new ExecContextSegmentTaskStateParams();
+        tp.states.put(taskId, state);
+        // 076 Phase 9: the hash goes to the graph record only - the segment record has no STRUCTURE_HASH
+        final String structureHash = SegmentStructureHash.structureHash(SegmentParamsConverter.segment(s.lineCtxId, s.forkTaskId, p));
+        s.updateParams(new ExecContextSegmentParams());
+        segmentRepository.save(s);
+        // 076 Phase 3: the segment's part records, in the same transaction; the data still lives in the segment's params
+        partTxService.createParts(s, p, structureHash, tp, new ExecContextSegmentVariableStateParams());
     }
 
     /** The Task ids of the line at {@code lineCtxId}, in chain order. */
@@ -317,9 +366,11 @@ public class ExecContextSegmentTxService {
         if (s == null) {
             throw new IllegalStateException("01.913.100 no segment owns ctx " + ctx + ", ExecContext #" + execContextId);
         }
-        final ExecContextSegmentParams p = s.getExecContextSegmentParams();
-        p.variableStates.addAll(states);
-        save(s, p);
+        // 076 Phase 6: the entries go to the segment's variable-state record
+        final ExecContextSegmentVariableState vs = partTxService.variableState(s.id);
+        final ExecContextSegmentVariableStateParams vp = vs.getExecContextSegmentVariableStateParams();
+        vp.variableStates.addAll(states);
+        partTxService.saveVariableState(vs, vp);
     }
 
     /**
@@ -337,17 +388,19 @@ public class ExecContextSegmentTxService {
             throw new IllegalStateException("01.913.120 Task #" + headTaskId + " is not in line " + lineCtxId + ", ExecContext #" + execContextId);
         }
         final List<Long> skipped = new ArrayList<>(ids.subList(from, ids.size()));
-        final ExecContextSegmentParams p = owned.segment().getExecContextSegmentParams();
-        skipped.forEach(id -> p.states.put(id, EnumsApi.TaskExecState.SKIPPED));
-        save(owned.segment(), p);
+        // 076 Phase 5: the states go to the segment's task-state record; the graph is not written
+        final ExecContextSegmentTaskState ts = partTxService.taskState(owned.segment().id);
+        final ExecContextSegmentTaskStateParams tp = ts.getExecContextSegmentTaskStateParams();
+        skipped.forEach(id -> tp.states.put(id, EnumsApi.TaskExecState.SKIPPED));
+        partTxService.saveTaskState(ts, tp);
         return skipped;
     }
 
-    private record OwnedLine(ExecContextSegment segment, ExecContextSegmentParams.Line line) {}
+    private record OwnedLine(ExecContextSegment segment, ExecContextSegmentGraphParams.Line line) {}
 
     private OwnedLine requireLine(Long execContextId, String lineCtxId) {
         final ExecContextSegment s = findSegmentOfCtx(execContextId, lineCtxId);
-        final ExecContextSegmentParams.Line line = s == null ? null : lineAt(s.getExecContextSegmentParams(), lineCtxId);
+        final ExecContextSegmentGraphParams.Line line = s == null ? null : lineAt(partTxService.graph(s.id).getExecContextSegmentGraphParams(), lineCtxId);
         if (s == null || line == null) {
             throw new IllegalStateException("01.913.110 no line at ctx " + lineCtxId + ", ExecContext #" + execContextId);
         }
@@ -355,10 +408,9 @@ public class ExecContextSegmentTxService {
     }
 
     /** Writes params and the structure hash recomputed from them. */
-    private void save(ExecContextSegment s, ExecContextSegmentParams p) {
-        s.updateParams(p);
-        s.structureHash = SegmentStructureHash.structureHash(SegmentParamsConverter.segment(s.lineCtxId, s.forkTaskId, p));
-        segmentRepository.save(s);
+    // 076 Phase 4: of the segment's graph record - the segment record no longer holds the structure
+    private void save(ExecContextSegment s, ExecContextSegmentGraph g, ExecContextSegmentGraphParams p) {
+        partTxService.saveGraph(s, g, p);
     }
 
     /**
@@ -375,8 +427,11 @@ public class ExecContextSegmentTxService {
         if (taskIds.isEmpty()) {
             return;
         }
-        final SegmentLineView view = new SegmentLineView(execContextId, ctx -> findSegmentOfCtx(execContextId, ctx), this::ctxOf,
+        final SegmentLineView view = new SegmentLineView(execContextId, ctx -> findSegmentOfCtx(execContextId, ctx),
+                partTxService::graph, this::ctxOf,
                 fork -> segmentRepository.findByExecContextIdAndForkTaskId(execContextId, fork));
+        // 076 Phase 5: registrations and states are read from the task-state records of the lines' segments
+        final Map<Long, ExecContextSegmentTaskState> taskStates = new LinkedHashMap<>();
         final Map<String, SegmentData.Line> removed = new TreeMap<>();
         for (Long t : taskIds) {
             final SegmentData.Line line = view.lineOf(t);
@@ -397,14 +452,17 @@ public class ExecContextSegmentTxService {
         // join shares, computed while every line still resolves
         final Map<Long, int[]> delta = new TreeMap<>();
         for (SegmentData.Line line : removed.values()) {
-            if (!view.paramsLine(line.ctx()).registered) {
+            final ExecContextSegment lineSegment = view.segmentOfLine(line.ctx());
+            final ExecContextSegmentTaskStateParams lineTaskState = taskStates.computeIfAbsent(lineSegment.id, partTxService::taskState)
+                    .getExecContextSegmentTaskStateParams();
+            if (!lineTaskState.registeredLines.contains(line.ctx())) {
                 continue;
             }
             final Long join = SegmentAlgebra.derivedJoin(view::lineOf, line);
             if (join == null || taskIds.contains(join)) {
                 continue;
             }
-            final EnumsApi.TaskExecState tail = view.segmentOfLine(line.ctx()).getExecContextSegmentParams().states
+            final EnumsApi.TaskExecState tail = lineTaskState.states
                     .getOrDefault(line.tail().taskId(), EnumsApi.TaskExecState.NONE);
             final int[] d = delta.computeIfAbsent(join, k -> new int[3]);
             d[0]++;
@@ -422,17 +480,39 @@ public class ExecContextSegmentTxService {
             final ExecContextSegment s = view.segmentOfLine(ctx);
             touched.put(s.id, s);
         });
+        // 076 Phase 7: the records this removal writes or deletes - all three of every touched segment (its tries are
+        // guarded by its task-state record, 2.3.13), and the task-state record of the segment owning each join whose
+        // record moves (2.1.11) - checked at once, so one retry adds them all
+        final Map<Part, Set<Long>> needed = SegmentLocks.union(
+                partTxService.partRecordIds(touched.keySet(), EnumSet.allOf(Part.class)),
+                Map.of(Part.TASK_STATE, delta.keySet().stream().map(joinTaskId -> taskStateIdOfTask(execContextId, joinTaskId)).toList()));
+        SegmentLocks.checkLocked(needed);
         for (ExecContextSegment s : touched.values()) {
-            final ExecContextSegmentParams p = s.getExecContextSegmentParams();
+            // 076 Phases 4 - 6: each part of the segment in its own record
+            final ExecContextSegmentGraph graph = view.graphOf(s);
+            final ExecContextSegmentGraphParams p = graph.getExecContextSegmentGraphParams();
             p.lines.removeIf(l -> removed.containsKey(l.ctx));
-            p.states.keySet().removeIf(taskIds::contains);
-            p.triesWasMade.keySet().removeIf(taskIds::contains);
-            p.variableStates.removeIf(e -> taskIds.contains(e.taskId));
             if (p.lines.isEmpty()) {
+                // 076 Phase 3: the segment's part records go with it
+                partTxService.deleteParts(List.of(s.id));
                 segmentRepository.delete(s);
+                continue;
             }
-            else {
-                save(s, p);
+            save(s, graph, p);
+            final ExecContextSegmentTaskState ts = taskStates.computeIfAbsent(s.id, partTxService::taskState);
+            final ExecContextSegmentTaskStateParams tp = ts.getExecContextSegmentTaskStateParams();
+            tp.states.keySet().removeIf(taskIds::contains);
+            tp.registeredLines.removeIf(removed::containsKey);
+            partTxService.saveTaskState(ts, tp);
+            final ExecContextSegmentVariableState vs = partTxService.variableState(s.id);
+            final ExecContextSegmentVariableStateParams vp = vs.getExecContextSegmentVariableStateParams();
+            if (vp.variableStates.removeIf(e -> taskIds.contains(e.taskId))) {
+                partTxService.saveVariableState(vs, vp);
+            }
+            final ExecContextSegmentParams sp = s.getExecContextSegmentParams();
+            if (sp.triesWasMade.keySet().removeIf(taskIds::contains)) {
+                s.updateParams(sp);
+                segmentRepository.save(s);
             }
         }
 
@@ -456,11 +536,19 @@ public class ExecContextSegmentTxService {
     }
 
     private String ctxOf(Long taskId) {
-//        return segmentReadOnlyTxService.ctxOf(taskId);
         final TaskImpl t = taskRepository.findByIdReadOnly(taskId);
         if (t == null) {
             throw new IllegalStateException("01.913.090 Task #" + taskId + " not found");
         }
         return t.getTaskParamsYaml().task.taskContextId;
+    }
+
+    /** 076 Phase 7: the id of the task-state record of the segment holding Task {@code taskId}. */
+    private Long taskStateIdOfTask(Long execContextId, Long taskId) {
+        final ExecContextSegment s = findSegmentOfCtx(execContextId, ctxOf(taskId));
+        if (s == null) {
+            throw new IllegalStateException("01.913.170 Task #" + taskId + " is in no segment, ExecContext #" + execContextId);
+        }
+        return partTxService.taskState(s.id).id;
     }
 }

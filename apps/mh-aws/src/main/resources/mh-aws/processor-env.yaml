@@ -1,0 +1,12 @@
+# plan 081: the env.yaml of the AWS assemblies' Processor, which runs in the Dispatcher's JVM (comm-jvm) in the
+# amazoncorretto:25 image - java 25 is the only runtime there. The CF 13 task has 2048 MB and the Dispatcher runs with
+# -Xmx1280m, so a Function's JVM gets 256 MB. Named by mh.processor.default-env-yaml-file in the assemblies'
+# config/application.properties; srv ships no default env.yaml.
+version: 5
+envs:
+  - code: java-25
+    exec: java -Xms128m -Xmx256m -Dfile.encoding=UTF-8 -jar
+cores:
+  - code: proc-01
+quotas:
+  disabled: true

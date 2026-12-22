@@ -16,8 +16,11 @@
 
 package ai.metaheuristic.ai.functions;
 
+import ai.metaheuristic.ai.Enums;
 import ai.metaheuristic.ai.dispatcher.beans.Function;
 import ai.metaheuristic.ai.dispatcher.beans.SourceCodeImpl;
+import ai.metaheuristic.ai.dispatcher.event.events.FindUnassignedTasksAndRegisterInQueueEvent;
+import ai.metaheuristic.ai.dispatcher.event.events.NewWebsocketEvent;
 import ai.metaheuristic.ai.dispatcher.event.events.RegisterFunctionCodesForStartedExecContextEvent;
 import ai.metaheuristic.ai.dispatcher.beans.ExecContextImpl;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextCache;
@@ -113,8 +116,8 @@ public class FunctionRepositoryDispatcherService {
         if (newlyReady) {
             // a processor just became ready for a function it wasn't ready for before;
             // re-notify processors so tasks waiting on that function get picked up
-            eventPublisher.publishEvent(new ai.metaheuristic.ai.dispatcher.event.events.NewWebsocketEvent(ai.metaheuristic.ai.Enums.WebsocketEventType.task));
-            eventPublisher.publishEvent(new ai.metaheuristic.ai.dispatcher.event.events.FindUnassignedTasksAndRegisterInQueueEvent());
+            eventPublisher.publishEvent(new NewWebsocketEvent(Enums.WebsocketEventType.task));
+            eventPublisher.publishEvent(new FindUnassignedTasksAndRegisterInQueueEvent());
         }
 
         final Set<String> activeFunctionCodes = getActiveFunctionCode();
@@ -220,8 +223,7 @@ public class FunctionRepositoryDispatcherService {
                 ExecutionGateService.readinessKey(info.functionCode, git.commit));
         }
         if (anyNew) {
-            eventPublisher.publishEvent(new ai.metaheuristic.ai.dispatcher.event.events.NewWebsocketEvent(
-                ai.metaheuristic.ai.Enums.WebsocketEventType.function));
+            eventPublisher.publishEvent(new NewWebsocketEvent(Enums.WebsocketEventType.function));
         }
     }
 

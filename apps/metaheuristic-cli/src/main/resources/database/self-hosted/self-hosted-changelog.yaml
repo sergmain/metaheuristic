@@ -1,0 +1,81 @@
+#
+# Metaheuristic, Copyright (C) 2017-2026, Innovation platforms, LLC
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, version 3 of the License.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+#
+
+# plan 079, Phase 6: the password accounts of a self-hosted MH - 'rest_user' (company 1, the Processors' REST user) and
+# 'qqq' (company 2, ROLE_ADMIN), both with the password 123 - moved here from MH's 00010 init files.
+#
+# DML only: MH's one DDL changeset is 00010 in srv, and MhLiquibaseAutoConfiguration runs MH's changelog before every
+# other one. Listed by META-INF/liquibase-changelogs.txt of the self-hosted assembly (apps/metaheuristic-cli) and of
+# srv's tests - never by the AWS assembly, so the AWS jar carries no password hash.
+#
+# A database that already has the rows (it ran 00010 before plan 079) only marks each changeset as run.
+databaseChangeLog:
+  -  changeSet:
+       id:  'self-hosted-password-accounts-h2'
+       author:  sergmain
+       dbms:  'h2'
+       preConditions:
+         -  onFail:  MARK_RAN
+         -  sqlCheck:
+              expectedResult:  0
+              sql:  select count(*) from mh_account where USERNAME='rest_user'
+       changes:
+         -  sqlFile:
+              path:  self-hosted-H2-password-accounts.sql
+              stripComments:  true
+              relativeToChangelogFile: true
+  -  changeSet:
+       id:  'self-hosted-password-accounts-mysql'
+       author:  sergmain
+       dbms:  'mysql,mariadb'
+       preConditions:
+         -  onFail:  MARK_RAN
+         -  sqlCheck:
+              expectedResult:  0
+              sql:  select count(*) from mh_account where USERNAME='rest_user'
+       changes:
+         -  sqlFile:
+              path:  self-hosted-MySQL-password-accounts.sql
+              stripComments:  true
+              relativeToChangelogFile: true
+  -  changeSet:
+       id:  'self-hosted-password-accounts-postgresql'
+       author:  sergmain
+       dbms:  'postgresql'
+       preConditions:
+         -  onFail:  MARK_RAN
+         -  sqlCheck:
+              expectedResult:  0
+              sql:  select count(*) from mh_account where USERNAME='rest_user'
+       changes:
+         -  sqlFile:
+              path:  self-hosted-PostgreSQL-password-accounts.sql
+              stripComments:  true
+              relativeToChangelogFile: true
+  -  changeSet:
+       id:  'self-hosted-password-accounts-derby'
+       author:  sergmain
+       dbms:  'derby'
+       preConditions:
+         -  onFail:  MARK_RAN
+         -  sqlCheck:
+              expectedResult:  0
+              sql:  select count(*) from mh_account where USERNAME='rest_user'
+       changes:
+         -  sqlFile:
+              path:  self-hosted-derby-password-accounts.sql
+              stripComments:  true
+              relativeToChangelogFile: true

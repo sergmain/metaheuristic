@@ -1,0 +1,6 @@
+version: 5
+envs:
+  - code: java-25
+    exec: java -Dfile.encoding=UTF-8 -jar
+cores:
+  - code: proc-01

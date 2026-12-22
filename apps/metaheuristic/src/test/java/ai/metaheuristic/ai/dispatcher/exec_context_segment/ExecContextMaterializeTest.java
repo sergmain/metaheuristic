@@ -35,6 +35,7 @@ import ai.metaheuristic.ai.dispatcher.variable.VariableTxService;
 import ai.metaheuristic.ai.preparing.PreparingData;
 import ai.metaheuristic.ai.preparing.PreparingSourceCode;
 import ai.metaheuristic.ai.preparing.PreparingSourceCodeInitService;
+import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentGraphParams;
 import ai.metaheuristic.ai.yaml.exec_context_segment.ExecContextSegmentParams;
 import ai.metaheuristic.api.EnumsApi;
 import ai.metaheuristic.api.data.exec_context.ExecContextApiData;
@@ -92,19 +93,39 @@ public class ExecContextMaterializeTest extends PreparingSourceCode {
             }
             """, null);
 
+    /**
+     * A Task in a subprocess whose Function fails on demand ({@link FailOnDemandInternalFunctionForTest}) - it passes in the
+     * source, fails in a copy listed in {@link FailOnDemandInternalFunctionForTest#FAIL_IN}.
+     */
+    static final SegmentFixtureShapes.Shape FAIL_IN_SUBPROCESS = new SegmentFixtureShapes.Shape("reset-failed-in-copy", """
+            source "reset-failed-in-copy-1.0" {
+                start := internal mh.nop { }
+                wrapper := internal mh.nop {
+                    sequential {
+                        first := internal mh.test.fail-on-demand { }
+                        second := internal mh.nop { }
+                    }
+                }
+                post := internal mh.nop {
+                    tag terminal
+                }
+            }
+            """, null);
+
     @Autowired private PreparingSourceCodeInitService preparingSourceCodeInitService;
     @Autowired private ExecContextBaselineSupport support;
     @Autowired private ExecContextCloneService cloneService;
     @Autowired private ExecContextAnchorService anchorService;
     @Autowired private ExecContextSegmentReadService segmentReadService;
     @Autowired private ExecContextSegmentRepository segmentRepository;
+    // 076 Phases 4 - 6: a segment's lines, entries and STRUCTURE_HASH are read from its part records
+    @Autowired private ExecContextSegmentPartTxService partTxService;
     @Autowired private ExecContextJoinRepository joinRepository;
     @Autowired private TaskRepository taskRepository;
     @Autowired private VariableRepository variableRepository;
     @Autowired private TaskResetService taskResetService;
     @Autowired private ExecContextTaskResettingService execContextTaskResettingService;
     @Autowired private VariableTxService variableTxService;
-    @Autowired private ai.metaheuristic.ai.dispatcher.variable.VariableReadOnlyTxService variableReadOnlyTxService;
     @Autowired private ai.metaheuristic.ai.dispatcher.task.TaskTxService taskTxService;
 
     @Override
@@ -131,7 +152,12 @@ public class ExecContextMaterializeTest extends PreparingSourceCode {
         final List<ExecContextSegment> segs = new ArrayList<>();
         segmentRepository.findAllById(segmentRepository.findIdsByExecContextId(ecId)).forEach(segs::add);
         segs.sort(Comparator.comparing(s -> s.id));
-        segs.forEach(s -> out.add("segment " + s.id + " " + s.lineCtxId + " fork=" + s.forkTaskId + " hash=" + s.structureHash + " " + s.getParams()));
+        // 076 Phases 4 - 6: and the segment's part records
+        segs.forEach(s -> {
+            final ExecContextSegmentPartTxService.Parts p = partTxService.parts(s.id);
+            out.add("segment " + s.id + " " + s.lineCtxId + " fork=" + s.forkTaskId + " hash=" + p.graph().structureHash + " " + s.getParams()
+                    + " graph=" + p.graph().getParams() + " taskState=" + p.taskState().getParams() + " variableState=" + p.variableState().getParams());
+        });
         for (Long id : joinRepository.findIdsByExecContextId(ecId)) {
             final ExecContextJoin j = joinRepository.findById(id).orElseThrow();
             out.add("join " + j.id + " " + j.joinTaskId + " " + j.linesRegistered + "/" + j.linesFinished + "/" + j.linesDead + " " + j.closed);
@@ -162,10 +188,10 @@ public class ExecContextMaterializeTest extends PreparingSourceCode {
         return m;
     }
 
-    private Map<Long, ExecContextSegmentParams.Vertex> vertices(Long ecId) {
-        final Map<Long, ExecContextSegmentParams.Vertex> m = new HashMap<>();
+    private Map<Long, ExecContextSegmentGraphParams.Vertex> vertices(Long ecId) {
+        final Map<Long, ExecContextSegmentGraphParams.Vertex> m = new HashMap<>();
         for (Long id : segmentRepository.findIdsByExecContextId(ecId)) {
-            segmentRepository.findById(id).orElseThrow().getExecContextSegmentParams().lines
+            partTxService.graph(id).getExecContextSegmentGraphParams().lines
                     .forEach(line -> line.tasks.forEach(v -> m.put(v.taskId, v)));
         }
         return m;
@@ -173,7 +199,7 @@ public class ExecContextMaterializeTest extends PreparingSourceCode {
 
     private ExecContextApiData.@Nullable VariableState entryOf(Long ecId, Long taskId) {
         for (Long id : segmentRepository.findIdsByExecContextId(ecId)) {
-            for (ExecContextApiData.VariableState e : segmentRepository.findById(id).orElseThrow().getExecContextSegmentParams().variableStates) {
+            for (ExecContextApiData.VariableState e : partTxService.variableState(id).getExecContextSegmentVariableStateParams().variableStates) {
                 if (taskId.equals(e.taskId)) {
                     return e;
                 }
@@ -186,7 +212,7 @@ public class ExecContextMaterializeTest extends PreparingSourceCode {
     private List<ExecContextAnchor> resetAnchors(Long ecId) {
         final List<ExecContextAnchor> out = new ArrayList<>();
         for (Long id : segmentRepository.findIdsByExecContextId(ecId)) {
-            for (ExecContextSegmentParams.Line line : segmentRepository.findById(id).orElseThrow().getExecContextSegmentParams().lines) {
+            for (ExecContextSegmentGraphParams.Line line : partTxService.graph(id).getExecContextSegmentGraphParams().lines) {
                 line.tasks.stream().filter(v -> "reset".equals(v.anchor)).forEach(v -> out.add(new ExecContextAnchor(line.ctx, "reset")));
             }
         }
@@ -218,7 +244,7 @@ public class ExecContextMaterializeTest extends PreparingSourceCode {
         final List<String> expectedKeys = resetSet.stream().map(sourceKeys::get).sorted().toList();
 
         final AtomicReference<List<String>> keysAfterReset = new AtomicReference<>();
-        final AtomicReference<Map<Long, ExecContextSegmentParams.Vertex>> verticesAfterReset = new AtomicReference<>();
+        final AtomicReference<Map<Long, ExecContextSegmentGraphParams.Vertex>> verticesAfterReset = new AtomicReference<>();
         final ExecContextBaselineSupport.StepRun run = support.runStepByStep(() -> {
             taskResetService.resetFromAnchor(copyId, entry);
             keysAfterReset.set(support.rows(copyId).stream().map(ExecContextBaselineSupport.TaskRow::key).sorted().toList());
@@ -297,6 +323,106 @@ public class ExecContextMaterializeTest extends PreparingSourceCode {
         assertEquals(sourceBefore, records(sourceId), "the source's records are byte-identical");
     }
 
+    private static EnumsApi.TaskExecState stateOf(List<ExecContextBaselineSupport.TaskRow> rows, String processCode) {
+        return rows.stream().filter(r -> processCode.equals(r.processCode())).map(ExecContextBaselineSupport.TaskRow::state)
+                .findFirst().orElseThrow(() -> new AssertionError("no Task of " + processCode + ":\n" + ExecContextBaselineSupport.describeRows(rows)));
+    }
+
+    /** Every id in {@code ids} is still named by an entry of {@code ecId} as a reference. */
+    private void assertStillReferences(Long ecId, Set<Long> ids, String when) {
+        final Map<Long, ExecContextSegmentGraphParams.Vertex> vs = vertices(ecId);
+        for (Long id : ids) {
+            final ExecContextSegmentGraphParams.Vertex v = vs.get(id);
+            assertNotNull(v, when + ": an entry of the copy still names the source's record #" + id);
+            assertTrue(v.ref, when + ": #" + id + " is still a reference");
+        }
+    }
+
+    /**
+     * The reset by Task id - {@link TaskResetService#resetTaskAndExecContext}, what MH's MCP tool {@code mh_reset_task}
+     * calls - in a copy by reference, on a Task of a subprocess. The copy has no Task record; {@code first} (in
+     * {@code wrapper}'s subprocess) is reset by the id of its reference: it and its descendants become real, it runs and
+     * fails, while {@code start} and {@code wrapper} above it stay references. Then the failed {@code first} - real now - is
+     * reset by its own id: nothing new becomes real and the copy runs to FINISHED. The source's records are byte-identical.
+     */
+    @Test
+    public void test_resetByTaskIdInACopy_aSubprocessTaskFailsAndIsResetAgain_runsToFinished_ancestorsStayReferences() {
+        final Long sourceId = runToFinished(FAIL_IN_SUBPROCESS);
+        final List<String> sourceBefore = records(sourceId);
+        final Map<Long, String> sourceKeys = keys(sourceId);
+
+        final Long copyId = cloneService.cloneByReference(sourceId).clonedExecContextId();
+        assertTrue(support.rows(copyId).isEmpty(), "FIXTURE: a copy by reference has no Task record of its own");
+        final Long firstRef = taskOf(sourceId, "first");
+        final ExecContextSegmentGraphParams.Vertex firstVertex = vertices(copyId).get(firstRef);
+        assertNotNull(firstVertex, "FIXTURE: the copy's entry of 'first' names the source's record");
+        assertTrue(firstVertex.ref, "FIXTURE: 'first' is a reference in the copy");
+
+        final Set<Long> resetSet = new TreeSet<>();
+        resetSet.add(firstRef);
+        segmentReadService.descendants(copyId, firstRef).forEach(v -> resetSet.add(v.taskId));
+        final List<String> expectedKeys = resetSet.stream().map(sourceKeys::get).sorted().toList();
+        final Set<Long> notReset = new TreeSet<>(vertices(copyId).keySet());
+        notReset.removeAll(resetSet);
+        final Set<String> notResetCodes = new TreeSet<>();
+        notReset.forEach(id -> {
+            final String k = Objects.requireNonNull(sourceKeys.get(id), "FIXTURE: entry #" + id + " names a Task of the source");
+            notResetCodes.add(k.substring(0, k.indexOf('@')));
+        });
+        assertEquals(new TreeSet<>(List.of("start", "wrapper")), notResetCodes, "FIXTURE: above 'first' are 'start' and 'wrapper'");
+
+        // 1. the reference is reset by its id: it and its descendants become real; it runs and fails
+        FailOnDemandInternalFunctionForTest.FAIL_IN.add(copyId);
+        final ExecContextBaselineSupport.StepRun failedRun;
+        try {
+            failedRun = support.runStepByStep(() -> {
+                taskResetService.resetTaskAndExecContext(copyId, firstRef);
+                return copyId;
+            }, 100);
+        }
+        finally {
+            FailOnDemandInternalFunctionForTest.FAIL_IN.remove(copyId);
+        }
+        final List<ExecContextBaselineSupport.TaskRow> rowsAfterFail = support.rows(copyId);
+        final String afterFail = "state " + support.state(copyId) + ", steps:\n" + ExecContextBaselineSupport.describeSteps(failedRun.steps())
+                + "\nrows:\n" + ExecContextBaselineSupport.describeRows(rowsAfterFail);
+        System.out.println("=== copy #" + copyId + " after 'first' failed: " + afterFail);
+        assertEquals(EnumsApi.ExecContextState.FINISHED, support.state(copyId), () -> "the copy finishes with 'first' failed: " + afterFail);
+        assertEquals(expectedKeys, rowsAfterFail.stream().map(ExecContextBaselineSupport.TaskRow::key).sorted().toList(),
+                () -> "the copy's own Task records are 'first' and its descendants: " + afterFail);
+        assertEquals(EnumsApi.TaskExecState.ERROR, stateOf(rowsAfterFail, "first"), () -> "'first' failed: " + afterFail);
+        assertNotEquals(EnumsApi.TaskExecState.OK, stateOf(rowsAfterFail, "second"), () -> "'second' did not run: " + afterFail);
+        final List<String> handedOutFail = failedRun.steps().stream().flatMap(List::stream).toList();
+        assertEquals(1, handedOutFail.stream().filter(k -> k.startsWith("first@")).count(), () -> "'first' ran once: " + afterFail);
+        assertEquals(0, handedOutFail.stream().filter(k -> k.startsWith("second@")).count(), () -> "'second' did not run: " + afterFail);
+        assertStillReferences(copyId, notReset, "after 'first' failed");
+
+        // 2. the failed 'first' - real now - is reset by its own id: nothing new becomes real, the copy runs to FINISHED
+        final Long firstReal = taskOf(copyId, "first");
+        assertNotEquals(firstRef, firstReal, "'first' is a record of the copy now");
+        final ExecContextBaselineSupport.StepRun rerun = support.runStepByStep(() -> {
+            taskResetService.resetTaskAndExecContext(copyId, firstReal);
+            return copyId;
+        }, 100);
+        final List<ExecContextBaselineSupport.TaskRow> rowsAfterRerun = support.rows(copyId);
+        final String afterRerun = "state " + support.state(copyId) + ", steps:\n" + ExecContextBaselineSupport.describeSteps(rerun.steps())
+                + "\nrows:\n" + ExecContextBaselineSupport.describeRows(rowsAfterRerun);
+        System.out.println("=== copy #" + copyId + " after 'first' was reset by its id: " + afterRerun);
+        assertEquals(EnumsApi.ExecContextState.FINISHED, support.state(copyId), () -> "the copy runs to FINISHED: " + afterRerun);
+        assertEquals(expectedKeys, rowsAfterRerun.stream().map(ExecContextBaselineSupport.TaskRow::key).sorted().toList(),
+                () -> "nothing new became real: " + afterRerun);
+        assertEquals(firstReal, taskOf(copyId, "first"), "the same record of 'first'");
+        rowsAfterRerun.forEach(r -> assertEquals(EnumsApi.TaskExecState.OK, r.state(), () -> r.key() + " ended OK: " + afterRerun));
+        final List<String> handedOutRerun = rerun.steps().stream().flatMap(List::stream).toList();
+        assertEquals(1, handedOutRerun.stream().filter(k -> k.startsWith("first@")).count(), () -> "'first' ran again: " + afterRerun);
+        assertEquals(1, handedOutRerun.stream().filter(k -> k.startsWith("second@")).count(), () -> "'second' ran: " + afterRerun);
+        assertEquals(0, handedOutRerun.stream().filter(k -> k.startsWith("start@") || k.startsWith("wrapper@")).count(),
+                () -> "'start' and 'wrapper' did not run: " + afterRerun);
+        assertStillReferences(copyId, notReset, "after the reset by id");
+
+        assertEquals(sourceBefore, records(sourceId), "the source's Task, Variable, segment and join records are byte-identical");
+    }
+
     /**
      * 072 Phase 13 - the lookup of a Variable by name (VariableTxService) in a copy: a level-1 line's {@code v1} is a
      * Variable of the source, named only by the copy's entries. Graft input binding and internal functions find their
@@ -310,7 +436,7 @@ public class ExecContextMaterializeTest extends PreparingSourceCode {
         final Variable owners = variables(sourceId).stream().filter(v -> "v1".equals(v.name) && line.equals(v.taskContextId))
                 .findFirst().orElseThrow(() -> new AssertionError("FIXTURE: the source has 'v1' at " + line));
 
-        final Variable found = variableReadOnlyTxService.findVariableInAllInternalContexts("v1", line, copyId);
+        final Variable found = variableTxService.findVariableInAllInternalContexts("v1", line, copyId);
         final Variable exact = variableTxService.findVariableByExactTaskContextId("v1", line, copyId);
 
         // CT Green-1: the copy has no row of 'v1' - a lookup by the copy's ExecContext id finds nothing
@@ -352,7 +478,7 @@ public class ExecContextMaterializeTest extends PreparingSourceCode {
     private Set<Long> namedByEntries(Long ecId, String name) {
         final Set<Long> out = new TreeSet<>();
         for (Long id : segmentRepository.findIdsByExecContextId(ecId)) {
-            for (ExecContextApiData.VariableState e : segmentRepository.findById(id).orElseThrow().getExecContextSegmentParams().variableStates) {
+            for (ExecContextApiData.VariableState e : partTxService.variableState(id).getExecContextSegmentVariableStateParams().variableStates) {
                 for (List<ExecContextApiData.VariableInfo> infos : Arrays.asList(e.outputs, e.inputs)) {
                     if (infos != null) {
                         infos.stream().filter(vi -> vi.id != null && name.equals(vi.name)).forEach(vi -> out.add(vi.id));
@@ -446,10 +572,14 @@ public class ExecContextMaterializeTest extends PreparingSourceCode {
 
         // what RG does to a Variable of its STAGE (RgObjectiveApplyService.overwriteVariableInClone): reset it, then store
         final byte[] bytes = "second".getBytes(StandardCharsets.UTF_8);
-        ExecContextSyncService.getWithSyncVoid(copyId, () -> VariableSyncService.getWithSyncVoid(produced.id,
-                () -> variableTxService.resetVariableTx(copyId, produced.id)));
-        ExecContextSyncService.getWithSyncVoid(copyId, () -> VariableSyncService.getWithSyncVoid(produced.id,
-                () -> variableTxService.storeVariable(new ByteArrayInputStream(bytes), bytes.length, copyId, produceRef, produced.id)));
+        // 076 Phase 7: a write that makes a Task real writes the part records of its segments - each transaction under
+        // the locks of every part record of the copy
+        ExecContextSyncService.getWithSyncVoid(copyId, () -> SegmentLocks.withLocksVoid(segmentReadService.partRecordIdsOfExecContext(copyId, SegmentLocks.PARTS_ALL),
+                () -> VariableSyncService.getWithSyncVoid(produced.id,
+                () -> variableTxService.resetVariableTx(copyId, produced.id))));
+        ExecContextSyncService.getWithSyncVoid(copyId, () -> SegmentLocks.withLocksVoid(segmentReadService.partRecordIdsOfExecContext(copyId, SegmentLocks.PARTS_ALL),
+                () -> VariableSyncService.getWithSyncVoid(produced.id,
+                () -> variableTxService.storeVariable(new ByteArrayInputStream(bytes), bytes.length, copyId, produceRef, produced.id))));
 
         // produce became real, with its state
         final List<TaskImpl> own = taskRepository.findByExecContextIdReadOnly(copyId);
@@ -457,7 +587,7 @@ public class ExecContextMaterializeTest extends PreparingSourceCode {
         final TaskImpl produceReal = own.getFirst();
         assertEquals("produce", produceReal.getTaskParamsYaml().task.processCode);
         assertEquals(produceOwner.execState, produceReal.execState, "its state is unchanged");
-        final Map<Long, ExecContextSegmentParams.Vertex> v = vertices(copyId);
+        final Map<Long, ExecContextSegmentGraphParams.Vertex> v = vertices(copyId);
         assertFalse(v.get(produceReal.id).ref);
         assertFalse(v.containsKey(produceRef), "the entry was renamed");
         assertTrue(v.get(consumeRef).ref, "consume stays a reference");

@@ -155,6 +155,13 @@ public class EventsBoundedToTx {
 
     @Async
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    public void handleInternalFunctionQueueCleanByExecContextIdTxEvent(InternalFunctionQueueCleanByExecContextIdTxEvent event) {
+        // the STOPPED state is committed before the queue is cleaned - a Task taken from the queue after that sees it
+        eventPublisher.publishEvent(event.to());
+    }
+
+    @Async
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void handleNewWebsocketTxEvent(NewWebsocketTxEvent event) {
         eventPublisher.publishEvent(event.to());
     }

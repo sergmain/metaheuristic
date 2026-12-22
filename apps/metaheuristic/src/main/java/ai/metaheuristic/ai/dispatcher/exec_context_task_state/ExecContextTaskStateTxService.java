@@ -16,11 +16,11 @@
 
 package ai.metaheuristic.ai.dispatcher.exec_context_task_state;
 
-import ai.metaheuristic.ai.dispatcher.data.ExecContextData;
 import ai.metaheuristic.ai.dispatcher.data.TaskData;
 import ai.metaheuristic.ai.dispatcher.event.EventPublisherService;
 import ai.metaheuristic.ai.dispatcher.event.events.FindUnassignedTasksAndRegisterInQueueTxEvent;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextOperationStatusWithTaskList;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentStateTxService;
 import ai.metaheuristic.ai.dispatcher.task.TaskExecStateService;
 import ai.metaheuristic.ai.dispatcher.task.TaskProviderTopLevelService;
 import ai.metaheuristic.ai.dispatcher.task.TaskQueue;
@@ -50,7 +50,7 @@ public class ExecContextTaskStateTxService {
 
     private final TaskExecStateService taskExecStateService;
     private final EventPublisherService eventPublisherService;
-    private final ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentStateTxService segmentStateTxService;
+    private final ExecContextSegmentStateTxService segmentStateTxService;
 
     public record TransferStateResult(TaskQueue.TaskGroups taskGroups, Set<TaskData.TaskWithState> skippedTasks) {}
 
@@ -60,7 +60,9 @@ public class ExecContextTaskStateTxService {
     @Transactional(rollbackFor = CommonRollbackException.class)
     public ExecContextOperationStatusWithTaskList updateTaskExecStatesInGraph(Long execContextId, List<TaskData.TaskWithStateAndTaskContextId> taskWithStates) {
         // 041 Phase 21: the task-state lock is keyed by the ExecContext id
-        ExecContextTaskStateSyncService.checkWriteLockPresent(execContextId);
+        // 076 Phase 7: no ExecContext-keyed lock any more - each task-state record written checks its own lock
+        // (ExecContextSegmentPartTxService / SegmentLocks.checkLocked). Was:
+        // ExecContextTaskStateSyncService.checkWriteLockPresent(execContextId);
 
         final ExecContextOperationStatusWithTaskList status = segmentStateTxService.updateTaskExecStates(execContextId, taskWithStates);
 
@@ -72,7 +74,8 @@ public class ExecContextTaskStateTxService {
 
     @Transactional(rollbackFor = CommonRollbackException.class)
     public TransferStateResult transferStateFromTaskQueueToExecContext(Long execContextId) {
-        ExecContextTaskStateSyncService.checkWriteLockPresent(execContextId);
+        // 076 Phase 7: each task-state record written checks its own lock. Was:
+        // ExecContextTaskStateSyncService.checkWriteLockPresent(execContextId);
 
         TaskQueue.TaskGroups taskGroups = TaskProviderTopLevelService.getTaskGroupForTransferring(execContextId);
         if (taskGroups.groups.isEmpty()) {

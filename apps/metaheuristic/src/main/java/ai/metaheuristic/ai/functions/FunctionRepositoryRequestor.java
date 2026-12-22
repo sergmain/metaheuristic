@@ -32,12 +32,13 @@ import ai.metaheuristic.ai.utils.RestUtils;
 import ai.metaheuristic.ai.yaml.dispatcher_lookup.DispatcherLookupExtendedParams;
 import ai.metaheuristic.ai.yaml.metadata.MetadataParamsYaml;
 import ai.metaheuristic.commons.CommonConsts;
+import ai.metaheuristic.commons.comm.DispatcherExchange;
 import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.client.HttpComponentsClientHttpRequestFactory;
 import org.springframework.http.converter.StringHttpMessageConverter;
 import org.jspecify.annotations.Nullable;
-import org.springframework.web.client.RestTemplate;
+import org.springframework.web.client.RestClient;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Random;
@@ -56,24 +57,22 @@ public class FunctionRepositoryRequestor implements ProcessorShutdownInterface {
 
     private final ProcessorAndCoreData.DispatcherUrl dispatcherUrl;
     private final ProcessorEnvironment processorEnvironment;
+    // plan 081: the transport of the function-repository channel
+    private final DispatcherExchange dispatcherExchange;
     // TODO p5 2023-11-16 do we need to move this to Utils class?
-    private static final HttpComponentsClientHttpRequestFactory REQUEST_FACTORY = DispatcherUtils.getHttpRequestFactory();
-    private final RestTemplate restTemplate;
     private final DispatcherLookupExtendedParams.DispatcherLookupExtended dispatcher;
     private final String dispatcherRestUrl;
 
-    private static final Random R = new Random();
-
     public FunctionRepositoryRequestor(
         ProcessorAndCoreData.DispatcherUrl dispatcherUrl, Globals globals,
-        ProcessorEnvironment processorEnvironment, FunctionRepositoryProcessorService functionRepositoryProcessorService) {
+        ProcessorEnvironment processorEnvironment, FunctionRepositoryProcessorService functionRepositoryProcessorService,
+        DispatcherExchange dispatcherExchange) {
 
         this.dispatcherUrl = dispatcherUrl;
         this.globals = globals;
         this.processorEnvironment = processorEnvironment;
         this.functionRepositoryProcessorService = functionRepositoryProcessorService;
-        this.restTemplate = new RestTemplate(REQUEST_FACTORY);
-        this.restTemplate.getMessageConverters().add(0, new StringHttpMessageConverter(StandardCharsets.UTF_8));
+        this.dispatcherExchange = dispatcherExchange;
         this.dispatcher = this.processorEnvironment.getProcessorEnv().dispatcherLookupExtendedService().lookupExtendedMap.get(dispatcherUrl);
         if (this.dispatcher == null) {
             throw new IllegalStateException("778.030 Can't find dispatcher config for url " + dispatcherUrl);
@@ -137,10 +136,9 @@ public class FunctionRepositoryRequestor implements ProcessorShutdownInterface {
     @SneakyThrows
     @Nullable
     private FunctionRepositoryResponseParams makeQuery(FunctionRepositoryRequestParams frrp) {
-        final String url = dispatcherRestUrl + '/' + R.nextInt(100_000, 1_000_000);
         String yaml = FunctionRepositoryRequestParamsUtils.UTILS.toString(frrp);
 
-        final String result = RestUtils.makeRequest(restTemplate, url, yaml, dispatcher.authHeader, dispatcherRestUrl);
+        final String result = dispatcherExchange.functionRepository(dispatcherUrl.url, yaml).value();
 
         if (result == null) {
             log.warn("778.090 Dispatcher returned null as a result");

@@ -18,18 +18,29 @@ package ai.metaheuristic.ai.processor;
 
 import ai.metaheuristic.ai.Consts;
 import ai.metaheuristic.ai.Globals;
+import ai.metaheuristic.ai.dispatcher.event.events.NewWebsocketEvent;
 import ai.metaheuristic.ai.functions.FunctionRepositoryProcessorService;
 import ai.metaheuristic.ai.functions.FunctionRepositoryRequestor;
+import ai.metaheuristic.ai.processor.processor_environment.JvmDispatcherLookupExtendedParams;
 import ai.metaheuristic.ai.processor.processor_environment.ProcessorEnvironment;
 import ai.metaheuristic.ai.shutdown.ProcessorShutdownInterface;
 import ai.metaheuristic.ai.yaml.dispatcher_lookup.DispatcherLookupExtendedParams;
+import ai.metaheuristic.ai.yaml.ws_event.WebsocketEventParams;
+import ai.metaheuristic.commons.comm.DispatcherExchange;
 import lombok.extern.slf4j.Slf4j;
+import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Profile;
+import org.springframework.context.event.EventListener;
+import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.LongSupplier;
 
 import static ai.metaheuristic.ai.processor.ProcessorAndCoreData.DispatcherUrl;
 
@@ -37,6 +48,8 @@ import static ai.metaheuristic.ai.processor.ProcessorAndCoreData.DispatcherUrl;
  * @author Serge
  * Date: 11/21/2020
  * Time: 10:40 AM
+ *
+ * <p>Error code prefix: {@code 01.869.} (unique to this class).
  */
 @Service
 //@EnableScheduling
@@ -68,6 +81,11 @@ public class DispatcherRequestorHolderService implements ProcessorShutdownInterf
     }
     public final Map<DispatcherUrl, Requesters> dispatcherRequestorMap = new HashMap<>();
 
+    // plan 081: comm-jvm - the Dispatcher's push arrives as NewWebsocketEvent (JvmDispatcherEventListener), not over STOMP.
+    // ! No @Async (or other proxied) method in this class: Schedulers and ProcessorEventBusService read
+    // dispatcherRequestorMap straight off the injected bean, and a proxy's copy of that field is never initialized.
+    private final boolean commJvm;
+
     @Autowired
     public DispatcherRequestorHolderService(
         Globals globals,
@@ -77,24 +95,43 @@ public class DispatcherRequestorHolderService implements ProcessorShutdownInterf
         ProcessorCommandProcessor processorCommandProcessor,
         ProcessorKeepAliveProcessor processorKeepAliveProcessor,
         ProcessorEnvironment processorEnvironment,
-        FunctionRepositoryProcessorService functionRepositoryProcessorService
+        FunctionRepositoryProcessorService functionRepositoryProcessorService,
+        DispatcherExchange dispatcherExchange
     ) {
+        this.commJvm = globals.activeProfilesSet.contains(Consts.COMM_JVM_PROFILE);
 
         for (Map.Entry<DispatcherUrl, DispatcherLookupExtendedParams.DispatcherLookupExtended> entry : processorEnvironment.getProcessorEnv().dispatcherLookupExtendedService().lookupExtendedMap.entrySet()) {
             final DispatcherLookupExtendedParams.DispatcherLookupExtended dispatcher = entry.getValue();
             final DispatcherRequestor dispatcherRequestor = new DispatcherRequestor(dispatcher.getDispatcherUrl(), globals,
                 processorTaskService, processorService, processorEnvironment.getProcessorEnv().metadataParams(), currentExecState,
                 processorEnvironment.getProcessorEnv().dispatcherLookupExtendedService(), processorCommandProcessor,
-                globals.activeProfilesSet.contains(Consts.WEBSOCKET_PROFILE)
+                // a comm-jvm Processor starts no STOMP client
+                dispatcherExchange, !commJvm && globals.activeProfilesSet.contains(Consts.WEBSOCKET_PROFILE)
             );
 
             final ProcessorKeepAliveRequestor keepAliveRequestor = new ProcessorKeepAliveRequestor(
-                    dispatcher.dispatcherUrl, globals, processorService, processorKeepAliveProcessor, processorEnvironment);
+                    dispatcher.dispatcherUrl, globals, processorService, processorKeepAliveProcessor, processorEnvironment, dispatcherExchange);
 
-            final FunctionRepositoryRequestor functionRepositoryRequestor = new FunctionRepositoryRequestor(dispatcher.dispatcherUrl, globals, processorEnvironment, functionRepositoryProcessorService);
+            final FunctionRepositoryRequestor functionRepositoryRequestor = new FunctionRepositoryRequestor(dispatcher.dispatcherUrl, globals, processorEnvironment, functionRepositoryProcessorService, dispatcherExchange);
 
             dispatcherRequestorMap.put(dispatcher.dispatcherUrl, new Requesters(dispatcherRequestor, keepAliveRequestor, functionRepositoryRequestor));
         }
+    }
+
+    /**
+     * Hands the requestor of dispatcherUrl a WebsocketEventParams with the event's type and a new id; nothing is called
+     * when that url has no requestor. Called by JvmDispatcherEventListener under comm-jvm.
+     */
+    public static void routeNewWebsocketEvent(NewWebsocketEvent event, DispatcherUrl dispatcherUrl,
+            Function<DispatcherUrl, @Nullable Consumer<WebsocketEventParams>> consumerByUrl, LongSupplier eventId) {
+        final Consumer<WebsocketEventParams> consumer = consumerByUrl.apply(dispatcherUrl);
+        if (consumer==null) {
+            return;
+        }
+        final WebsocketEventParams params = new WebsocketEventParams();
+        params.type = event.type;
+        params.eventId = eventId.getAsLong();
+        consumer.accept(params);
     }
 
 }

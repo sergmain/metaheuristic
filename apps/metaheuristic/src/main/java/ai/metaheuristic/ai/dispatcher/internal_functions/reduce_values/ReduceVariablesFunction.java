@@ -22,7 +22,6 @@ import ai.metaheuristic.ai.dispatcher.beans.Variable;
 import ai.metaheuristic.ai.dispatcher.data.ReduceVariablesData;
 import ai.metaheuristic.api.dispatcher.InternalFunction;
 import ai.metaheuristic.ai.dispatcher.variable.VariableTxService;
-import ai.metaheuristic.ai.dispatcher.variable.VariableReadOnlyTxService;
 import ai.metaheuristic.ai.dispatcher.variable_global.GlobalVariableTxService;
 import ai.metaheuristic.ai.exceptions.InternalFunctionException;
 import ai.metaheuristic.ai.utils.TxUtils;
@@ -58,7 +57,6 @@ import static ai.metaheuristic.ai.Enums.InternalFunctionProcessing.number_of_out
 public class ReduceVariablesFunction implements InternalFunction {
 
     private final VariableTxService variableService;
-    private final VariableReadOnlyTxService variableReadOnlyTxService;
     private final GlobalVariableTxService globalVariableService;
 
     @Override
@@ -137,7 +135,7 @@ public class ReduceVariablesFunction implements InternalFunction {
         ReduceVariablesData.Request request = new ReduceVariablesData.Request();
 
         for (ReduceVariablesConfigParamsYaml.ByInstance byInstance : config.config.reduceByInstance) {
-            Variable sv = variableReadOnlyTxService.findVariableInAllInternalContexts(byInstance.inputIs, taskContextId, execContextId);
+            Variable sv = variableService.findVariableInAllInternalContexts(byInstance.inputIs, taskContextId, execContextId);
             if (sv==null) {
                 throw new InternalFunctionException(Enums.InternalFunctionProcessing.meta_not_found,
                                 "961.200 Input variable "+byInstance.inputIs+" wasn't found");

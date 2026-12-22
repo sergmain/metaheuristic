@@ -19,6 +19,7 @@ package ai.metaheuristic.ai.dispatcher.secret;
 import ai.metaheuristic.ai.dispatcher.processor.security.ProcessorKeyResolver;
 import ai.metaheuristic.ai.dispatcher.vault.VaultService;
 import ai.metaheuristic.commons.security.CreateKeys;
+import ai.metaheuristic.commons.security.KemKeys;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 
@@ -126,7 +127,7 @@ public class SealedSecretVaultLockedTest {
     }
 
     private static SealedSecretService service(VaultService vault) throws Exception {
-        return new SealedSecretService(vault, new EnrolledProcessorKeyResolver(new CreateKeys(2048).getPublicKey()));
+        return new SealedSecretService(vault, new EnrolledProcessorKeyResolver(new CreateKeys(2048).getPublicKey(), KemKeys.generate().getPublic()));
     }
 
     /**
@@ -174,15 +175,18 @@ public class SealedSecretVaultLockedTest {
     /** An enrolled Processor, carrying a really generated key rather than an answer built for a branch. */
     static class EnrolledProcessorKeyResolver extends ProcessorKeyResolver {
         private final PublicKey pub;
+        private final PublicKey kem;
 
-        EnrolledProcessorKeyResolver(PublicKey pub) {
+        EnrolledProcessorKeyResolver(PublicKey pub, PublicKey kem) {
             super(null);
             this.pub = pub;
+            this.kem = kem;
         }
 
+        // sealFor reads both keys through keysFor; publicKeyFor delegates to it
         @Override
-        public Optional<PublicKey> publicKeyFor(long processorId) {
-            return Optional.of(pub);
+        public Optional<ProcessorPublicKeys> keysFor(long processorId) {
+            return Optional.of(new ProcessorPublicKeys(pub, kem));
         }
 
         // sealFor reads the keys through keysFor (SealedSecret v2); this Processor carries no ML-KEM key

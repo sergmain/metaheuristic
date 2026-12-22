@@ -22,6 +22,7 @@ import ai.metaheuristic.ai.dispatcher.data.TaskData;
 import ai.metaheuristic.ai.dispatcher.event.events.ResetTaskEvent;
 import ai.metaheuristic.ai.dispatcher.event.events.ResetTaskShortEvent;
 import ai.metaheuristic.ai.dispatcher.event.events.ResetTasksWithErrorEvent;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentStateTxService;
 import ai.metaheuristic.ai.dispatcher.execution_gate.ExecutionGateService;
 import ai.metaheuristic.ai.dispatcher.execution_gate.ExecutionGateUtils;
 import ai.metaheuristic.ai.dispatcher.repositories.ProcessorCoreRepository;
@@ -30,9 +31,9 @@ import ai.metaheuristic.ai.yaml.function_exec.FunctionExecUtils;
 import ai.metaheuristic.commons.utils.FunctionAnalyzerUtils;
 import ai.metaheuristic.commons.yaml.function.FunctionConfigYaml;
 import org.jspecify.annotations.Nullable;
-import ai.metaheuristic.ai.dispatcher.exec_context_task_state.ExecContextTaskStateSyncService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentReadService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentLocks;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
-import ai.metaheuristic.ai.dispatcher.task.TaskTxService;
 import ai.metaheuristic.ai.utils.TxUtils;
 import ai.metaheuristic.api.ConstsApi;
 import ai.metaheuristic.api.EnumsApi;
@@ -62,12 +63,13 @@ import java.util.List;
 public class ExecContextTaskResettingTopLevelService {
 
     private final TaskRepository taskRepository;
-    private final TaskTxService taskTxService;
     private final ExecContextTaskResettingService execContextTaskResettingService;
     private final ExecContextCache execContextCache;
     private final ExecutionGateService executionGateService;
     private final ProcessorCoreRepository processorCoreRepository;
-    private final ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentStateTxService segmentStateTxService;
+    private final ExecContextSegmentStateTxService segmentStateTxService;
+    // 076 Phase 7: the lock set of a recovery reset - the task-state records of the Tasks' segments
+    private final ExecContextSegmentReadService segmentReadService;
 
     private final MultiTenantedQueue<Long, ResetTasksWithErrorEvent> resetTasksWithErrorEventThreadedPool =
             new MultiTenantedQueue<>(100, ConstsApi.SECONDS_10, true, "ExecContextTaskResetting-", this::resetTasksWithErrorForRecovery);
@@ -101,7 +103,7 @@ public class ExecContextTaskResettingTopLevelService {
     @Async
     @EventListener
     public void resetTaskShort(ResetTaskShortEvent event) {
-        TaskImpl task = taskTxService.findByIdReadOnly(event.taskId);
+        TaskImpl task = taskRepository.findByIdReadOnly(event.taskId);
         if (task==null || EnumsApi.TaskExecState.isFinishedState(task.execState)) {
             return;
         }
@@ -162,7 +164,7 @@ public class ExecContextTaskResettingTopLevelService {
 
         final List<TaskData.TaskWithRecoveryStatus> statuses = new ArrayList<>(taskIds.size()+1);
         for (Long taskId : taskIds) {
-            TaskImpl task = taskTxService.findByIdReadOnly(taskId);
+            TaskImpl task = taskRepository.findByIdReadOnly(taskId);
             if (task==null) {
                 continue;
             }
@@ -193,8 +195,11 @@ public class ExecContextTaskResettingTopLevelService {
             log.warn("999.010 resetTasksWithErrorForRecovery: task #{}, currentState: {}, targetState: {}, triesWasMade: {}, maxTries: {}, execContextId: {}", taskId, EnumsApi.TaskExecState.from(task.execState), targetState, triesWasMade, maxTries, event.execContextId);
             statuses.add(new TaskData.TaskWithRecoveryStatus(taskId, tries, targetState));
         }
+        // 076 Phase 7: the task-state records of the reset Tasks' segments - they guard the states and the tries (2.3.13);
+        // an ERROR finish writes through its own event. Was: ExecContextTaskStateSyncService.getWithSyncVoid(ec.id, ...)
         ExecContextSyncService.getWithSyncVoid(event.execContextId, ()->
-                ExecContextTaskStateSyncService.getWithSyncVoid(ec.id,
+                SegmentLocks.withLocksVoid(segmentReadService.partRecordIdsOfTasks(ec.id,
+                                statuses.stream().map(s -> s.taskId).toList(), SegmentLocks.PARTS_TASK_STATE),
                         () -> execContextTaskResettingService.resetTasksWithErrorForRecovery(event.execContextId, statuses)));
         int i=0;
     }

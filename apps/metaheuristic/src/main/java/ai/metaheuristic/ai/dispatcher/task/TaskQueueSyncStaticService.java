@@ -40,13 +40,17 @@ public class TaskQueueSyncStaticService {
     }
 
     public static void checkWriteLockPresent() {
-        if (!getWriteLock().isHeldByCurrentThread()) {
+        // 2026-12-08: getWriteLock() counts a user of ID in CommonSync, and nothing here unlocks it. Was:
+        // if (!getWriteLock().isHeldByCurrentThread()) {
+        if (!commonSync.isWriteLockedByCurrentThread(ID)) {
             throw new IllegalStateException("975.020 Must be locked by WriteLock");
         }
     }
 
     public static void checkWriteLockNotPresent() {
-        if (getWriteLock().isHeldByCurrentThread()) {
+        // 2026-12-08: getWriteLock() counts a user of ID in CommonSync, and nothing here unlocks it. Was:
+        // if (getWriteLock().isHeldByCurrentThread()) {
+        if (commonSync.isWriteLockedByCurrentThread(ID)) {
             throw new IllegalStateException("975.025 The thread was already locked by WriteLock");
         }
     }

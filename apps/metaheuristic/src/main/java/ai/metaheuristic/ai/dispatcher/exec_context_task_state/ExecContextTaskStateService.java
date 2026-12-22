@@ -24,10 +24,11 @@ import ai.metaheuristic.ai.dispatcher.event.events.TransferStateFromTaskQueueToE
 import ai.metaheuristic.ai.dispatcher.event.events.UpdateTaskExecStatesInExecContextEvent;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextCache;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextOperationStatusWithTaskList;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentReadService;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentLocks;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
-import ai.metaheuristic.ai.dispatcher.task.TaskTxService;
-import ai.metaheuristic.ai.utils.TxUtils;
 import ai.metaheuristic.ai.dispatcher.task.TaskExecStateService;
+import ai.metaheuristic.ai.dispatcher.task.TaskProviderTopLevelService;
 import ai.metaheuristic.ai.dispatcher.task.TaskQueue;
 import ai.metaheuristic.ai.dispatcher.task.TaskSyncService;
 import ai.metaheuristic.commons.exceptions.CommonRollbackException;
@@ -60,9 +61,10 @@ public class ExecContextTaskStateService {
 
     private final ExecContextTaskStateTxService execContextTaskStateService;
     private final TaskRepository taskRepository;
-    private final TaskTxService taskTxService;
     private final ExecContextCache execContextCache;
     private final TaskExecStateService taskExecStateService;
+    // 076 Phase 7: the lock set of a state change - the task-state records of its Tasks' segments
+    private final ExecContextSegmentReadService segmentReadService;
 
 
     private final MultiTenantedQueue<Long, TransferStateFromTaskQueueToExecContextEvent> threadedPoolMap =
@@ -105,7 +107,7 @@ public class ExecContextTaskStateService {
             // 041 Phase 9: neither the whole graph nor the whole task-state record is loaded; a Task whose segment state
             // already equals its MH_TASK state is skipped inside the segment state change (SegmentStateChange.apply)
             for (Long taskId : event.taskIds) {
-                TaskImpl task = taskTxService.findByIdReadOnly(taskId);
+                TaskImpl task = taskRepository.findByIdReadOnly(taskId);
                 if (task==null) {
                     continue;
                 }
@@ -118,7 +120,10 @@ public class ExecContextTaskStateService {
                 taskWithStates.add(new TaskData.TaskWithStateAndTaskContextId(taskId, taskExecState, taskParams.task.taskContextId));
             }
             if (!taskWithStates.isEmpty()) {
-                ExecContextTaskStateSyncService.getWithSyncNullable(ec.id,
+                // 076 Phase 7: the task-state records of the Tasks' segments; those of the closure and of the joins come
+                // through the retry (SegmentLocks). Was: ExecContextTaskStateSyncService.getWithSyncNullable(ec.id, ...)
+                SegmentLocks.withLocks(segmentReadService.partRecordIdsOfTasks(ec.id,
+                                taskWithStates.stream().map(t -> t.taskId).toList(), SegmentLocks.PARTS_TASK_STATE),
                     () -> updateTaskExecStatesExecContext(event.execContextId, taskWithStates));
             }
 
@@ -145,7 +150,10 @@ public class ExecContextTaskStateService {
             int i = 1;
             long mills = System.currentTimeMillis();
             do {
-                TaskQueue.TaskGroups taskGroup = ExecContextTaskStateSyncService.getWithSync(event.execContextId,
+                // 076 Phase 7: the task-state records of the segments of the Tasks in the groups ready for transferring, as
+                // read before the transaction; the transaction re-reads the groups, and what it finds more comes through
+                // the retry. Was: ExecContextTaskStateSyncService.getWithSync(event.execContextId, ...)
+                TaskQueue.TaskGroups taskGroup = SegmentLocks.withLocks(transferLockSet(event.execContextId),
                     ()-> transferStateFromTaskQueueToExecContext(event.execContextId));
                 if (taskGroup.groups.isEmpty()) {
                     break;
@@ -168,20 +176,31 @@ public class ExecContextTaskStateService {
      * (in the TxService); the transient graph/DB split is absorbed by reconciliation.
      */
     private void persistSkippedTasksInDb(Set<TaskData.TaskWithState> skippedTasks) {
-        TxUtils.checkTxNotExists();
-
         for (TaskData.TaskWithState t : skippedTasks) {
             if (t.state != EnumsApi.TaskExecState.SKIPPED) {
                 // rn only SKIPPED state must go here
                 throw new IllegalStateException("(t.state!=SKIPPED)");
             }
-            if (taskTxService.findByIdReadOnly(t.taskId) == null) {
+            if (taskRepository.findByIdReadOnly(t.taskId) == null) {
                 log.error("305.200 Graph state is compromised, found task in graph but it doesn't exist in db");
                 continue;
             }
             TaskSyncService.getWithSyncVoid(t.taskId,
                 () -> taskExecStateService.updateTaskExecStates(t.taskId, EnumsApi.TaskExecState.SKIPPED, true));
         }
+    }
+
+    /** 076 Phase 7: the task-state records of the segments of the Tasks in the groups now ready for transferring. */
+    private Map<ai.metaheuristic.ai.spi.ExecContextSegmentSpi.Part, Set<Long>> transferLockSet(Long execContextId) {
+        final List<Long> taskIds = new ArrayList<>();
+        for (TaskQueue.TaskGroup group : TaskProviderTopLevelService.getTaskGroupForTransferring(execContextId).groups) {
+            for (TaskQueue.AllocatedTask task : group.tasks) {
+                if (task != null) {
+                    taskIds.add(task.queuedTask.taskId);
+                }
+            }
+        }
+        return segmentReadService.partRecordIdsOfTasks(execContextId, taskIds, SegmentLocks.PARTS_TASK_STATE);
     }
 
     public TaskQueue.TaskGroups transferStateFromTaskQueueToExecContext(Long execContextId) {

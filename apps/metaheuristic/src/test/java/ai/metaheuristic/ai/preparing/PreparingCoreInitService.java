@@ -43,6 +43,7 @@ import org.springframework.context.annotation.Profile;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
 
+import java.util.List;
 import java.util.UUID;
 
 
@@ -66,6 +67,20 @@ public class PreparingCoreInitService {
     private final ProcessorCoreTxService processorCoreService;
     private final TaskWithInternalContextEventService taskWithInternalContextEventService;
     private final ai.metaheuristic.ai.dispatcher.execution_gate.ExecutionGateService executionGateService;
+
+    /** The Functions the shared Processor reports ready. */
+    private static final List<String> SHARED_READY_FUNCTIONS = List.of(
+            PreparingConsts.TEST_FIT_FUNCTION, PreparingConsts.TEST_PREDICT_FUNCTION,
+            "function-01:1.1", "function-02:1.1", "function-03:1.1", "function-04:1.1", "function-05:1.1");
+
+    /**
+     * Records the shared Processor's report of its ready Functions in this context's ExecutionGateService. The readiness
+     * is in-memory state of the bean, so every Spring context the shared infra is used in needs the report - while the
+     * infra itself is built once per JVM.
+     */
+    public void recordSharedFunctionReadiness(Long processorId) {
+        SHARED_READY_FUNCTIONS.forEach(f -> executionGateService.recordFunctionReadiness(f, processorId));
+    }
 
     @SneakyThrows
     public PreparingData.PreparingCodeData beforePreparingCore() {
@@ -107,14 +122,7 @@ public class PreparingCoreInitService {
         data.processor = processorTxService.createProcessor(description, null, ss);
         log.info("processorRepository.save() was finished for {} milliseconds", System.currentTimeMillis() - mills);
 
-        executionGateService.recordFunctionReadiness(PreparingConsts.TEST_FIT_FUNCTION, data.processor.id);
-        executionGateService.recordFunctionReadiness(PreparingConsts.TEST_PREDICT_FUNCTION, data.processor.id);
-
-        executionGateService.recordFunctionReadiness("function-01:1.1", data.processor.id);
-        executionGateService.recordFunctionReadiness("function-02:1.1", data.processor.id);
-        executionGateService.recordFunctionReadiness("function-03:1.1", data.processor.id);
-        executionGateService.recordFunctionReadiness("function-04:1.1", data.processor.id);
-        executionGateService.recordFunctionReadiness("function-05:1.1", data.processor.id);
+        recordSharedFunctionReadiness(data.processor.id);
 
 
         // Prepare processor's cores

@@ -36,6 +36,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.test.context.ActiveProfiles;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -48,6 +49,10 @@ import static org.junit.jupiter.api.Assertions.*;
  *
  * <p>Every ExecContext id and join Task id comes from {@link SharedItEnv#uniqueLong()}, so rows written by one
  * {@code @Test} never meet another's in the shared DB.
+ *
+ * <p>076-EXEC-CONTEXT-SEGMENT-SPLIT-PLAN, Phase 9: the segment record keeps only the tries of its Tasks
+ * ({@code ExecContextSegmentParams} version 3) and has no {@code STRUCTURE_HASH} - the lines, states and the hash are in
+ * the part records; what round-trips through the segment record is the tries.
  */
 @SpringBootTest(classes = MhComplexTestConfig.class)
 @ActiveProfiles({"dispatcher", "h2", "test", "mh-test-lm"})
@@ -61,19 +66,16 @@ public class ExecContextSegmentSchemaTest extends MhSharedItTest {
     @Autowired private IdsRepository idsRepository;
 
     private ExecContextSegment segment(Long execContextId, String lineCtxId, Long forkTaskId) {
+        // 076 Phase 9: the segment's params are its tries only
         ExecContextSegmentParams p = new ExecContextSegmentParams();
-        ExecContextSegmentParams.Line line = new ExecContextSegmentParams.Line(lineCtxId, forkTaskId);
-        line.tasks.add(new ExecContextSegmentParams.Vertex(11L, null));
-        line.tasks.add(new ExecContextSegmentParams.Vertex(12L, "terminal"));
-        p.lines.add(line);
-        p.states.put(11L, EnumsApi.TaskExecState.OK);
+        p.triesWasMade.put(11L, 2);
+        p.triesWasMade.put(12L, 1);
 
         ExecContextSegment s = new ExecContextSegment();
         s.id = idService.allocate();
         s.execContextId = execContextId;
         s.lineCtxId = lineCtxId;
         s.forkTaskId = forkTaskId;
-        s.structureHash = "0".repeat(64);
         s.createdOn = System.currentTimeMillis();
         s.updateParams(p);
         return s;
@@ -89,15 +91,14 @@ public class ExecContextSegmentSchemaTest extends MhSharedItTest {
         ExecContextSegment read = segmentRepository.findByExecContextIdAndLineCtxId(ecId, "1,2#1");
         assertNotNull(read, "the segment must be found by (ExecContext, line ctx)");
         assertEquals(7L, read.forkTaskId);
-        assertEquals("0".repeat(64), read.structureHash);
         assertNotNull(read.version, "the record must be versioned");
 
+        // 076 Phase 9: the tries round-trip through the record; nothing else is in its params
         ExecContextSegmentParams p = read.getExecContextSegmentParams();
-        assertEquals(1, p.lines.size());
-        assertEquals("1,2#1", p.lines.getFirst().ctx);
-        assertEquals(List.of(11L, 12L), p.lines.getFirst().tasks.stream().map(v -> v.taskId).toList());
-        assertEquals("terminal", p.lines.getFirst().tasks.get(1).tag);
-        assertEquals(EnumsApi.TaskExecState.OK, p.states.get(11L));
+        assertEquals(3, p.version);
+        assertEquals(Map.of(11L, 2, 12L, 1), p.triesWasMade);
+        assertFalse(read.getParams().contains("\"lines\""), read.getParams());
+        assertFalse(read.getParams().contains("\"states\""), read.getParams());
 
         assertEquals(1, segmentRepository.findIdsByExecContextId(ecId).size(), "one segment in this ExecContext");
         assertEquals(1, segmentRepository.findIdsByExecContextId(otherEcId).size(), "the same line ctx in another ExecContext is a different segment");
@@ -163,19 +164,16 @@ public class ExecContextSegmentSchemaTest extends MhSharedItTest {
         s.forkTaskId = 7L;
         s.createdOn = System.currentTimeMillis();
         s.lineCtxId = SegmentLineCtx.lineCtx("1,17", 4, id);
+        // 076 Phase 9: the params are the tries only; the structure hash is the graph record's (no STRUCTURE_HASH here)
         final ExecContextSegmentParams p = new ExecContextSegmentParams();
-        final ExecContextSegmentParams.Line line = new ExecContextSegmentParams.Line(s.lineCtxId, 7L);
-        line.tasks.add(new ExecContextSegmentParams.Vertex(21L, null));
-        p.lines.add(line);
+        p.triesWasMade.put(21L, 3);
         s.updateParams(p);
-        s.structureHash = SegmentStructureHash.structureHash(SegmentParamsConverter.segment(s.lineCtxId, s.forkTaskId, p));
         segmentRepository.save(s);
 
         final ExecContextSegment read = segmentRepository.findByExecContextIdAndLineCtxId(ecId, "1,17#" + (4 + id));
         assertNotNull(read, "the row is stored under the ctx derived from its own id");
         assertEquals(id, read.id);
-        assertEquals(List.of(21L), read.getExecContextSegmentParams().lines.getFirst().tasks.stream().map(v -> v.taskId).toList());
-        assertEquals(SegmentStructureHash.structureHash(SegmentParamsConverter.segment(read.lineCtxId, read.forkTaskId,
-                read.getExecContextSegmentParams())), Objects.requireNonNull(read.structureHash));
+        assertEquals(7L, Objects.requireNonNull(read.forkTaskId));
+        assertEquals(Map.of(21L, 3), read.getExecContextSegmentParams().triesWasMade);
     }
 }

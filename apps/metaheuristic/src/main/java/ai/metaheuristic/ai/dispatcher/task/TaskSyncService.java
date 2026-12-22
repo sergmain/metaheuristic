@@ -35,13 +35,17 @@ public class TaskSyncService {
     private static final CommonSync<Long> commonSync = new CommonSync<>();
 
     public static void checkWriteLockPresent(Long taskId) {
-        if (!getWriteLock(taskId).isHeldByCurrentThread()) {
+        // 2026-12-08: getWriteLock() counts a user of id in CommonSync, and nothing here unlocks it. Was:
+        // if (!getWriteLock(taskId).isHeldByCurrentThread()) {
+        if (!commonSync.isWriteLockedByCurrentThread(taskId)) {
             throw new IllegalStateException("978.020 Must be locked by WriteLock");
         }
     }
 
     public static void checkWriteLockNotPresent(Long taskId) {
-        if (getWriteLock(taskId).isHeldByCurrentThread()) {
+        // 2026-12-08: getWriteLock() counts a user of id in CommonSync, and nothing here unlocks it. Was:
+        // if (getWriteLock(taskId).isHeldByCurrentThread()) {
+        if (commonSync.isWriteLockedByCurrentThread(taskId)) {
             throw new IllegalStateException("978.025 The thread was already locked by WriteLock");
         }
     }

@@ -34,13 +34,17 @@ public class ExecContextSyncService {
     private static final CommonSync<Long> commonSync = new CommonSync<>();
 
     public static void checkWriteLockPresent(Long execContextId) {
-        if (!getWriteLock(execContextId).isHeldByCurrentThread()) {
+        // 2026-12-08: getWriteLock() counts a user of id in CommonSync, and nothing here unlocks it. Was:
+        // if (!getWriteLock(execContextId).isHeldByCurrentThread()) {
+        if (!commonSync.isWriteLockedByCurrentThread(execContextId)) {
             throw new IllegalStateException("977.020 Must be locked by WriteLock");
         }
     }
 
     public static void checkWriteLockNotPresent(Long execContextId) {
-        if (getWriteLock(execContextId).isHeldByCurrentThread()) {
+        // 2026-12-08: getWriteLock() counts a user of id in CommonSync, and nothing here unlocks it. Was:
+        // if (getWriteLock(execContextId).isHeldByCurrentThread()) {
+        if (commonSync.isWriteLockedByCurrentThread(execContextId)) {
             throw new IllegalStateException("977.025 The thread was already locked by WriteLock");
         }
     }

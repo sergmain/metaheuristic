@@ -6,9 +6,11 @@ import org.apache.tomcat.websocket.Constants;
 
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
+import org.springframework.http.HttpHeaders;
 import org.springframework.messaging.converter.StringMessageConverter;
 import org.springframework.messaging.simp.stomp.*;
 import org.springframework.scheduling.concurrent.SimpleAsyncTaskScheduler;
+import org.springframework.web.socket.WebSocketHttpHeaders;
 import org.springframework.web.socket.client.standard.StandardWebSocketClient;
 import org.springframework.web.socket.messaging.WebSocketStompClient;
 
@@ -63,16 +65,26 @@ public class ProcessorWebsocketService {
         @Nullable
         private Thread mainThread = null;
         private final Consumer<String> eventConsumerFunc;
+        // plan 079: the Authorization header of the handshake, asked for at every connect - the lookup's provider's
+        private final Supplier<String> authHeader;
 
-        public WebSocketInfra(String url, String  user, String pass, Consumer<String> eventConsumerFunc) {
+        /**
+         * @param user       the lookup's REST username, {@code null} for a lookup without one ({@code authType: iam})
+         * @param pass       the lookup's REST password, {@code null} for a lookup without one
+         * @param authHeader the {@code Authorization} header of the lookup's auth type, sent with every handshake
+         */
+        public WebSocketInfra(String url, @Nullable String user, @Nullable String pass, Supplier<String> authHeader, Consumer<String> eventConsumerFunc) {
             this.url = url;
             this.eventConsumerFunc = eventConsumerFunc;
+            this.authHeader = authHeader;
             webSocketClient = new StandardWebSocketClient();
             // hard-lock on Apache Tomcat
-            webSocketClient.setUserProperties(Map.of(
-                Constants.WS_AUTHENTICATION_USER_NAME, user,
-                Constants.WS_AUTHENTICATION_PASSWORD, pass
-            ));
+            if (user != null && pass != null) {
+                webSocketClient.setUserProperties(Map.of(
+                    Constants.WS_AUTHENTICATION_USER_NAME, user,
+                    Constants.WS_AUTHENTICATION_PASSWORD, pass
+                ));
+            }
             stompClient = new WebSocketStompClient(webSocketClient);
             stompClient.setMessageConverter(new StringMessageConverter());
             final SimpleAsyncTaskScheduler taskScheduler = new SimpleAsyncTaskScheduler();
@@ -140,11 +152,18 @@ public class ProcessorWebsocketService {
             terminateWsThread();
         }
 
+        /** plan 079: a machine on AWS has no password - its IAM-signed header authenticates the handshake. */
+        WebSocketHttpHeaders handshakeHeaders() {
+            final WebSocketHttpHeaders headers = new WebSocketHttpHeaders();
+            headers.set(HttpHeaders.AUTHORIZATION, authHeader.get());
+            return headers;
+        }
+
         private boolean connectToServer()  {
             log.debug("start processing CompletableFuture, {}", url);
             inProcess.set(true);
             try {
-                CompletableFuture<@Nullable StompSession> future = stompClient.connectAsync(url, sessionHandler);
+                CompletableFuture<@Nullable StompSession> future = stompClient.connectAsync(url, handshakeHeaders(), sessionHandler);
 
                 log.debug("\twaiting for completion, {}", url);
                 StompSession session = future.get();
