@@ -33,6 +33,7 @@ import ai.metaheuristic.ai.utils.TxUtils;
 import ai.metaheuristic.commons.utils.DirUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.io.function.IOSupplier;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.SystemUtils;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -44,6 +45,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.BufferedInputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -121,10 +123,33 @@ public class ExecContextVariableTopLevelService {
         if (file==null) {
             return new UploadResult(Enums.UploadVariableStatus.UNRECOVERABLE_ERROR, "440.180 file in null");
         }
-        if (file.getSize()==0) {
+        return uploadVariable(file.getSize(), file.getOriginalFilename(), file::getInputStream, taskId, variableId);
+    }
+
+    /**
+     * plan 081: the servlet-free entry - a Processor in the Dispatcher's JVM (comm-jvm) hands over the path of its file.
+     */
+    public UploadResult uploadVariable(@Nullable Path file, @Nullable Long taskId, @Nullable Long variableId) {
+        TxUtils.checkTxNotExists();
+
+        if (file==null) {
+            return new UploadResult(Enums.UploadVariableStatus.UNRECOVERABLE_ERROR, "01.440.184 file is null");
+        }
+        final long size;
+        try {
+            size = Files.size(file);
+        }
+        catch (IOException e) {
+            return new UploadResult(Enums.UploadVariableStatus.UNRECOVERABLE_ERROR, "01.440.186 can't get the size of file " + file + ", error: " + e.getMessage());
+        }
+        final Path fileName = file.getFileName();
+        return uploadVariable(size, fileName==null ? null : fileName.toString(), () -> Files.newInputStream(file), taskId, variableId);
+    }
+
+    private UploadResult uploadVariable(long size, @Nullable String originFilename, IOSupplier<InputStream> inputStream, @Nullable Long taskId, @Nullable Long variableId) {
+        if (size==0) {
             return new UploadResult(Enums.UploadVariableStatus.UNRECOVERABLE_ERROR, "440.182 file has zero length");
         }
-        String originFilename = file.getOriginalFilename();
         if (StringUtils.isBlank(originFilename)) {
             return new UploadResult(Enums.UploadVariableStatus.FILENAME_IS_BLANK, "440.200 name of uploaded file is blank");
         }
@@ -158,8 +183,8 @@ public class ExecContextVariableTopLevelService {
                 if (v.inited) {
                     return OK_UPLOAD_RESULT;
                 }
-                try (final InputStream is = file.getInputStream(); BufferedInputStream bis = new BufferedInputStream(is, 0x2000)) {
-                    variableService.storeVariable(bis, file.getSize(), execContextId, taskId, variableId);
+                try (final InputStream is = inputStream.get(); BufferedInputStream bis = new BufferedInputStream(is, 0x2000)) {
+                    variableService.storeVariable(bis, size, execContextId, taskId, variableId);
                     return OK_UPLOAD_RESULT;
                 } catch (Throwable th) {
                     final String error = "440.290 can't store the result, Error: " + th.getMessage();

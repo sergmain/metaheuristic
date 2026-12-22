@@ -27,6 +27,10 @@ import ai.metaheuristic.commons.utils.JsonUtils;
 import ai.metaheuristic.ai.utils.RestUtils;
 import ai.metaheuristic.ai.yaml.dispatcher_lookup.DispatcherLookupParamsYaml;
 import ai.metaheuristic.commons.S;
+import ai.metaheuristic.commons.comm.AssetAccess;
+import ai.metaheuristic.commons.comm.CommResult;
+import ai.metaheuristic.commons.comm.CommStatus;
+import ai.metaheuristic.commons.comm.ContextInfo;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -49,6 +53,8 @@ import java.util.UUID;
  * @author Serge
  * Date: 1/2/2021
  * Time: 10:38 AM
+ *
+ * <p>Error code prefix: {@code 01.806.} (unique to this class).
  */
 @Service
 @Slf4j
@@ -59,6 +65,8 @@ public class GetDispatcherContextInfoService extends AbstractTaskQueue<GetDispat
     private final Globals globals;
 
     private final ProcessorEnvironment processorEnvironment;
+    // plan 081: the transport of the asset manager channels
+    private final AssetAccess assetAccess;
 
     @Override
     public void process() {
@@ -79,50 +87,22 @@ public class GetDispatcherContextInfoService extends AbstractTaskQueue<GetDispat
             }
 
             try {
-                final String targetUrl = task.assetManagerUrl.url + Consts.REST_ASSET_URL + "/context-info";
-                final String randomPartUri = '/' + UUID.randomUUID().toString().substring(0, 8);
-
-                final URIBuilder builder = new URIBuilder(targetUrl + randomPartUri).setCharset(StandardCharsets.UTF_8);
-
-                final Request request = Request.get(builder.build()).connectTimeout(Timeout.ofSeconds(5));
-                //.socketTimeout(20000);
-
-                RestUtils.addHeaders(request);
-
-                Response response = HttpClientExecutor.getExecutor(task.assetManagerUrl.url, assetManager.username, assetManager.password).execute(request);
-                String json = response.returnContent().asString(StandardCharsets.UTF_8);
-
-                DispatcherData.DispatcherContextInfo contextInfo = JsonUtils.getMapper().readValue(json, DispatcherData.DispatcherContextInfo.class);
-                DispatcherContextInfoHolder.put(task.assetManagerUrl, contextInfo);
-            }
-            catch (HttpResponseException e) {
-                if (e.getStatusCode()== HttpServletResponse.SC_FORBIDDEN) {
-                    log.warn("806.200 Access denied to Asset manager at {}", assetManager.url);
+                final CommResult<ContextInfo> result = assetAccess.contextInfo(task.assetManagerUrl.url);
+                final ContextInfo contextInfo = result.value();
+                if (result.status()==CommStatus.OK && contextInfo!=null) {
+                    DispatcherContextInfoHolder.put(task.assetManagerUrl,
+                        new DispatcherData.DispatcherContextInfo(contextInfo.chunkSize(), contextInfo.processorCommVersion()));
+                    continue;
                 }
-                else if (e.getStatusCode()== HttpServletResponse.SC_NOT_FOUND) {
-                    log.warn("806.203 Asset manager at {} wasn't found. Need to check the dispatcher.yaml config file", assetManager.url);
+                switch (result.status()) {
+                    case FORBIDDEN -> log.warn("806.200 Access denied to Asset manager at {}", assetManager.url);
+                    case NOT_FOUND -> log.warn("806.203 Asset manager at {} wasn't found. Need to check the dispatcher.yaml config file", assetManager.url);
+                    case GONE -> log.warn("806.205 Functions wasn't found at {}", assetManager.url);
+                    case CONFLICT -> log.warn("806.210 Functions are broken and need to be recreated");
+                    case SERVICE_UNAVAILABLE -> log.warn("806.210 Service Unavailable for url {}", assetManager.url);
+                    case UNREACHABLE -> log.error("01.806.170 {}, assetManagerUrl: {}", result.detail(), assetManager.url);
+                    default -> log.error("01.806.220 Error for url: {}, status: {}, detail: {}", assetManager.url, result.status(), result.detail());
                 }
-                else if (e.getStatusCode()== HttpServletResponse.SC_GONE) {
-                    log.warn("806.205 Functions wasn't found at {}", assetManager.url);
-                }
-                else if (e.getStatusCode()== HttpServletResponse.SC_CONFLICT) {
-                    log.warn("806.210 Functions are broken and need to be recreated");
-                }
-                else if (e.getStatusCode()== HttpServletResponse.SC_SERVICE_UNAVAILABLE) {
-                    log.warn("806.210 Service Unavailable for url {}", assetManager.url);
-                }
-                else {
-                    log.error("806.220 HttpResponseException for url: "+assetManager.url+ ", code: "+ e.getStatusCode(), e);
-                }
-            }
-            catch (HttpHostConnectException e) {
-                log.error("806.170 HttpHostConnectException: {}, assetManagerUrl: {}", e.toString(), assetManager.url);
-            }
-            catch (SocketTimeoutException e) {
-                log.error("806.175 SocketTimeoutException: {}, assetManagerUrl: {}", e.toString(), assetManager.url);
-            }
-            catch (IOException e) {
-                log.error(S.f("806.180 IOException, assetManagerUrl: %s", assetManager.url), e);
             }
             catch (Throwable th) {
                 log.error(S.f("806.190 Throwable, assetManagerUrl: %s", assetManager.url), th);

@@ -35,6 +35,8 @@ import ai.metaheuristic.api.EnumsApi;
 import ai.metaheuristic.api.data.checksum_signature.ChecksumAndSignatureData;
 import ai.metaheuristic.commons.CommonConsts;
 import ai.metaheuristic.commons.S;
+import ai.metaheuristic.commons.comm.AssetAccess;
+import ai.metaheuristic.commons.comm.CommResult;
 import ai.metaheuristic.commons.utils.ArtifactCommonUtils;
 import ai.metaheuristic.commons.utils.DirUtils;
 import ai.metaheuristic.commons.utils.ZipUtils;
@@ -73,6 +75,9 @@ import java.util.UUID;
 
 import static ai.metaheuristic.ai.functions.FunctionRepositoryData.*;
 
+/**
+ * <p>Error code prefix: {@code 01.811.} (unique to this class).
+ */
 @SuppressWarnings("unused")
 @Service
 @Slf4j
@@ -84,6 +89,8 @@ public class DownloadFunctionService {
     private final ProcessorEnvironment processorEnvironment;
     private final GetDispatcherContextInfoService getDispatcherContextInfoService;
     private final FunctionRepositoryProcessorService functionRepositoryProcessorService;
+    // plan 081: the transport of the asset manager channels - chunks, credentials, http status codes are AssetAccess's
+    private final AssetAccess assetAccess;
 
     private final MultiTenantedQueue<DownloadPriority, DownloadFunctionTask> downloadFunctionQueue =
         new MultiTenantedQueue<>(100, Duration.ZERO, true, "download-function-", this::downloadFunction);
@@ -135,7 +142,7 @@ public class DownloadFunctionService {
             return;
         }
 
-        DownloadedFunctionConfigStatus status = ProcessorFunctionUtils.downloadFunctionConfig(assetManager, functionCode);
+        DownloadedFunctionConfigStatus status = ProcessorFunctionUtils.downloadFunctionConfig(assetAccess, assetManager, functionCode);
         Path baseFunctionDir = MetadataParams.prepareBaseDir(globals.processorResourcesPath, assetManagerUrl);
 
         final String actualFunctionFile = AssetUtils.getActualFunctionFile(status.functionConfig);
@@ -194,156 +201,45 @@ public class DownloadFunctionService {
             Files.createDirectories(downloadDir);
             Files.createDirectories(parentDir);
 
-            EnumsApi.FunctionState functionState = EnumsApi.FunctionState.none;
-            int idx = 0;
-            final String targetUrl = assetManager.url + Consts.REST_ASSET_URL + "/function";
-            do {
-                final String randomPartUri = '/' + UUID.randomUUID().toString().substring(0, 8);
-                try {
-
-                    final URIBuilder builder = new URIBuilder(targetUrl + randomPartUri).setCharset(StandardCharsets.UTF_8)
-                            .addParameter("code", task.functionCode)
-                            .addParameter("chunkSize", contextInfo.chunkSize.toString())
-                            .addParameter("chunkNum", Integer.toString(idx));
-
-                    final Request request = Request.get(builder.build()).connectTimeout(Timeout.ofSeconds(5));
-                            //.socketTimeout(20000);
-
-                    RestUtils.addHeaders(request);
-
-                    Response response = HttpClientExecutor.getExecutor(assetManager.url, assetManager.username, assetManager.password).execute(request);
-                    Path partFile = downloadDir.resolve(String.format(mask, idx));
-
-                    final HttpResponse httpResponse = response.returnResponse();
-                    if (!(httpResponse instanceof ClassicHttpResponse classicHttpResponse)) {
-                        throw new IllegalStateException("(!(httpResponse instanceof ClassicHttpResponse classicHttpResponse))");
-                    }
-                    final int statusCode = classicHttpResponse.getCode();
-                    if (statusCode == HttpStatus.UNPROCESSABLE_CONTENT.value()) {
-                        final String es = S.f("811.047 Function %s can't be downloaded, assetManager manager %s was mis-configure. Reason: Current dispatcher is configured with assetMode==replicated, but you're trying to use it as the source for downloading of functions", task.functionCode, assetManager.url);
-                        log.error(es);
-                        FunctionRepositoryProcessorService.setFunctionState(assetManagerUrl, functionCode, EnumsApi.FunctionState.dispatcher_config_error, assetFile);
-                        functionState = EnumsApi.FunctionState.dispatcher_config_error;
-                        break;
-                    }
-                    else if (statusCode == HttpStatus.GONE.value()) {
-                        final String es = S.f("811.048 Function %s was deleted at assetManager manager %s.", task.functionCode, assetManager.url);
-                        log.error(es);
-                        // do not delete this function code because it can be received from dispatcher, so it'll be created constantly, if deleted
-                        FunctionRepositoryProcessorService.setFunctionState(assetManagerUrl, functionCode, EnumsApi.FunctionState.not_found, assetFile);
-                        functionState = EnumsApi.FunctionState.not_found;
-                        break;
-                    }
-                    else if (statusCode != HttpStatus.OK.value()) {
-                        final String es = S.f("811.050 Function %s can't be downloaded from assetManager manager %s, checkSumAndSignatureStatus code: %d", task.functionCode, assetManager.url, statusCode);
-                        log.error(es);
-                        FunctionRepositoryProcessorService.setFunctionState(assetManagerUrl, functionCode, EnumsApi.FunctionState.download_error, assetFile);
-                        functionState = EnumsApi.FunctionState.download_error;
-                        break;
-                    }
-
-                    try (final OutputStream out = Files.newOutputStream(partFile)) {
-                        final HttpEntity entity = classicHttpResponse.getEntity();
-                        if (entity != null) {
-                            entity.writeTo(out);
-                        } else {
-                            log.warn("811.055 http entity is null");
-                        }
-                    }
-                    final Header[] headers = httpResponse.getHeaders();
-                    if (!DownloadUtils.isChunkConsistent(partFile, headers)) {
-                        log.error("811.060 error while downloading chunk of function {}, size is different", functionCode);
-                        FunctionRepositoryProcessorService.setFunctionState(assetManagerUrl, functionCode, EnumsApi.FunctionState.download_error, assetFile);
-                        functionState = EnumsApi.FunctionState.download_error;
-                        break;
-                    }
-                    if (DownloadUtils.isLastChunk(headers)) {
-                        functionState = EnumsApi.FunctionState.ok;
-                        break;
-                    }
-                    if (Files.size(partFile)==0) {
-                        functionState = EnumsApi.FunctionState.ok;
-                        break;
-                    }
-                } catch (HttpResponseException e) {
-                    if (e.getStatusCode() == HttpStatus.UNPROCESSABLE_CONTENT.value()) {
-                        final String es = S.f("811.065 Function %s can't be downloaded, assetManager manager %s was mis-configured", task.functionCode, assetManager.url);
-                        log.warn(es);
-                        FunctionRepositoryProcessorService.setFunctionState(assetManagerUrl, functionCode, EnumsApi.FunctionState.dispatcher_config_error, assetFile);
-                        functionState = EnumsApi.FunctionState.dispatcher_config_error;
-                        break;
-                    } else if (e.getStatusCode() == HttpServletResponse.SC_BAD_GATEWAY) {
-                        final String es = String.format("811.035 BAD_GATEWAY error while downloading " +
-                                "a function #%s on assetManager srv %s. will try later again", task.functionCode, assetManager.url);
-                        log.warn(es);
-                        // do nothing and try later again
-                        return;
-                    } else if (e.getStatusCode() == HttpServletResponse.SC_GONE) {
-                        final String es = S.f("811.070 Function %s wasn't found on assetManager manager %s", task.functionCode, assetManager.url);
-                        log.warn(es);
-                        // do not delete this function code because it can be received from dispatcher, so it'll be created constantly, if deleted
-                        FunctionRepositoryProcessorService.setFunctionState(assetManagerUrl, functionCode, EnumsApi.FunctionState.not_found, assetFile);
-                        functionState = EnumsApi.FunctionState.not_found;
-                        break;
-                    } else if (e.getStatusCode() == HttpServletResponse.SC_REQUESTED_RANGE_NOT_SATISFIABLE) {
-                        final String es = S.f("811.080 Unknown error with a function %s on assetManager manager %s", task.functionCode, assetManager.url);
-                        log.warn(es);
-                        FunctionRepositoryProcessorService.setFunctionState(assetManagerUrl, functionCode, EnumsApi.FunctionState.download_error, assetFile);
-                        functionState = EnumsApi.FunctionState.download_error;
-                        break;
-                    } else if (e.getStatusCode() == HttpServletResponse.SC_NOT_ACCEPTABLE) {
-                        final String es = S.f("811.090 Unknown error with a resource %s on assetManager manager %s", task.functionCode, assetManager.url);
-                        log.warn(es);
-                        FunctionRepositoryProcessorService.setFunctionState(assetManagerUrl, functionCode, EnumsApi.FunctionState.download_error, assetFile);
-                        functionState = EnumsApi.FunctionState.download_error;
-                        break;
-                    } else {
-                        final String es = S.f("811.091 Unknown error with a resource %s on assetManager manager %s, dispatcher %s", task.functionCode, assetManager.url);
-                        log.warn(es);
-                        FunctionRepositoryProcessorService.setFunctionState(assetManagerUrl, functionCode, EnumsApi.FunctionState.download_error, assetFile);
-                        functionState = EnumsApi.FunctionState.download_error;
-                        break;
-                    }
+            final CommResult<Void> downloadResult = assetAccess.downloadFunction(assetManager.url, task.functionCode, functionZip);
+            switch (downloadResult.status()) {
+                case OK -> {
+                    // functionZip holds the whole Function
                 }
-                // work around for handling a burst access to assetManager server
-                //noinspection BusyWait
-                //Thread.sleep(50);
-                idx++;
-            } while (idx < 1000);
-            if (functionState == EnumsApi.FunctionState.none) {
-                log.error("811.100 something wrong, is file too big or chunkSize too small? chunkSize: {}", contextInfo.chunkSize);
-                return;
+                case UNPROCESSABLE -> {
+                    final String es = S.f("811.047 Function %s can't be downloaded, assetManager manager %s was mis-configure. Reason: Current dispatcher is configured with assetMode==replicated, but you're trying to use it as the source for downloading of functions", task.functionCode, assetManager.url);
+                    log.error(es);
+                    FunctionRepositoryProcessorService.setFunctionState(assetManagerUrl, functionCode, EnumsApi.FunctionState.dispatcher_config_error, assetFile);
+                    return;
+                }
+                case GONE -> {
+                    final String es = S.f("811.048 Function %s was deleted at assetManager manager %s.", task.functionCode, assetManager.url);
+                    log.error(es);
+                    // do not delete this function code because it can be received from dispatcher, so it'll be created constantly, if deleted
+                    FunctionRepositoryProcessorService.setFunctionState(assetManagerUrl, functionCode, EnumsApi.FunctionState.not_found, assetFile);
+                    return;
+                }
+                case BAD_GATEWAY -> {
+                    final String es = String.format("811.035 BAD_GATEWAY error while downloading " +
+                            "a function #%s on assetManager srv %s. will try later again", task.functionCode, assetManager.url);
+                    log.warn(es);
+                    // do nothing and try later again
+                    return;
+                }
+                case CONFLICT -> log.warn("811.210 Function with code {} is broken and need to be recreated", functionCode);
+                case UNREACHABLE -> log.error("01.811.140 {}, function: {}, assetManager: {}", downloadResult.detail(), functionCode, assetManager.url);
+                default -> {
+                    final String es = S.f("01.811.050 Function %s can't be downloaded from assetManager manager %s, status: %s, detail: %s",
+                        task.functionCode, assetManager.url, downloadResult.status(), downloadResult.detail());
+                    log.error(es);
+                    FunctionRepositoryProcessorService.setFunctionState(assetManagerUrl, functionCode, EnumsApi.FunctionState.download_error, assetFile);
+                    return;
+                }
             }
-            else if (functionState == EnumsApi.FunctionState.download_error) {
-                log.warn("811.110 function {} will be downloaded later, state: {}", functionCode, functionState);
-                FunctionRepositoryProcessorService.setFunctionState(assetManagerUrl, functionCode, EnumsApi.FunctionState.download_error, assetFile);
-                return;
-            }
-            else if (functionState == EnumsApi.FunctionState.dispatcher_config_error) {
-                log.warn("811.111 function {} can't be downloaded, state: {}", functionCode, functionState);
-                FunctionRepositoryProcessorService.setFunctionState(assetManagerUrl, functionCode, EnumsApi.FunctionState.dispatcher_config_error, assetFile);
-                return;
-            }
-            else if (functionState == EnumsApi.FunctionState.not_found) {
-                log.warn("811.112 function {} can't be downloaded, state: {}", functionCode, functionState);
-                FunctionRepositoryProcessorService.setFunctionState(assetManagerUrl, functionCode, EnumsApi.FunctionState.not_found, assetFile);
-                return;
-            }
-
-            DownloadUtils.combineParts(functionZip, functionZip, idx);
             //ZipUtils.unzipFolder(functionZip, parentDir);
 
-            int i=0;
-        } catch (HttpResponseException e) {
-            logError(functionCode, e);
-        } catch (SocketTimeoutException e) {
-            log.error("811.140 SocketTimeoutException: {}", e.toString());
-        } catch (ConnectException e) {
-            log.error("811.143 ConnectException: {}", e.toString());
         } catch (IOException e) {
             log.error("811.150 IOException", e);
-        } catch (URISyntaxException e) {
-            log.error("811.160 URISyntaxException", e);
         } catch (Throwable th) {
             log.error("811.165 Throwable", th);
         }
@@ -391,18 +287,6 @@ public class DownloadFunctionService {
             return null;
         }
         return contextInfo;
-    }
-
-    private static void logError(String functionCode, HttpResponseException e) {
-        if (e.getStatusCode()== HttpServletResponse.SC_GONE) {
-            log.warn("811.200 Function with code {} wasn't found", functionCode);
-        }
-        else if (e.getStatusCode()== HttpServletResponse.SC_CONFLICT) {
-            log.warn("811.210 Function with code {} is broken and need to be recreated", functionCode);
-        }
-        else {
-            log.error("811.220 HttpResponseException", e);
-        }
     }
 
 }

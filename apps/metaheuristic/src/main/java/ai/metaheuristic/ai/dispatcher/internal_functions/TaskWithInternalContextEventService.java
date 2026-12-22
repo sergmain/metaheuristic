@@ -26,6 +26,7 @@ import ai.metaheuristic.ai.dispatcher.data.InternalFunctionData;
 import ai.metaheuristic.ai.dispatcher.el.EvaluateExpressionLanguage;
 import ai.metaheuristic.ai.dispatcher.event.events.InputVariablesInitedEvent;
 import ai.metaheuristic.ai.dispatcher.event.events.InternalFunctionQueueCleanByExecContextIdEvent;
+import ai.metaheuristic.ai.dispatcher.event.events.InternalFunctionQueueCleanByTaskIdsEvent;
 import ai.metaheuristic.ai.dispatcher.event.events.TaskWithInternalContextEvent;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextCache;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextCreatorTopLevelService;
@@ -38,6 +39,8 @@ import ai.metaheuristic.ai.dispatcher.repositories.VariableRepository;
 import ai.metaheuristic.ai.dispatcher.source_code.SourceCodeCache;
 import ai.metaheuristic.ai.dispatcher.task.TaskFinishingTxService;
 import ai.metaheuristic.ai.dispatcher.task.TaskProviderTopLevelService;
+import ai.metaheuristic.ai.dispatcher.task.TaskQueue;
+import ai.metaheuristic.ai.dispatcher.task.TaskQueueService;
 import ai.metaheuristic.ai.dispatcher.task.TaskSyncService;
 import ai.metaheuristic.ai.dispatcher.task.TaskTxService;
 import ai.metaheuristic.ai.dispatcher.variable.VariableService;
@@ -70,6 +73,8 @@ import java.util.List;
 import java.util.concurrent.Semaphore;
 
 /**
+ * <p>Error code prefix: {@code 01.706.} (unique to this class).
+ *
  * @author Serge
  * Date: 3/15/2020
  * Time: 10:58 PM
@@ -157,6 +162,37 @@ public class TaskWithInternalContextEventService {
         log.info("01.706.400 ExecContext #{} was stopped, {} Task(s) taken out of the internal-function queue", execContextId, removed.size());
     }
 
+    // Tasks were reset - set back to INIT / PRE_INIT. A hand-out of one of them is stale: its event, processed, is
+    // refused (707.280) and the Task stays registered in TaskQueue, so once it is NONE again the allocator skips it as
+    // already registered (703.530), publishes no new event, and nothing runs it. As for a stopped ExecContext, its event
+    // is taken out of the queue and the Task out of TaskQueue, so that the allocator registers it again once it is NONE.
+    // A Task already taken by its thread isn't in the queue any more - it is still taken out of TaskQueue, and its
+    // thread refuses it.
+    // Not @Async (see above): it runs on the resetting thread, inside its transaction, and touches no DB - only the
+    // queue and TaskQueue. A rollback leaves a Task as it was, NONE, and the allocator registers it again.
+    @EventListener
+    public void handleInternalFunctionQueueCleanByTaskIdsEvent(InternalFunctionQueueCleanByTaskIdsEvent event) {
+        try {
+            final List<TaskWithInternalContextEvent> removed =
+                    TASK_WITH_INTERNAL_CTX_MTQ.removeEvents(e -> event.taskIds().contains(e.taskId));
+            // an external Task stays in TaskQueue - it is offered there again once it is NONE
+            final List<Long> deregistered = event.taskIds().stream()
+                    .filter(TaskWithInternalContextEventService::isRegisteredAsInternal)
+                    .toList();
+            deregistered.forEach(taskId -> TaskProviderTopLevelService.deregisterTask(event.execContextId(), taskId));
+            log.info("01.706.430 {} Task(s) of ExecContext #{} were reset, {} taken out of the internal-function queue, {} out of TaskQueue",
+                    event.taskIds().size(), event.execContextId(), removed.size(), deregistered.size());
+        }
+        catch (Throwable th) {
+            log.error("01.706.440 Error while taking reset Tasks of ExecContext #" + event.execContextId() + " out of the internal-function queue", th);
+        }
+    }
+
+    private static boolean isRegisteredAsInternal(Long taskId) {
+        final TaskQueue.AllocatedTask allocatedTask = TaskQueueService.alreadyRegisteredAsTaskWithSync(taskId);
+        return allocatedTask!=null && allocatedTask.queuedTask.execContext==EnumsApi.FunctionExecContext.internal;
+    }
+
     private void process(final TaskWithInternalContextEvent event) {
         TxUtils.checkTxNotExists();
 
@@ -195,8 +231,11 @@ public class TaskWithInternalContextEventService {
         try {
             TaskSyncService.getWithSyncVoid(event.taskId,
                     () -> {
-                        taskWithInternalContextService.preProcessing(simpleExecContext, event.taskId);
-                        processInternalFunction(simpleExecContext, event.taskId);
+                        // a Task dispatched again while it is IN_PROGRESS (its Function has run, the OK comes
+                        // asynchronously) or already finished isn't run a second time
+                        if (taskWithInternalContextService.preProcessing(simpleExecContext, event.taskId)) {
+                            processInternalFunction(simpleExecContext, event.taskId);
+                        }
                     });
         }
         catch (InternalFunctionException e) {

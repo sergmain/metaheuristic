@@ -1,0 +1,5 @@
+bundleConfig:
+  - path: fn-simple-app
+    type: function
+  - path: source-codes
+    type: sourceCode

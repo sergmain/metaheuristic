@@ -1,0 +1,15 @@
+version: 3
+function:
+  # simple-app (apps/simple-app) as an external Function: a Spring Boot fat jar run by the env java-25, the only runtime
+  # the AWS image (amazoncorretto:25) has. Every external Function in metaheuristic-assets is on python-3.
+  # The jar is copied to src/ by the package-function profile of apps/simple-app/pom.xml.
+  code: mh.simple-app-1.1
+  type: mh.simple-app
+  env: java-25
+  targets:
+    mh-default:
+      src: src
+      file: simple-app.jar
+  metas:
+    - mh.task-params-version: 2
+  sourcing: dispatcher

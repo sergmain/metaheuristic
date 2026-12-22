@@ -79,6 +79,12 @@
                     <release>25</release>
                     <encoding>${project.build.sourceEncoding}</encoding>
                     <showDeprecation>true</showDeprecation>
+                    <annotationProcessorPaths>
+                        <path>
+                            <groupId>org.projectlombok</groupId>
+                            <artifactId>lombok</artifactId>
+                        </path>
+                    </annotationProcessorPaths>
                 </configuration>
             </plugin>
             <plugin>
@@ -90,6 +96,102 @@
             </plugin>
         </plugins>
     </build>
+
+    <profiles>
+        <!-- simple-app as an external Function on env java-25 with a one-process SourceCode using it (function-pkg/).
+             Usage: mvn package -Ppackage-function
+             Result: target/function-pkg/bundles/bundle-<date>.zip, zipped by MH's package-bundle (apps/package-bundle,
+             which has to be installed in the local repository) -->
+        <profile>
+            <id>package-function</id>
+            <properties>
+                <maven.test.skip>true</maven.test.skip>
+            </properties>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-dependency-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>copy-package-bundle</id>
+                                <phase>prepare-package</phase>
+                                <goals>
+                                    <goal>copy</goal>
+                                </goals>
+                                <configuration>
+                                    <artifactItems>
+                                        <artifactItem>
+                                            <groupId>ai.metaheuristic</groupId>
+                                            <artifactId>package-bundle</artifactId>
+                                            <version>0.3.0-SNAPSHOT</version>
+                                            <type>jar</type>
+                                            <destFileName>package-bundle.jar</destFileName>
+                                        </artifactItem>
+                                    </artifactItems>
+                                    <outputDirectory>${project.build.directory}/tools</outputDirectory>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <!-- runs after spring-boot-maven-plugin's repackage (same phase, declared later), so the jar copied
+                         to the Function's src/ is the executable one -->
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-antrun-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>assemble-function-bundle</id>
+                                <phase>package</phase>
+                                <goals>
+                                    <goal>run</goal>
+                                </goals>
+                                <configuration>
+                                    <target>
+                                        <delete dir="${project.build.directory}/function-pkg"/>
+                                        <mkdir dir="${project.build.directory}/function-pkg/fn-simple-app/src"/>
+                                        <mkdir dir="${project.build.directory}/function-pkg/source-codes"/>
+                                        <copy file="${project.basedir}/function-pkg/mh-bundle.yaml"
+                                              todir="${project.build.directory}/function-pkg" overwrite="true"/>
+                                        <copy file="${project.basedir}/function-pkg/fn-simple-app/mh-function.yaml"
+                                              todir="${project.build.directory}/function-pkg/fn-simple-app" overwrite="true"/>
+                                        <copy file="${project.build.directory}/${project.build.finalName}.jar"
+                                              todir="${project.build.directory}/function-pkg/fn-simple-app/src" overwrite="true"/>
+                                        <copy todir="${project.build.directory}/function-pkg/source-codes" overwrite="true">
+                                            <fileset dir="${project.basedir}/function-pkg/source-codes">
+                                                <include name="*.mhsc"/>
+                                            </fileset>
+                                        </copy>
+                                    </target>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.codehaus.mojo</groupId>
+                        <artifactId>exec-maven-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>create-bundle-zip</id>
+                                <phase>package</phase>
+                                <goals>
+                                    <goal>exec</goal>
+                                </goals>
+                                <configuration>
+                                    <executable>${java.home}/bin/java</executable>
+                                    <workingDirectory>${project.build.directory}/function-pkg</workingDirectory>
+                                    <arguments>
+                                        <argument>-jar</argument>
+                                        <argument>${project.build.directory}/tools/package-bundle.jar</argument>
+                                    </arguments>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 
     <repositories>
         <repository>

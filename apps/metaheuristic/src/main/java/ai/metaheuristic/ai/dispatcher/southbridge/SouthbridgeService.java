@@ -117,6 +117,14 @@ public class SouthbridgeService {
         }
     }
 
+    /**
+     * plan 081: the context info the Dispatcher hands to every Processor - the body of AssetController.contextInfo,
+     * so comm-jvm can call it without the servlet API
+     */
+    public DispatcherData.DispatcherContextInfo contextInfo() {
+        return new DispatcherData.DispatcherContextInfo(globals.dispatcher.chunkSize.toBytes(), Consts.PROCESSOR_COMM_VERSION);
+    }
+
     // return a requested data to a processor
     // data can be Function or Variable
     public CleanerInfo deliverData(@Nullable Long taskId, final EnumsApi.DataType binaryType, final String dataId, @Nullable final String chunkSize, final int chunkNum) {

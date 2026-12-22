@@ -16,6 +16,7 @@
 
 package ai.metaheuristic.ai.processor.processor_environment;
 
+import ai.metaheuristic.ai.Consts;
 import ai.metaheuristic.ai.Globals;
 import ai.metaheuristic.ai.exceptions.TerminateApplicationException;
 import ai.metaheuristic.ai.sec.AdditionalCustomUserDetails;
@@ -76,12 +77,15 @@ public class ProcessorEnvironment {
                 envYamlProvider = new StandaloneEnvYamlProvider();
             }
             else {
-                final Path defaultEnvYamlFile = globals.processor.defaultEnvYamlFile;
-                if (defaultEnvYamlFile==null || Files.notExists(defaultEnvYamlFile)) {
+                // plan 081: the default env.yaml may be a classpath: or file: resource; without one the Processor still
+                // starts when ${processorPath}/env.yaml exists - EnvParams uses the provider only when that file is missing
+                final String defaultEnvYamlFile = globals.processor.defaultEnvYamlFile;
+                envYamlProvider = EnvYamlProviderUtils.provider(defaultEnvYamlFile, appCtx);
+                final boolean envYamlFileExists = Files.exists(globals.processorPath.resolve(Consts.ENV_YAML_FILE_NAME));
+                if (EnvYamlProviderUtils.envYamlMissing(envYamlFileExists, envYamlProvider)) {
                     log.warn("747.030 Processor's default yaml.yaml file doesn't exist: {}", defaultEnvYamlFile);
                     throw new TerminateApplicationException("747.060 Processor isn't configured, env.yaml is empty or doesn't exist");
                 }
-                envYamlProvider = new FileEnvYamlProvider(defaultEnvYamlFile);
             }
             ProcessorEnv env = init(envYamlProvider, defaultDispatcherYamlFile, taskConsoleOutputMaxLines);
             return env;
@@ -103,9 +107,12 @@ public class ProcessorEnvironment {
 
 
         envParams.init(globals.processorPath, envYamlProvider, taskConsoleOutputMaxLines, !globals.standalone.active);
-        dispatcherLookupExtendedService = globals.standalone.active
-                ? new StandaloneDispatcherLookupExtendedParams(additionalCustomUserDetails.restUserPassword, dispatcherCredentialService::authorizationHeader)
-                : new FileDispatcherLookupExtendedParams(globals.processorPath, defaultDispatcherYamlFile, dispatcherCredentialService::authorizationHeader);
+        // plan 081: a comm-jvm Processor serves only the Dispatcher in its own JVM
+        dispatcherLookupExtendedService = globals.activeProfilesSet.contains(Consts.COMM_JVM_PROFILE)
+                ? new JvmDispatcherLookupExtendedParams()
+                : globals.standalone.active
+                    ? new StandaloneDispatcherLookupExtendedParams(additionalCustomUserDetails.restUserPassword, dispatcherCredentialService::authorizationHeader)
+                    : new FileDispatcherLookupExtendedParams(globals.processorPath, defaultDispatcherYamlFile, dispatcherCredentialService::authorizationHeader);
         metadataParams = new MetadataParams(globals.processorPath, envParams, dispatcherLookupExtendedService);
 
         return new  ProcessorEnv(envParams, dispatcherLookupExtendedService, metadataParams);

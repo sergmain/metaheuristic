@@ -21,12 +21,17 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.jspecify.annotations.Nullable;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
+import static ai.metaheuristic.ai.Consts.COMM_JVM_PROFILE;
+import static ai.metaheuristic.ai.Consts.COMM_REMOTE_PROFILE;
 import static ai.metaheuristic.ai.Consts.STANDALONE_PROFILE;
 import static ai.metaheuristic.ai.Consts.WEBSOCKET_PROFILE;
 
@@ -55,6 +60,8 @@ public class SpringHelpersUtils {
             "test",
             "disable-check-frontend",
             WEBSOCKET_PROFILE, // turn on a notification of Processor by Dispatcher over websockets
+            COMM_REMOTE_PROFILE, // Processor -> Dispatcher over HTTP + STOMP websocket (plan 081)
+            COMM_JVM_PROFILE, // Processor in the Dispatcher's JVM, direct calls + @Async events (plan 081)
             "mcp",
 
             // licence-manager backends. EXACTLY ONE must be active on a dispatcher: the LicenseSource
@@ -103,5 +110,50 @@ public class SpringHelpersUtils {
         return profiles;
     }
 
+    /**
+     * Rules for the comm profiles (plan 081).
+     *
+     * @param activeProfiles the active profiles
+     * @return empty - the set is valid, otherwise one message per broken rule
+     */
+    public static List<String> checkCommProfiles(Set<String> activeProfiles) {
+        final boolean processor = activeProfiles.contains("processor");
+        final boolean dispatcher = activeProfiles.contains("dispatcher");
+        final boolean commRemote = activeProfiles.contains(COMM_REMOTE_PROFILE);
+        final boolean commJvm = activeProfiles.contains(COMM_JVM_PROFILE);
+
+        final List<String> errors = new ArrayList<>();
+        if (commRemote && commJvm) {
+            errors.add(S.f("profiles %s and %s can't be active together", COMM_REMOTE_PROFILE, COMM_JVM_PROFILE));
+        }
+        if (!processor) {
+            if (commRemote || commJvm) {
+                String commProfiles = Stream.of(COMM_REMOTE_PROFILE, COMM_JVM_PROFILE).filter(activeProfiles::contains).collect(Collectors.joining(", "));
+                errors.add(S.f("profile(s) %s can be used only together with profile processor", commProfiles));
+            }
+            return errors;
+        }
+        if (dispatcher && commRemote) {
+            errors.add(S.f("profiles processor and dispatcher can't be used with profile %s, a Processor in the Dispatcher's JVM uses profile %s", COMM_REMOTE_PROFILE, COMM_JVM_PROFILE));
+        }
+        if (!dispatcher && commJvm) {
+            errors.add(S.f("profile %s requires profile dispatcher, a Processor without the Dispatcher in its JVM uses profile %s", COMM_JVM_PROFILE, COMM_REMOTE_PROFILE));
+        }
+        return errors;
+    }
+
+    /**
+     * The comm profile a launch gets when it names none (plan 081): a Processor with the Dispatcher in its JVM -
+     * comm-jvm, a Processor alone - comm-remote.
+     *
+     * @param activeProfiles the active profiles
+     * @return the profile to add; null - nothing to add (no processor, or a comm profile already given)
+     */
+    public static @Nullable String deriveCommProfile(Set<String> activeProfiles) {
+        if (!activeProfiles.contains("processor") || activeProfiles.contains(COMM_REMOTE_PROFILE) || activeProfiles.contains(COMM_JVM_PROFILE)) {
+            return null;
+        }
+        return activeProfiles.contains("dispatcher") ? COMM_JVM_PROFILE : COMM_REMOTE_PROFILE;
+    }
 
 }

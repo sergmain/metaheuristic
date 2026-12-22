@@ -19,11 +19,13 @@ package ai.metaheuristic.ai.functions;
 import ai.metaheuristic.ai.dispatcher.event.events.NewWebsocketEvent;
 import ai.metaheuristic.ai.dispatcher.event.events.FindUnassignedTasksAndRegisterInQueueEvent;
 import ai.metaheuristic.ai.dispatcher.execution_gate.ExecutionGateService;
+import ai.metaheuristic.ai.dispatcher.repositories.FunctionRepository;
 import ai.metaheuristic.ai.functions.communication.FunctionRepositoryRequestParams;
 import ai.metaheuristic.ai.functions.communication.FunctionRepositoryRequestParamsUtils;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.ApplicationEventPublisher;
 
+import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -46,8 +48,10 @@ public class FunctionRepositoryNewlyReadyEventTest {
         // are touched on this path.
         ExecutionGateService executionGateService = new ExecutionGateService(null, null, null, null, null);
 
+        // processRequest looks up every active Function this Processor hasn't reported, to advertise it - the repository
+        // knows none of them, so they are skipped (479.040)
         FunctionRepositoryDispatcherService svc =
-            new FunctionRepositoryDispatcherService(null, null, null, null, publisher, executionGateService);
+            new FunctionRepositoryDispatcherService(null, null, null, emptyFake(FunctionRepository.class), publisher, executionGateService);
 
         // Mark a function as active so registerReadyFunctionCodesOnProcessor accepts it
         java.lang.reflect.Field af = FunctionRepositoryDispatcherService.class.getDeclaredField("activeFunctions");
@@ -55,26 +59,36 @@ public class FunctionRepositoryNewlyReadyEventTest {
         @SuppressWarnings("unchecked")
         java.util.Set<String> activeFunctions = (java.util.Set<String>) af.get(null);
         activeFunctions.add("fn-x");
-        // no readiness to clear: this gate has never seen fn-x, so processor 42L is genuinely new
-        FunctionRepositoryRequestParams p = new FunctionRepositoryRequestParams();
-        p.processorId = 42L;
-        p.functionCodes = List.of("fn-x");
-        String data = FunctionRepositoryRequestParamsUtils.UTILS.toString(p);
+        // the active Functions are JVM-wide: in a run with other tests, Functions of their source codes are active too.
+        // This Processor never reported them, so processRequest looks each of them up to advertise it
+        activeFunctions.add("fn-not-reported");
+        try {
+            // no readiness to clear: this gate has never seen fn-x, so processor 42L is genuinely new
+            FunctionRepositoryRequestParams p = new FunctionRepositoryRequestParams();
+            p.processorId = 42L;
+            p.functionCodes = List.of("fn-x");
+            String data = FunctionRepositoryRequestParamsUtils.UTILS.toString(p);
 
-        svc.processRequest(data, "127.0.0.1");
+            svc.processRequest(data, "127.0.0.1");
 
-        boolean hasWs = captured.stream().anyMatch(e -> e instanceof NewWebsocketEvent);
-        boolean hasFind = captured.stream().anyMatch(e -> e instanceof FindUnassignedTasksAndRegisterInQueueEvent);
-        assertTrue(hasWs, "NewWebsocketEvent published on first-time function readiness");
-        assertTrue(hasFind, "FindUnassignedTasksAndRegisterInQueueEvent published");
+            boolean hasWs = captured.stream().anyMatch(e -> e instanceof NewWebsocketEvent);
+            boolean hasFind = captured.stream().anyMatch(e -> e instanceof FindUnassignedTasksAndRegisterInQueueEvent);
+            assertTrue(hasWs, "NewWebsocketEvent published on first-time function readiness");
+            assertTrue(hasFind, "FindUnassignedTasksAndRegisterInQueueEvent published");
 
-        assertTrue(executionGateService.isProcessorReady("fn-x", 42L),
-                "readiness must be recorded in the gate, which is where it now lives");
+            assertTrue(executionGateService.isProcessorReady("fn-x", 42L),
+                    "readiness must be recorded in the gate, which is where it now lives");
 
-        // Second call with same (fn, processor) — already ready — must NOT re-publish
-        captured.clear();
-        svc.processRequest(data, "127.0.0.1");
-        assertTrue(captured.isEmpty(), "no events on repeat call with already-ready function/processor");
+            // Second call with same (fn, processor) — already ready — must NOT re-publish
+            captured.clear();
+            svc.processRequest(data, "127.0.0.1");
+            assertTrue(captured.isEmpty(), "no events on repeat call with already-ready function/processor");
+        }
+        finally {
+            // the set is JVM-wide - the Functions of this test don't stay active for the tests after it
+            activeFunctions.remove("fn-x");
+            activeFunctions.remove("fn-not-reported");
+        }
     }
 
     @Test
@@ -122,5 +136,17 @@ public class FunctionRepositoryNewlyReadyEventTest {
         assertEquals(1, executionGateService.functionReadinessCount());
         assertFalse(executionGateService.isProcessorReady("fn-seeded", 1L),
                 "seeding starts a lifetime, it does not claim any Processor is ready");
+    }
+
+    // RULE-NO-MOCKITO 3.4b (c): emptiness only, and an unanticipated call fails and names itself
+    @SuppressWarnings("unchecked")
+    private static <T> T emptyFake(Class<T> iface) {
+        return (T) Proxy.newProxyInstance(
+            iface.getClassLoader(), new Class<?>[]{iface},
+            (proxy, method, args) -> switch (method.getName()) {
+                case "findByCode" -> null;
+                default -> throw new IllegalStateException(
+                    "unexpected call on " + iface.getSimpleName() + ": " + method.getName());
+            });
     }
 }
