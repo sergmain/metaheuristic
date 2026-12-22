@@ -487,11 +487,18 @@ public class ProcessorTaskService {
     }
 
     public static void deleteDir(Path f, String info) {
-        log.warn(info + ", file: " + f.toAbsolutePath());
+        if (log.isWarnEnabled()) {
+            String path = f.toAbsolutePath().toString();
+            log.warn(info + ", file: " + path);
+            if (Files.notExists(f)) {
+                log.warn("01.713.178 Path {} doesn't exist.", path);
+                return;
+            }
+        }
         try {
             PathUtils.deleteDirectory(f);
         } catch (IOException e) {
-            log.warn("713.180 Error while deleting dir {}, error: {}", f, e.toString());
+            log.warn("01.713.180 Error while deleting dir {}, error: {}", f, e.toString());
         }
     }
 
