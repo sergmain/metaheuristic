@@ -112,7 +112,9 @@ public interface ExecContextRepository extends CrudRepository<ExecContextImpl, L
     STOPPED(4),         // stopped
 
 */
-    @Query(value="select count(e) from SourceCodeImpl sc, ExecContextImpl e where e.state in (1, 3, 4) and sc.uid=:sourceCodeUid and sc.id=e.sourceCodeId")
+    // plan 083: only top ExecContexts are counted, a child one doesn't hold a place
+    @Query(value="select count(e) from SourceCodeImpl sc, ExecContextImpl e where e.state in (1, 3, 4) and e.rootExecContextId is null " +
+            "and sc.uid=:sourceCodeUid and sc.id=e.sourceCodeId")
     int countInProgress(String sourceCodeUid);
 
     @Query(value="select e.id from ExecContextImpl e where e.sourceCodeId=:sourceCodeId")

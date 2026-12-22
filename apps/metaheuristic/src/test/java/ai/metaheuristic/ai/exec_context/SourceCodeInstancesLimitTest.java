@@ -173,14 +173,14 @@ public class SourceCodeInstancesLimitTest extends PreparingSourceCode {
         final ExecContextImpl root = assertLaunched(launch(deploy(uid + "-root", 0), null), "the root of the child");
         assertLaunched(launch(getSourceCode(), new ExecContextData.RootAndParent(root.id, root.id)), "the child, nothing else is active");
 
-        assertRefused(getSourceCode(), 1, 1, null);
+        assertLaunched(launch(getSourceCode(), null), "instances = 1, only a child ExecContext of it is active");
     }
 
     @Test
     public void test_09_topOneIsStarted_launchOfAChild() {
         final ExecContextImpl top = assertLaunched(launch(getSourceCode(), null), "the top one");
 
-        assertRefused(getSourceCode(), 1, 1, new ExecContextData.RootAndParent(top.id, top.id));
+        assertLaunched(launch(getSourceCode(), new ExecContextData.RootAndParent(top.id, top.id)), "instances = 1, a child of the active top one");
     }
 
     @Test
@@ -209,6 +209,20 @@ public class SourceCodeInstancesLimitTest extends PreparingSourceCode {
     @RepeatedTest(10)
     public void test_12_eightLaunchesAtOnce_threeInstances() throws Exception {
         assertLaunchedAtOnce(deploy(uid + "-three", 3), 3);
+    }
+
+    /** How many children are launched is controlled by the top ExecContext, not by the limit of the SourceCode. */
+    @Test
+    public void test_13_twoChildrenAtOnce_areLaunched_aSecondTopOneIsRefused() throws Exception {
+        final ExecContextImpl top = assertLaunched(launch(getSourceCode(), null), "the top one");
+
+        final List<ExecContextCreatorService.ExecContextCreationResult> children =
+                launchAtOnce(getSourceCode(), 2, new ExecContextData.RootAndParent(top.id, top.id));
+        for (ExecContextCreatorService.ExecContextCreationResult child : children) {
+            assertEquals(top.id, assertLaunched(child, "a child of the same SourceCode").rootExecContextId);
+        }
+
+        assertRefused(getSourceCode(), 1, 1, null);
     }
 
     private void assertLaunchedAtOnce(SourceCodeImpl sourceCode, int expected) throws Exception {

@@ -214,7 +214,8 @@ public class ExecContextCreatorService {
         SourceCodeStoredParamsYaml scspy = sourceCode.getSourceCodeStoredParamsYaml();
         SourceCodeGraph scg = SourceCodeGraphFactory.parse(scspy.lang, scspy.source);
 
-        if (scg.instances>0) {
+        // plan 083: a child ExecContext isn't a control loop - how many of them are launched is controlled by the top ExecContext
+        if (rootAndParent==null && scg.instances>0) {
             int count = execContextRepository.countInProgress(scg.uid);
             if (count>=scg.instances) {
                 throw new ExecContextTooManyInstancesException(sourceCode.uid, scg.instances, count);
