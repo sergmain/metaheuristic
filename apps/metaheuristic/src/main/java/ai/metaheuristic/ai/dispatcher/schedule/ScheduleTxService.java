@@ -1,0 +1,159 @@
+/*
+ * Metaheuristic, Copyright (C) 2017-2026, Innovation platforms, LLC
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, version 3 of the License.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package ai.metaheuristic.ai.dispatcher.schedule;
+
+import ai.metaheuristic.ai.dispatcher.beans.Schedule;
+import ai.metaheuristic.ai.dispatcher.beans.ScheduleRun;
+import ai.metaheuristic.ai.dispatcher.repositories.ScheduleRepository;
+import ai.metaheuristic.ai.dispatcher.repositories.ScheduleRunRepository;
+import ai.metaheuristic.ai.utils.TxUtils;
+import ai.metaheuristic.ai.yaml.schedule.ScheduleParams;
+import ai.metaheuristic.ai.yaml.schedule.ScheduleRunParams;
+import ai.metaheuristic.ai.yaml.schedule.ScheduleRunParamsUtils;
+import ai.metaheuristic.api.EnumsApi;
+import ai.metaheuristic.commons.exceptions.CommonRollbackException;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.jspecify.annotations.Nullable;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Profile;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * Every write of the scheduler. What is written was decided by the caller, outside the transaction.
+ *
+ * <p>Error code prefix: {@code 01.875.} (unique to this class).
+ *
+ * <p>Date: 12/22/2026
+ */
+@Service
+@Profile("dispatcher")
+@Slf4j
+@RequiredArgsConstructor(onConstructor_={@Autowired})
+public class ScheduleTxService {
+
+    private final ScheduleRepository scheduleRepository;
+    private final ScheduleRunRepository scheduleRunRepository;
+
+    /** The columns of a schedule which a save writes. */
+    public record Definition(Long companyId, Long accountId, String name, ScheduleEnums.State state, @Nullable Long nextFireOn, ScheduleParams params) {}
+
+    @Transactional
+    public Long create(Definition definition, long now) {
+        final Schedule s = new Schedule();
+        s.createdOn = now;
+        return write(s, definition, now);
+    }
+
+    @Transactional
+    public void update(Long scheduleId, Definition definition, boolean cancelClaimed, long now) {
+        ScheduleSyncService.checkWriteLockPresent(scheduleId);
+        write(get(scheduleId), definition, now);
+        if (cancelClaimed) {
+            scheduleRunRepository.cancelClaimed(scheduleId, now);
+        }
+    }
+
+    @Transactional
+    public void enable(Long scheduleId, @Nullable Long nextFireOn, long now) {
+        ScheduleSyncService.checkWriteLockPresent(scheduleId);
+        final Schedule s = get(scheduleId);
+        final ScheduleParams params = s.getScheduleParams();
+        params.failuresInRow = 0;
+        params.disabledReason = null;
+        s.updateParams(params);
+        s.state = ScheduleEnums.State.ENABLED.name();
+        s.nextFireOn = nextFireOn;
+        s.updatedOn = now;
+        scheduleRepository.save(s);
+    }
+
+    /** What is CLAIMED isn't launched any more. A COMPLETED schedule stays COMPLETED. */
+    @Transactional
+    public void disable(Long scheduleId, long now) {
+        ScheduleSyncService.checkWriteLockPresent(scheduleId);
+        final Schedule s = get(scheduleId);
+        if (ScheduleEnums.State.ENABLED.name().equals(s.state)) {
+            s.state = ScheduleEnums.State.DISABLED.name();
+            s.updatedOn = now;
+            scheduleRepository.save(s);
+        }
+        scheduleRunRepository.cancelClaimed(scheduleId, now);
+    }
+
+    /** ExecContexts stay. A launch in flight finds no record of its run and is rolled back. */
+    @Transactional
+    public void delete(Long scheduleId) {
+        ScheduleSyncService.checkWriteLockPresent(scheduleId);
+        scheduleRunRepository.deleteByScheduleId(scheduleId);
+        scheduleRepository.deleteById(scheduleId);
+    }
+
+    @Transactional
+    public Long createManualRun(Long scheduleId, long now) {
+        ScheduleSyncService.checkWriteLockPresent(scheduleId);
+        return createRun(scheduleId, ScheduleEnums.RunKind.MANUAL, now, ScheduleEnums.RunState.CLAIMED, new ScheduleRunParams(), now).id;
+    }
+
+    /**
+     * CLAIMED -> LAUNCHED, inside the transaction which creates the ExecContext. When the run isn't CLAIMED any more - it was
+     * cancelled, or its schedule deleted - the exception rolls the ExecContext back.
+     */
+    public void bindExecContext(Long runId, Long execContextId, ScheduleRunParams params) {
+        TxUtils.checkTxExists();
+        final int updated = scheduleRunRepository.toLaunched(runId, execContextId, ScheduleRunParamsUtils.BASE_UTILS.toString(params));
+        if (updated != 1) {
+            throw new CommonRollbackException("01.875.020 the run #" + runId + " of a schedule isn't CLAIMED any more, it won't be launched",
+                    EnumsApi.OperationStatus.ERROR);
+        }
+    }
+
+    private ScheduleRun createRun(
+            Long scheduleId, ScheduleEnums.RunKind kind, long scheduledOn, ScheduleEnums.RunState state, ScheduleRunParams params, long now) {
+        TxUtils.checkTxExists();
+        final ScheduleRun r = new ScheduleRun();
+        r.scheduleId = scheduleId;
+        r.kind = kind.name();
+        r.scheduledOn = scheduledOn;
+        r.state = state.name();
+        r.createdOn = now;
+        r.finishedOn = state.isOpen() ? null : now;
+        r.updateParams(params);
+        return scheduleRunRepository.save(r);
+    }
+
+    private Long write(Schedule s, Definition definition, long now) {
+        TxUtils.checkTxExists();
+        s.companyId = definition.companyId;
+        s.accountId = definition.accountId;
+        s.name = definition.name;
+        s.state = definition.state.name();
+        s.nextFireOn = definition.nextFireOn;
+        s.updatedOn = now;
+        s.updateParams(definition.params);
+        return scheduleRepository.save(s).id;
+    }
+
+    private Schedule get(Long scheduleId) {
+        final Schedule s = scheduleRepository.findByIdNullable(scheduleId);
+        if (s == null) {
+            throw new IllegalStateException("01.875.040 schedule #" + scheduleId + " wasn't found");
+        }
+        return s;
+    }
+}

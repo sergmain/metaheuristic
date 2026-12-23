@@ -21,13 +21,20 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.context.annotation.Profile;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Slice;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.CrudRepository;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Collection;
+import java.util.List;
+
 /**
- * Date: 12/22/2026
+ * Every way out of the state CLAIMED is one conditional update here, and the number of updated records decides: 0 - somebody
+ * else was faster, and the caller has to give up what it was doing.
+ *
+ * <p>Date: 12/22/2026
  */
 @Repository
 @Profile("dispatcher")
@@ -42,4 +49,35 @@ public interface ScheduleRunRepository extends CrudRepository<ScheduleRun, Long>
     @Transactional(readOnly = true)
     @Query(value="select r from ScheduleRun r where r.scheduleId=:scheduleId order by r.id desc")
     Slice<ScheduleRun> findByScheduleId(Pageable pageable, Long scheduleId);
+
+    /** The newest run of each of the schedules. */
+    @Transactional(readOnly = true)
+    @Query(value="select r from ScheduleRun r where r.id in " +
+            "(select max(r1.id) from ScheduleRun r1 where r1.scheduleId in :scheduleIds group by r1.scheduleId)")
+    List<ScheduleRun> findNewest(Collection<Long> scheduleIds);
+
+    @Transactional(readOnly = true)
+    @Query(value="select count(r) from ScheduleRun r where r.scheduleId=:scheduleId and r.state='CLAIMED'")
+    int countClaimed(Long scheduleId);
+
+    /** The timed runs of a schedule which are still going. */
+    @Transactional(readOnly = true)
+    @Query(value="select count(r) from ScheduleRun r where r.scheduleId=:scheduleId and r.kind='TIMER' and r.state in ('CLAIMED', 'LAUNCHED')")
+    int countOpenTimed(Long scheduleId);
+
+    /** CLAIMED -> LAUNCHED. */
+    @Modifying
+    @Query(value="update ScheduleRun r set r.state='LAUNCHED', r.execContextId=:execContextId, r.nextAttemptOn=null, r.params=:params, " +
+            "r.version=r.version+1 where r.id=:id and r.state='CLAIMED'")
+    int toLaunched(Long id, Long execContextId, String params);
+
+    /** CLAIMED -> CANCELLED, every run of the schedule. */
+    @Modifying
+    @Query(value="update ScheduleRun r set r.state='CANCELLED', r.finishedOn=:finishedOn, r.nextAttemptOn=null, " +
+            "r.version=r.version+1 where r.scheduleId=:scheduleId and r.state='CLAIMED'")
+    int cancelClaimed(Long scheduleId, long finishedOn);
+
+    @Modifying
+    @Query(value="delete from ScheduleRun r where r.scheduleId=:scheduleId")
+    void deleteByScheduleId(Long scheduleId);
 }

@@ -20,6 +20,7 @@ import ai.metaheuristic.ai.dispatcher.data.ExecContextData;
 import ai.metaheuristic.ai.dispatcher.data.SourceCodeData;
 import ai.metaheuristic.ai.dispatcher.schedule.ScheduleEnums.Missed;
 import ai.metaheuristic.ai.dispatcher.schedule.ScheduleEnums.RunState;
+import ai.metaheuristic.ai.dispatcher.schedule.ScheduleEnums.State;
 import ai.metaheuristic.ai.dispatcher.schedule.ScheduleEnums.UidMatch;
 import ai.metaheuristic.ai.yaml.schedule.ScheduleParams;
 import ai.metaheuristic.api.EnumsApi;
@@ -81,6 +82,24 @@ public class ScheduleUtils {
     public static boolean isProduction(Map<String, ScheduleParams.InputValue> inputs) {
         final ScheduleParams.InputValue production = inputs.get(PRODUCTION);
         return production != null && production.value != null && "true".equals(production.value.strip());
+    }
+
+    /**
+     * The state of a schedule after it was saved. A save never enables an existing schedule, except that a COMPLETED one,
+     * which has got a new time, goes on; what turns into a production schedule has to be enabled by an act of its own.
+     *
+     * @param current null - the schedule is a new one
+     * @param enabled what the request asks for
+     */
+    public static State stateAfterSave(@Nullable State current, boolean wasProduction, boolean production, boolean enabled) {
+        if (current == State.DISABLED || !enabled) {
+            return State.DISABLED;
+        }
+        if (current == State.ENABLED) {
+            return production && !wasProduction ? State.DISABLED : State.ENABLED;
+        }
+        // a new one or a COMPLETED one
+        return production ? State.DISABLED : State.ENABLED;
     }
 
     /**

@@ -27,9 +27,11 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
 import java.time.zone.ZoneOffsetTransition;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * The times of a schedule. Everything here is a function of its arguments: the current time is always one of them.
@@ -45,6 +47,7 @@ import java.util.List;
 public class ScheduleCadenceUtils {
 
     private static final long MINUTE = 60_000L;
+    private static final DateTimeFormatter LOCAL = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.ROOT);
 
     /**
      * @param scheduledOn the latest due occurrence
@@ -168,6 +171,21 @@ public class ScheduleCadenceUtils {
             times.add(next);
         }
         return times;
+    }
+
+    /** For a list of schedules: "every 5 min", "once at 2026-12-22 09:00". */
+    public static String inWords(ScheduleParams.Cadence cadence) {
+        return switch (cadence.kind) {
+            case CRON -> "cron " + cadence.cron;
+            case INTERVAL -> "every " + cadence.everyMinutes + " min";
+            case AFTER_END -> cadence.everyMinutes + " min after the end of the previous run";
+            case ONCE -> "once at " + (cadence.startOn == null ? "?" : asLocal(cadence.startOn, ZoneId.of(cadence.timeZone)));
+        };
+    }
+
+    /** 2026-12-22 09:00 */
+    public static String asLocal(long time, ZoneId zone) {
+        return LOCAL.format(LocalDateTime.ofInstant(Instant.ofEpochMilli(time), zone));
     }
 
     private static @Nullable Long beforeEnd(@Nullable Long time, @Nullable Long endOn) {

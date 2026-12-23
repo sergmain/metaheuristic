@@ -1,0 +1,151 @@
+/*
+ * Metaheuristic, Copyright (C) 2017-2026, Innovation platforms, LLC
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, version 3 of the License.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package ai.metaheuristic.ai.dispatcher.data;
+
+import ai.metaheuristic.ai.dispatcher.schedule.ScheduleEnums;
+import ai.metaheuristic.ai.yaml.schedule.ScheduleParams;
+import ai.metaheuristic.api.data.BaseDataClass;
+import lombok.AllArgsConstructor;
+import lombok.Data;
+import lombok.EqualsAndHashCode;
+import lombok.NoArgsConstructor;
+import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
+import org.springframework.data.domain.Slice;
+
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Requests and answers of the scheduler. Times come in as date and time of the schedule's zone and go out as epoch millis,
+ * so the way a local time becomes an instant is known to MH only.
+ *
+ * <p>Date: 12/22/2026
+ */
+@NullMarked
+public final class ScheduleData {
+
+    /** startAt and endAt are local to timeZone. */
+    public record CadenceRequest(
+            ScheduleEnums.@Nullable CadenceKind kind, String timeZone, @Nullable String cron, @Nullable Integer everyMinutes,
+            @Nullable LocalDateTime startAt, @Nullable LocalDateTime endAt) {}
+
+    /**
+     * @param id null - the schedule of the company with this name, or a new one when there is none
+     * @param enabled a new schedule is saved ENABLED, unless it's a production one; an existing one is never enabled by a
+     *                save, only disabled
+     */
+    public record SaveRequest(
+            @Nullable Long id, String name, String sourceCodeUid, ScheduleEnums.UidMatch uidMatch, CadenceRequest cadence,
+            Map<String, ScheduleParams.InputValue> inputs, int instances, ScheduleEnums.Missed missed, int missedGraceSeconds,
+            int disableAfterFailures, int keepRuns, @Nullable String desc, boolean enabled) {}
+
+    public record RunItem(
+            Long id, ScheduleEnums.RunKind kind, ScheduleEnums.RunState state, long scheduledOn, int count, @Nullable Long lastScheduledOn,
+            @Nullable Long firedOn, @Nullable Long finishedOn, @Nullable Long execContextId, int attempts,
+            List<String> errors, int errorTasks, List<Long> activeExecContextIds) {}
+
+    /**
+     * @param cadence in words, "every 5 min"
+     * @param nextFireOn of a DISABLED schedule - the time it would have had
+     */
+    public record ScheduleItem(
+            Long id, String name, String sourceCodeUid, ScheduleEnums.State state, @Nullable String disabledReason,
+            boolean production, ScheduleEnums.CadenceKind kind, String cadence, String timeZone, @Nullable Long nextFireOn,
+            @Nullable RunItem lastRun) {}
+
+    @Data
+    @EqualsAndHashCode(callSuper = false)
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class SchedulesResult extends BaseDataClass {
+        public List<ScheduleItem> items;
+        public boolean onHold;
+        /** When the clock of the scheduler ticked last; null - it hasn't since the start of the Dispatcher. */
+        @Nullable public Long lastTickOn;
+    }
+
+    @Data
+    @EqualsAndHashCode(callSuper = false)
+    @NoArgsConstructor
+    public static class ScheduleResult extends BaseDataClass {
+        public ScheduleItem schedule;
+        public ScheduleParams params;
+        /** 5 at most; of a DISABLED schedule - the times it would have if it were enabled now. */
+        public List<Long> nextTimes;
+
+        public ScheduleResult(List<String> errorMessages) {
+            addErrorMessages(errorMessages);
+        }
+
+        public ScheduleResult(ScheduleItem schedule, ScheduleParams params, List<Long> nextTimes) {
+            this.schedule = schedule;
+            this.params = params;
+            this.nextTimes = nextTimes;
+        }
+    }
+
+    @Data
+    @EqualsAndHashCode(callSuper = false)
+    @NoArgsConstructor
+    public static class RunsResult extends BaseDataClass {
+        public Slice<RunItem> runs;
+
+        public RunsResult(Slice<RunItem> runs) {
+            this.runs = runs;
+        }
+
+        public RunsResult(String errorMessage) {
+            addErrorMessage(errorMessage);
+        }
+    }
+
+    @Data
+    @EqualsAndHashCode(callSuper = false)
+    @NoArgsConstructor
+    public static class RunResult extends BaseDataClass {
+        @Nullable public Long runId;
+
+        public RunResult(Long runId) {
+            this.runId = runId;
+        }
+
+        public RunResult(String errorMessage) {
+            addErrorMessage(errorMessage);
+        }
+    }
+
+    @Data
+    @EqualsAndHashCode(callSuper = false)
+    @NoArgsConstructor
+    public static class PreviewResult extends BaseDataClass {
+        public ScheduleEnums.@Nullable CadenceKind kind;
+        public List<Long> nextTimes = List.of();
+
+        public PreviewResult(List<String> errorMessages) {
+            addErrorMessages(errorMessages);
+        }
+
+        public PreviewResult(ScheduleEnums.CadenceKind kind, List<Long> nextTimes) {
+            this.kind = kind;
+            this.nextTimes = nextTimes;
+        }
+    }
+
+    private ScheduleData() {}
+}

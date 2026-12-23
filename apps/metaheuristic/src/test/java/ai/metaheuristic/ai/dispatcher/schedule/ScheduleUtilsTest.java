@@ -35,6 +35,7 @@ import java.util.Map;
 import static ai.metaheuristic.ai.dispatcher.schedule.ScheduleEnums.FireValue.*;
 import static ai.metaheuristic.ai.dispatcher.schedule.ScheduleEnums.Missed.*;
 import static ai.metaheuristic.ai.dispatcher.schedule.ScheduleEnums.RunState.*;
+import static ai.metaheuristic.ai.dispatcher.schedule.ScheduleEnums.State.*;
 import static ai.metaheuristic.ai.dispatcher.schedule.ScheduleEnums.UidMatch.*;
 import static ai.metaheuristic.ai.dispatcher.schedule.ScheduleUtils.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -120,6 +121,28 @@ public class ScheduleUtilsTest {
         assertFalse(isProduction(Map.of("production", new InputValue(null, RUN_ID))));
         assertFalse(isProduction(Map.of()));
         assertFalse(isProduction(Map.of("other", new InputValue("true", null))));
+    }
+
+    // --- stateAfterSave
+
+    @Test
+    public void test_stateAfterSave() {
+        assertEquals(ENABLED, stateAfterSave(null, false, false, true));
+        assertEquals(DISABLED, stateAfterSave(null, false, false, false));
+        assertEquals(DISABLED, stateAfterSave(null, false, true, true), "a new production schedule");
+
+        assertEquals(ENABLED, stateAfterSave(ENABLED, false, false, true));
+        assertEquals(ENABLED, stateAfterSave(ENABLED, true, true, true), "it was enabled as a production one");
+        assertEquals(DISABLED, stateAfterSave(ENABLED, false, true, true), "production is turned on");
+        assertEquals(ENABLED, stateAfterSave(ENABLED, true, false, true));
+        assertEquals(DISABLED, stateAfterSave(ENABLED, false, false, false));
+
+        assertEquals(DISABLED, stateAfterSave(DISABLED, false, false, true), "a save doesn't enable");
+        assertEquals(DISABLED, stateAfterSave(DISABLED, false, false, false));
+
+        assertEquals(ENABLED, stateAfterSave(COMPLETED, false, false, true));
+        assertEquals(DISABLED, stateAfterSave(COMPLETED, false, false, false));
+        assertEquals(DISABLED, stateAfterSave(COMPLETED, true, true, true), "a production one has to be enabled again");
     }
 
     // --- outcome

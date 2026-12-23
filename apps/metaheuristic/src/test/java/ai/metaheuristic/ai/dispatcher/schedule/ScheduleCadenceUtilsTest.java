@@ -244,6 +244,14 @@ public class ScheduleCadenceUtilsTest {
         assertEquals(List.of(t("2026-12-23T17:00:00Z")), preview(cadence, NOW, t("2026-12-24T00:00:00Z"), NOW, 3));
     }
 
+    @Test
+    public void test_inWords() {
+        assertEquals("cron 0 9 * * *", inWords(cron("0 9 * * *")));
+        assertEquals("every 5 min", inWords(every(INTERVAL, 5, null)));
+        assertEquals("10 min after the end of the previous run", inWords(every(AFTER_END, 10, null)));
+        assertEquals("once at 2026-12-22 09:00", inWords(once(NOW)));
+    }
+
     // --- check
 
     @Test
