@@ -100,13 +100,21 @@ public class MhMcpToolWiringTest {
         // can't tell them apart; MhMcpDispatcherEventToolTest calls each by name and reads its own result shape
         put("mh_list_dispatcher_event_types", "fromPeriod");
         put("mh_list_dispatcher_events", "fromPeriod");
+        // four of these are keyed by the schedule, so a swap between them is caught by MhMcpScheduleToolTest, which calls
+        // each by name and reads what it did
+        put("mh_get_schedule", "scheduleId");
+        put("mh_upsert_schedule", "name");
+        put("mh_schedule_target_state", "scheduleId");
+        put("mh_run_schedule_now", "scheduleId");
+        put("mh_delete_schedule", "scheduleId");
+        put("mh_hold_schedules", "hold");
     }};
 
     /** Take no arguments, so the probe above cannot reach them. */
-    private static final Set<String> NO_ARG_TOOLS = Set.of("mh_list_source_codes", "mh_list_processors", "mh_execution_gate_status");
+    private static final Set<String> NO_ARG_TOOLS = Set.of("mh_list_source_codes", "mh_list_processors", "mh_execution_gate_status", "mh_list_schedules");
 
     private static List<McpServerFeatures.SyncToolSpecification> specs() {
-        return new MhMcpToolDefinitions(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null)
+        return new MhMcpToolDefinitions(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null)
                 .getAllToolSpecifications();
     }
 

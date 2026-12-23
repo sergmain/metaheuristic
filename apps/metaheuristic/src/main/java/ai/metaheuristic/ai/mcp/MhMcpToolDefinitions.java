@@ -37,6 +37,11 @@ import ai.metaheuristic.ai.dispatcher.data.ProcessorData;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextCreatorService;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextCreatorTopLevelService;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextTopLevelService;
+import ai.metaheuristic.ai.dispatcher.data.ScheduleData;
+import ai.metaheuristic.ai.dispatcher.schedule.ScheduleEnums;
+import ai.metaheuristic.ai.dispatcher.schedule.ScheduleService;
+import ai.metaheuristic.ai.dispatcher.schedule.ScheduleTickService;
+import ai.metaheuristic.ai.yaml.schedule.ScheduleParams;
 import ai.metaheuristic.ai.dispatcher.meta_storage.MetaStorageData;
 import ai.metaheuristic.ai.dispatcher.meta_storage.MetaStorageService;
 import ai.metaheuristic.ai.dispatcher.meta_storage.MetaStorageSyntheticService;
@@ -83,9 +88,12 @@ import org.springframework.security.core.Authentication;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
+import java.time.LocalDateTime;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -129,6 +137,13 @@ import java.util.stream.Stream;
  *   mh_list_dispatcher_event_types     — every dispatcher event type recorded in a range of months, with counts
  *   mh_list_dispatcher_events          — dispatcher events of a range of months by type and contextId, paged by id
  *   mh_wait_exec_context               — long-poll an ExecContext until terminal, a Task in ERROR, or any change
+ *   mh_list_schedules                  — schedules of the caller's company, the hold and the last tick of the clock
+ *   mh_get_schedule                    — one schedule: its definition, the next times and the newest runs
+ *   mh_upsert_schedule                 — create a schedule, or replace the one with this name
+ *   mh_schedule_target_state           — enable or disable a schedule
+ *   mh_run_schedule_now                — one run of a schedule at once
+ *   mh_delete_schedule                 — delete a schedule and the records of its runs
+ *   mh_hold_schedules                  — hold or release every schedule of the installation
  *
  * <p>Error code prefix: {@code 01.260.} (unique to this class).
  *
@@ -174,6 +189,8 @@ public class MhMcpToolDefinitions {
     private final MetaStorageCloneService metaStorageCloneService;
     // 2026-12-12: mh_reset_task resets in steps; the last constructor argument
     private final TaskResetStepwiseService taskResetStepwiseService;
+    private final ScheduleService scheduleService;
+    private final ScheduleTickService scheduleTickService;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -524,7 +541,14 @@ public class MhMcpToolDefinitions {
                 new McpServerFeatures.SyncToolSpecification(LIST_META_STORAGE_REC_KEYS_TOOL, this::handleListMetaStorageRecKeys),
                 new McpServerFeatures.SyncToolSpecification(UPSERT_META_STORAGE_RECORD_TOOL, this::handleUpsertMetaStorageRecord),
                 new McpServerFeatures.SyncToolSpecification(LIST_DISPATCHER_EVENT_TYPES_TOOL, this::handleListDispatcherEventTypes),
-                new McpServerFeatures.SyncToolSpecification(LIST_DISPATCHER_EVENTS_TOOL, this::handleListDispatcherEvents)
+                new McpServerFeatures.SyncToolSpecification(LIST_DISPATCHER_EVENTS_TOOL, this::handleListDispatcherEvents),
+                new McpServerFeatures.SyncToolSpecification(LIST_SCHEDULES_TOOL, this::handleListSchedules),
+                new McpServerFeatures.SyncToolSpecification(GET_SCHEDULE_TOOL, this::handleGetSchedule),
+                new McpServerFeatures.SyncToolSpecification(UPSERT_SCHEDULE_TOOL, this::handleUpsertSchedule),
+                new McpServerFeatures.SyncToolSpecification(SCHEDULE_TARGET_STATE_TOOL, this::handleScheduleTargetState),
+                new McpServerFeatures.SyncToolSpecification(RUN_SCHEDULE_NOW_TOOL, this::handleRunScheduleNow),
+                new McpServerFeatures.SyncToolSpecification(DELETE_SCHEDULE_TOOL, this::handleDeleteSchedule),
+                new McpServerFeatures.SyncToolSpecification(HOLD_SCHEDULES_TOOL, this::handleHoldSchedules)
         ).map(MhMcpToolDefinitions::transportGuarded).toList();
     }
 
@@ -2076,7 +2100,293 @@ public class MhMcpToolDefinitions {
                 + Stream.of(ExecContextWaitUtils.Until.values()).map(Enum::name).toList() + ", was: " + value);
     }
 
+    // ==================== Schedules: SourceCodes started by a clock ====================
+
+    private static final int DEFAULT_RUNS = 10;
+    private static final int MAX_RUNS = 100;
+
+    private static final Tool LIST_SCHEDULES_TOOL = Tool.builder("mh_list_schedules", objectSchema(Map.of(), List.of()))
+            .title("List schedules")
+            .description("The schedules of your company - each starts a SourceCode at given times - with their state, whether they "
+                    + "fire once or repeat, the next time and the last run. onHold = true: nothing is launched in this "
+                    + "installation until mh_hold_schedules releases it. lastTickOn: the clock ticks every minute, so a time "
+                    + "older than some minutes means that nothing fires.")
+            .build();
+
+    private CallToolResult handleListSchedules(McpSyncServerExchange exchange, CallToolRequest request) {
+        final UserContext context = userContextOf(exchange);
+        log.info("01.260.820 MCP listSchedules(companyId={})", context.getCompanyId());
+        return toCallToolResult(MhMcpScheduleUtils.toDto(scheduleService.getSchedules(scheduleTickService.lastTickOn(), context)));
+    }
+
+    private static final Tool GET_SCHEDULE_TOOL = Tool.builder("mh_get_schedule",
+                    objectSchema(
+                            Map.of(
+                                    "scheduleId", Map.of("type", "integer", "description", "Numeric id of the schedule, see mh_list_schedules"),
+                                    "maxRuns", Map.of("type", "integer",
+                                            "description", "Optional, default " + DEFAULT_RUNS + ", at most " + MAX_RUNS + ". How many of the newest runs to return")),
+                            List.of("scheduleId")))
+            .title("Get a schedule")
+            .description("One schedule: its definition, the next times and its newest runs. The states of a run: CLAIMED - waits for "
+                    + "its launch (a failed launch is tried again after 1, 5 and 15 minutes, see errors); LAUNCHED - its ExecContext "
+                    + "is going, wait for it with mh_wait_exec_context; FINISHED; FINISHED_WITH_ERRORS - the ExecContext or a Task "
+                    + "of it ended in ERROR; LAUNCH_FAILED; SKIPPED - activeExecContextIds held the places (a STOPPED ExecContext "
+                    + "holds one too); MISSED - it came too late; CANCELLED - the schedule was disabled before the launch; "
+                    + "EXEC_CONTEXT_DELETED.")
+            .build();
+
+    private CallToolResult handleGetSchedule(McpSyncServerExchange exchange, CallToolRequest request) {
+        final Map<String, Object> arguments = request.arguments();
+        final Long scheduleId = getRequiredLong(arguments, "scheduleId");
+        final Integer maxRunsArg = getOptionalInt(arguments, "maxRuns");
+        final int maxRuns = maxRunsArg == null ? DEFAULT_RUNS : maxRunsArg;
+        if (maxRuns < 1 || maxRuns > MAX_RUNS) {
+            return errorResult("01.260.840 Parameter 'maxRuns' must be 1.." + MAX_RUNS + ", was: " + maxRuns);
+        }
+        final UserContext context = userContextOf(exchange);
+        log.info("01.260.830 MCP getSchedule({}, maxRuns={})", scheduleId, maxRuns);
+        final ScheduleData.ScheduleResult result = scheduleService.getSchedule(scheduleId, context);
+        if (result.isErrorMessages()) {
+            return errorResult(result.getErrorMessagesAsStr());
+        }
+        return toCallToolResult(MhMcpScheduleUtils.toDto(
+                result, scheduleService.getRuns(scheduleId, PageRequest.of(0, maxRuns), context).runs.getContent()));
+    }
+
+    private static final Tool UPSERT_SCHEDULE_TOOL = Tool.builder("mh_upsert_schedule",
+                    objectSchema(
+                            Map.ofEntries(
+                                    Map.entry("name", Map.of("type", "string",
+                                            "description", "Name of the schedule, unique in your company. An existing schedule with this name is replaced")),
+                                    Map.entry("sourceCodeUid", Map.of("type", "string", "description", "Uid of the SourceCode to start, see mh_list_source_codes")),
+                                    Map.entry("kind", Map.of("type", "string",
+                                            "enum", List.of("ONCE", "CRON", "INTERVAL", "AFTER_END"),
+                                            "description", "❗ ONCE - one run at startAt, then never again. The other three REPEAT until somebody "
+                                                    + "disables the schedule: CRON - at the times of the cron expression; INTERVAL - every everyMinutes, "
+                                                    + "counted from startAt; AFTER_END - everyMinutes after the end of the previous run")),
+                                    Map.entry("timeZone", Map.of("type", "string",
+                                            "description", "IANA name, e.g. America/Los_Angeles. The cron expression, startAt and endAt are local times of this zone")),
+                                    Map.entry("startAt", Map.of("type", "string",
+                                            "description", "Local date and time without an offset, a whole minute: 2026-12-22T09:00. ONCE: required, the time of the run. "
+                                                    + "The others: optional, not earlier than that")),
+                                    Map.entry("cron", Map.of("type", "string",
+                                            "description", "CRON only. Five fields - minute, hour, day of month, month, day of week: '0 9 * * MON-FRI'")),
+                                    Map.entry("everyMinutes", Map.of("type", "integer", "description", "INTERVAL and AFTER_END only, 1 or more")),
+                                    Map.entry("endAt", Map.of("type", "string", "description", "Optional, not for ONCE. No run later than this local date and time")),
+                                    Map.entry("inputs", Map.of("type", "object",
+                                            "additionalProperties", Map.of("type", List.of("string", "null")),
+                                            "description", "Values for the input variables which the SourceCode declares, name -> value, the same for every run. Every declared "
+                                                    + "input must be here or in fireValues; a JSON null is 'no value', only for an input declared with '?'. "
+                                                    + "❗ production = \"true\" makes EVERY run a production run")),
+                                    Map.entry("fireValues", Map.of("type", "object",
+                                            "additionalProperties", Map.of("type", "string", "enum", List.of("SCHEDULED_ON", "FIRED_ON", "RUN_ID")),
+                                            "description", "Optional. Inputs whose value is known only at a run, name -> SCHEDULED_ON (the time of the occurrence, "
+                                                    + "UTC: 2026-12-22T17:00:00Z), FIRED_ON (the time of the launch) or RUN_ID")),
+                                    Map.entry("uidMatch", Map.of("type", "string", "enum", List.of("EXACT", "PREFIX"),
+                                            "description", "Default EXACT. PREFIX - the one SourceCode, not archived, whose uid starts with sourceCodeUid, so a new version is taken over")),
+                                    Map.entry("instances", Map.of("type", "integer",
+                                            "description", "Default 1. How many ExecContexts of the SourceCode may be active, whoever started them; STARTED and STOPPED are active. "
+                                                    + "An occurrence which finds no place is skipped for good")),
+                                    Map.entry("missed", Map.of("type", "string", "enum", List.of("FIRE_ONCE", "DROP"),
+                                            "description", "Default FIRE_ONCE - one late run for all times missed while the Dispatcher was down or on hold. "
+                                                    + "DROP - none, when the time is over by more than missedGraceSeconds")),
+                                    Map.entry("missedGraceSeconds", Map.of("type", "integer", "description", "Default 120, for DROP")),
+                                    Map.entry("disableAfterFailures", Map.of("type", "integer",
+                                            "description", "Default 5. The schedule disables itself after so many failed runs in a row, 0 - never")),
+                                    Map.entry("keepRuns", Map.of("type", "integer",
+                                            "description", "Default 0 - ExecContexts of the runs are never deleted. N - only the newest N finished runs keep theirs")),
+                                    Map.entry("desc", Map.of("type", "string", "description", "Optional. What the schedule is for")),
+                                    Map.entry("enabled", Map.of("type", "boolean",
+                                            "description", "Default true, for a new schedule. A save never enables an existing one; false disables it"))),
+                            List.of("name", "sourceCodeUid", "kind", "timeZone")))
+            .title("Create or replace a schedule")
+            .description("❗ Choose first: ONE run at a given time is kind ONCE. CRON, INTERVAL and AFTER_END REPEAT until somebody "
+                    + "disables the schedule - don't make a repeating schedule where one run was asked for. "
+                    + "The schedule starts a SourceCode as mh_create_exec_context_with_variables does, at given times. It is found by "
+                    + "name in your company and replaced as a whole: what you leave out gets its default. "
+                    + "A schedule whose input 'production' is \"true\" is saved DISABLED when it is new, or has just become one, "
+                    + "whatever 'enabled' says; mh_schedule_target_state enables it. The answer begins with 'fires once at ...' or "
+                    + "'REPEATS: ...' and the next times - check that it is what was meant. A run is found with mh_get_schedule, "
+                    + "and its ExecContext is waited for with mh_wait_exec_context.")
+            .build();
+
+    private CallToolResult handleUpsertSchedule(McpSyncServerExchange exchange, CallToolRequest request) {
+        final Map<String, Object> arguments = request.arguments();
+        final String name = getRequiredString(arguments, "name");
+        final String sourceCodeUid = getRequiredString(arguments, "sourceCodeUid");
+        final ScheduleEnums.CadenceKind kind = getRequiredEnum(arguments, "kind", ScheduleEnums.CadenceKind.class);
+        final String timeZone = getRequiredString(arguments, "timeZone");
+        final UserContext context = userContextOf(exchange);
+        log.info("01.260.850 MCP upsertSchedule(companyId={}, name={}, sourceCodeUid={}, kind={})", context.getCompanyId(), name, sourceCodeUid, kind);
+
+        final ScheduleData.ScheduleResult result = scheduleService.save(new ScheduleData.SaveRequest(
+                null, name, sourceCodeUid,
+                orElse(getOptionalEnum(arguments, "uidMatch", ScheduleEnums.UidMatch.class), ScheduleEnums.UidMatch.EXACT),
+                new ScheduleData.CadenceRequest(
+                        kind, timeZone, blankToNull(optionalString(arguments, "cron")), getOptionalInt(arguments, "everyMinutes"),
+                        getOptionalLocalDateTime(arguments, "startAt"), getOptionalLocalDateTime(arguments, "endAt")),
+                toInputValues(arguments.get("inputs"), arguments.get("fireValues")),
+                orElse(getOptionalInt(arguments, "instances"), 1),
+                orElse(getOptionalEnum(arguments, "missed", ScheduleEnums.Missed.class), ScheduleEnums.Missed.FIRE_ONCE),
+                orElse(getOptionalInt(arguments, "missedGraceSeconds"), 120),
+                orElse(getOptionalInt(arguments, "disableAfterFailures"), 5),
+                orElse(getOptionalInt(arguments, "keepRuns"), 0),
+                blankToNull(optionalString(arguments, "desc")),
+                arguments.get("enabled") == null || getRequiredBoolean(arguments, "enabled")), context);
+
+        return result.isErrorMessages()
+                ? errorResult("The schedule wasn't saved:\n" + String.join("\n", result.getErrorMessagesAsList()))
+                : CallToolResult.builder()
+                        .addTextContent(MhMcpScheduleUtils.summary(result) + "\n" + toJson(MhMcpScheduleUtils.toDto(result, List.of())))
+                        .isError(false)
+                        .build();
+    }
+
+    /** A JSON null is an explicit "no value". */
+    private static Map<String, ScheduleParams.InputValue> toInputValues(@Nullable Object inputs, @Nullable Object fireValues) {
+        final Map<String, ScheduleParams.InputValue> values = new LinkedHashMap<>();
+        asMap(inputs, "inputs").forEach((name, value) ->
+                values.put(name.toString(), new ScheduleParams.InputValue(value == null ? null : value.toString(), null)));
+        asMap(fireValues, "fireValues").forEach((name, value) -> {
+            final ScheduleEnums.FireValue fireValue = toEnum("fireValues." + name, String.valueOf(value), ScheduleEnums.FireValue.class);
+            if (values.put(name.toString(), new ScheduleParams.InputValue(null, fireValue)) != null) {
+                throw new IllegalArgumentException("01.260.860 the input '" + name + "' is given twice, in 'inputs' and in 'fireValues'");
+            }
+        });
+        return values;
+    }
+
+    private static Map<?, ?> asMap(@Nullable Object value, String key) {
+        if (value == null) {
+            return Map.of();
+        }
+        if (value instanceof Map<?, ?> map) {
+            return map;
+        }
+        throw new IllegalArgumentException("01.260.870 Parameter '" + key + "' must be an object of name -> value, was: " + value);
+    }
+
+    private static final Tool SCHEDULE_TARGET_STATE_TOOL = Tool.builder("mh_schedule_target_state",
+                    objectSchema(
+                            Map.of(
+                                    "scheduleId", Map.of("type", "integer", "description", "Numeric id of the schedule, see mh_list_schedules"),
+                                    "state", Map.of("type", "string", "enum", List.of("ENABLED", "DISABLED"), "description", "ENABLED or DISABLED")),
+                            List.of("scheduleId", "state")))
+            .title("Enable or disable a schedule")
+            .description("ENABLED - the next time is counted from now, what came due while the schedule was disabled isn't launched; a ONCE "
+                    + "whose time has passed is refused - give it a new time with mh_upsert_schedule, or use mh_run_schedule_now. "
+                    + "❗ Enabling a schedule with production = true starts production runs. "
+                    + "DISABLED - nothing fires, a run which waits for its launch is cancelled, an ExecContext which is going goes on.")
+            .build();
+
+    private CallToolResult handleScheduleTargetState(McpSyncServerExchange exchange, CallToolRequest request) {
+        final Map<String, Object> arguments = request.arguments();
+        final Long scheduleId = getRequiredLong(arguments, "scheduleId");
+        final ScheduleEnums.State state = getRequiredEnum(arguments, "state", ScheduleEnums.State.class);
+        final UserContext context = userContextOf(exchange);
+        log.info("01.260.880 MCP scheduleTargetState({}, {})", scheduleId, state);
+        final OperationStatusRest status = scheduleService.targetState(scheduleId, state, context);
+        if (status.isErrorMessages()) {
+            return errorResult(status.getErrorMessagesAsStr());
+        }
+        final ScheduleData.ScheduleResult result = scheduleService.getSchedule(scheduleId, context);
+        return result.isErrorMessages() ? errorResult(result.getErrorMessagesAsStr()) : toCallToolResult(MhMcpScheduleUtils.toDto(result.schedule));
+    }
+
+    public record RunScheduleNowDto(Long scheduleId, Long runId, String next) {}
+
+    private static final Tool RUN_SCHEDULE_NOW_TOOL = Tool.builder("mh_run_schedule_now",
+                    objectSchema(
+                            Map.of("scheduleId", Map.of("type", "integer", "description", "Numeric id of the schedule, see mh_list_schedules")),
+                            List.of("scheduleId")))
+            .title("Run a schedule now")
+            .description("One run at once, also of a DISABLED schedule. Neither its state nor its next time changes: a ONCE which hasn't fired "
+                    + "yet still fires at its time. Refused when the limit of active ExecContexts is reached - the answer names them - and "
+                    + "while the schedules are on hold.")
+            .build();
+
+    private CallToolResult handleRunScheduleNow(McpSyncServerExchange exchange, CallToolRequest request) {
+        final Long scheduleId = getRequiredLong(request.arguments(), "scheduleId");
+        final UserContext context = userContextOf(exchange);
+        log.info("01.260.890 MCP runScheduleNow({})", scheduleId);
+        final ScheduleData.RunResult result = scheduleService.runNow(scheduleId, context);
+        if (result.runId == null) {
+            return errorResult(result.getErrorMessagesAsStr());
+        }
+        return toCallToolResult(new RunScheduleNowDto(scheduleId, result.runId,
+                "mh_get_schedule shows the run and, once it is LAUNCHED, its execContextId for mh_wait_exec_context"));
+    }
+
+    private static final Tool DELETE_SCHEDULE_TOOL = Tool.builder("mh_delete_schedule",
+                    objectSchema(
+                            Map.of("scheduleId", Map.of("type", "integer", "description", "Numeric id of the schedule, see mh_list_schedules")),
+                            List.of("scheduleId")))
+            .title("Delete a schedule")
+            .description("Deletes a schedule and the records of its runs; there is no undo. The ExecContexts which it started stay. "
+                    + "To stop it for a while use mh_schedule_target_state.")
+            .build();
+
+    private CallToolResult handleDeleteSchedule(McpSyncServerExchange exchange, CallToolRequest request) {
+        final Long scheduleId = getRequiredLong(request.arguments(), "scheduleId");
+        final UserContext context = userContextOf(exchange);
+        log.info("01.260.900 MCP deleteSchedule({})", scheduleId);
+        final OperationStatusRest status = scheduleService.delete(scheduleId, context);
+        return status.isErrorMessages() ? errorResult(status.getErrorMessagesAsStr()) : toCallToolResult(Map.of("deleted", scheduleId));
+    }
+
+    private static final Tool HOLD_SCHEDULES_TOOL = Tool.builder("mh_hold_schedules",
+                    objectSchema(
+                            Map.of("hold", Map.of("type", "boolean", "description", "true - nothing is launched any more; false - release")),
+                            List.of("hold")))
+            .title("Hold or release all schedules")
+            .description("❗ About the whole installation, every company included; meant for a redeploy. While the hold is on no schedule "
+                    + "launches anything and mh_run_schedule_now is refused; ExecContexts which are going go on. After the release "
+                    + "every schedule which was due follows its rule for missed times. The hold survives a restart of the Dispatcher.")
+            .build();
+
+    private CallToolResult handleHoldSchedules(McpSyncServerExchange exchange, CallToolRequest request) {
+        final boolean hold = getRequiredBoolean(request.arguments(), "hold");
+        log.info("01.260.910 MCP holdSchedules({}), accountId={}", hold, userContextOf(exchange).getAccountId());
+        scheduleService.setOnHold(hold);
+        return toCallToolResult(Map.of("onHold", scheduleService.isOnHold()));
+    }
+
     // ==================== Utility methods ====================
+
+    private static <T> T orElse(@Nullable T value, T defaultValue) {
+        return value == null ? defaultValue : value;
+    }
+
+    private static <E extends Enum<E>> E toEnum(String key, String value, Class<E> type) {
+        return Stream.of(type.getEnumConstants())
+                .filter(e -> e.name().equalsIgnoreCase(value.strip()))
+                .findFirst()
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "01.260.920 Parameter '" + key + "' must be one of " + List.of(type.getEnumConstants()) + ", was: " + value));
+    }
+
+    private static <E extends Enum<E>> E getRequiredEnum(Map<String, Object> arguments, String key, Class<E> type) {
+        return toEnum(key, getRequiredString(arguments, key), type);
+    }
+
+    private static <E extends Enum<E>> @Nullable E getOptionalEnum(Map<String, Object> arguments, String key, Class<E> type) {
+        final Object value = arguments.get(key);
+        return value == null ? null : toEnum(key, value.toString(), type);
+    }
+
+    private static @Nullable LocalDateTime getOptionalLocalDateTime(Map<String, Object> arguments, String key) {
+        final Object value = arguments.get(key);
+        if (value == null || value.toString().isBlank()) {
+            return null;
+        }
+        try {
+            return LocalDateTime.parse(value.toString().strip());
+        }
+        catch (DateTimeParseException e) {
+            throw new IllegalArgumentException("01.260.930 Parameter '" + key + "' must be a local date and time without a zone or an offset, "
+                    + "like 2026-12-22T09:00, was: " + value);
+        }
+    }
 
     private static String getRequiredString(Map<String, Object> arguments, String key) {
         Object value = arguments.get(key);
@@ -2220,6 +2530,10 @@ public class MhMcpToolDefinitions {
         schema.put("required", required);
         schema.put("additionalProperties", false);
         return schema;
+    }
+
+    private String toJson(Object result) {
+        return objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(result);
     }
 
     private CallToolResult toCallToolResult(Object result) {
