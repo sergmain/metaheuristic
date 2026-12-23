@@ -19,6 +19,8 @@ package ai.metaheuristic.ai.dispatcher.data;
 import ai.metaheuristic.ai.dispatcher.schedule.ScheduleEnums;
 import ai.metaheuristic.ai.yaml.schedule.ScheduleParams;
 import ai.metaheuristic.api.data.BaseDataClass;
+import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
@@ -34,6 +36,9 @@ import java.util.Map;
 /**
  * Requests and answers of the scheduler. Times come in as date and time of the schedule's zone and go out as epoch millis,
  * so the way a local time becomes an instant is known to MH only.
+ *
+ * <p>❗ The messages of a result get into its JSON only because of its constructor with {@code @JsonCreator}, see
+ * {@link BaseDataClass}.
  *
  * <p>Date: 12/22/2026
  */
@@ -89,6 +94,14 @@ public final class ScheduleData {
         public boolean onHold;
         /** When the clock of the scheduler ticked last; null - it hasn't since the start of the Dispatcher. */
         @Nullable public Long lastTickOn;
+
+        @JsonCreator
+        public SchedulesResult(
+                @JsonProperty("errorMessages") @Nullable List<String> errorMessages,
+                @JsonProperty("infoMessages") @Nullable List<String> infoMessages) {
+            this.errorMessages = errorMessages;
+            this.infoMessages = infoMessages;
+        }
     }
 
     @Data
@@ -99,6 +112,14 @@ public final class ScheduleData {
         public ScheduleParams params;
         /** 5 at most; of a DISABLED schedule - the times it would have if it were enabled now. */
         public List<Long> nextTimes;
+
+        @JsonCreator
+        public ScheduleResult(
+                @JsonProperty("errorMessages") @Nullable List<String> errorMessages,
+                @JsonProperty("infoMessages") @Nullable List<String> infoMessages) {
+            this.errorMessages = errorMessages;
+            this.infoMessages = infoMessages;
+        }
 
         public ScheduleResult(List<String> errorMessages) {
             addErrorMessages(errorMessages);
@@ -117,6 +138,14 @@ public final class ScheduleData {
     public static class RunsResult extends BaseDataClass {
         public Slice<RunItem> runs;
 
+        @JsonCreator
+        public RunsResult(
+                @JsonProperty("errorMessages") @Nullable List<String> errorMessages,
+                @JsonProperty("infoMessages") @Nullable List<String> infoMessages) {
+            this.errorMessages = errorMessages;
+            this.infoMessages = infoMessages;
+        }
+
         public RunsResult(Slice<RunItem> runs) {
             this.runs = runs;
         }
@@ -131,6 +160,14 @@ public final class ScheduleData {
     @NoArgsConstructor
     public static class RunResult extends BaseDataClass {
         @Nullable public Long runId;
+
+        @JsonCreator
+        public RunResult(
+                @JsonProperty("errorMessages") @Nullable List<String> errorMessages,
+                @JsonProperty("infoMessages") @Nullable List<String> infoMessages) {
+            this.errorMessages = errorMessages;
+            this.infoMessages = infoMessages;
+        }
 
         public RunResult(Long runId) {
             this.runId = runId;
@@ -147,6 +184,14 @@ public final class ScheduleData {
     public static class PreviewResult extends BaseDataClass {
         public ScheduleEnums.@Nullable CadenceKind kind;
         public List<Long> nextTimes = List.of();
+
+        @JsonCreator
+        public PreviewResult(
+                @JsonProperty("errorMessages") @Nullable List<String> errorMessages,
+                @JsonProperty("infoMessages") @Nullable List<String> infoMessages) {
+            this.errorMessages = errorMessages;
+            this.infoMessages = infoMessages;
+        }
 
         public PreviewResult(List<String> errorMessages) {
             addErrorMessages(errorMessages);
@@ -169,6 +214,14 @@ public final class ScheduleData {
         public List<InputItem> inputs = List.of();
         /** How many parallel ExecContexts the SourceCode itself allows, 0 - any number. */
         public int instances;
+
+        @JsonCreator
+        public InputsResult(
+                @JsonProperty("errorMessages") @Nullable List<String> errorMessages,
+                @JsonProperty("infoMessages") @Nullable List<String> infoMessages) {
+            this.errorMessages = errorMessages;
+            this.infoMessages = infoMessages;
+        }
 
         public InputsResult(String errorMessage) {
             addErrorMessage(errorMessage);

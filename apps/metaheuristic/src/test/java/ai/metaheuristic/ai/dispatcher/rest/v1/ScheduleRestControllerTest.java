@@ -114,7 +114,7 @@ public class ScheduleRestControllerTest extends ScheduleTestBase {
 
         // save
         final String saved = call(DATA, json("/schedule-save-commit", body(name, "null", EVERY_5_MIN)), 200);
-        assertNull(read(saved, "$.errorMessages"), saved);
+        assertFalse(saved.contains("errorMessages"), saved);
         final long id = id(saved, "$.schedule.id");
         scheduleIds.add(id);
         assertEquals("ENABLED", read(saved, "$.schedule.state"));
@@ -148,6 +148,9 @@ public class ScheduleRestControllerTest extends ScheduleTestBase {
         // delete
         assertEquals("OK", read(postOk(DATA, "/schedule-delete-commit/" + id), "$.status"));
         assertErrorCode("01.874.380", getOk(DATA, "/schedule/" + id));
+        assertErrorCode("01.874.380", getOk(DATA, "/schedule/" + id + "/runs"));
+        assertErrorCode("01.874.380", postOk(DATA, "/schedule-run-now-commit/" + id));
+        assertErrorCode("01.874.380", postOk(DATA, "/schedule-delete-commit/" + id));
         scheduleIds.remove(id);
     }
 
