@@ -96,6 +96,19 @@ public class ExecContextCreatorTopLevelService {
             Long sourceCodeId, ExecContextApiData.UserExecContext context, boolean isProduceTasks,
             ExecContextData.@Nullable RootAndParent rootAndParent, ExecContextData.@Nullable ExecContextCreationInfo  execContextCreationInfo,
             @Nullable Map<String, ExecContextData.VariableValue> inputVariables) {
+        return createExecContextAndStart(sourceCodeId, context, isProduceTasks, rootAndParent, execContextCreationInfo, inputVariables, null);
+    }
+
+    /**
+     * The same, with the caller's own terms: a limit of active ExecContexts in addition to the SourceCode's {@code instances},
+     * and a step run inside the transaction which creates the ExecContext. Null - no terms.
+     *
+     * <p>A launch refused by either limit has {@link ExecContextCreatorService.ExecContextCreationResult#tooManyInstances} set.
+     */
+    public ExecContextCreatorService.ExecContextCreationResult createExecContextAndStart(
+            Long sourceCodeId, ExecContextApiData.UserExecContext context, boolean isProduceTasks,
+            ExecContextData.@Nullable RootAndParent rootAndParent, ExecContextData.@Nullable ExecContextCreationInfo execContextCreationInfo,
+            @Nullable Map<String, ExecContextData.VariableValue> inputVariables, ExecContextCreatorService.@Nullable LaunchTerms terms) {
         final ExecContextCreatorService.ExecContextCreationResult withSyncForCreation = SourceCodeSyncService.getWithSyncForCreation(sourceCodeId,
             () -> {
                 try {
@@ -110,7 +123,7 @@ public class ExecContextCreatorTopLevelService {
                     functionRepositoryDispatcherService.registerResolvedGitRevisions(gitSources);
 
                     ExecContextCreatorService.ExecContextCreationResult result = execContextCreatorService.createExecContextAndStart(
-                        sourceCodeId, context, isProduceTasks, rootAndParent, execContextCreationInfo, gitSources, inputVariables);
+                        sourceCodeId, context, isProduceTasks, rootAndParent, execContextCreationInfo, gitSources, inputVariables, terms);
                     return result;
                 } catch (CommonRollbackException e) {
                     return new ExecContextCreatorService.ExecContextCreationResult(e.messages);
@@ -119,6 +132,7 @@ public class ExecContextCreatorTopLevelService {
                     log.warn(es);
                     ExecContextCreatorService.ExecContextCreationResult result = new ExecContextCreatorService.ExecContextCreationResult(es);
                     result.addInfoMessage(es);
+                    result.tooManyInstances = true;
                     return result;
                 } catch (Throwable th) {
                     String es = "563.110 Error adding new execContext: " + th.getMessage();

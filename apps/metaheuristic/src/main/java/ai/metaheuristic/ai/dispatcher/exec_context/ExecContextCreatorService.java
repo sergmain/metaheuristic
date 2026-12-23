@@ -39,6 +39,7 @@ import ai.metaheuristic.api.data.source_code.SourceCodeApiData;
 import ai.metaheuristic.api.data.source_code.SourceCodeStoredParamsYaml;
 import ai.metaheuristic.commons.exceptions.CommonRollbackException;
 import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
@@ -59,6 +60,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.LongConsumer;
 
 import static ai.metaheuristic.api.EnumsApi.OperationStatus.ERROR;
 
@@ -91,6 +93,10 @@ public class ExecContextCreatorService {
         public ExecContextImpl execContext;
         public SourceCodeImpl sourceCode;
 
+        /** The launch was refused because of a limit of active ExecContexts, not because of an error. */
+        @JsonIgnore
+        public boolean tooManyInstances = false;
+
         @JsonCreator
         public ExecContextCreationResult(
             @JsonProperty("errorMessages") @Nullable List<String> errorMessages,
@@ -116,11 +122,29 @@ public class ExecContextCreatorService {
         }
     }
 
+    /**
+     * What the caller of a launch asks for in addition to the SourceCode's own terms.
+     *
+     * @param instances the caller's own limit of active ExecContexts of the SourceCode, 0 - none
+     * @param inTx gets the id of the ExecContext as the last statement of the transaction which creates it: what it writes is
+     *             committed together with the ExecContext, an exception from it rolls the creation back
+     */
+    public record LaunchTerms(int instances, LongConsumer inTx) {}
+
+    /** The smaller of the limits above 0; 0 when there is none. */
+    public static int limitOfInstances(int ofSourceCode, int ofCaller) {
+        if (ofSourceCode <= 0 || ofCaller <= 0) {
+            return Math.max(0, Math.max(ofSourceCode, ofCaller));
+        }
+        return Math.min(ofSourceCode, ofCaller);
+    }
+
     @Transactional(rollbackFor = {CommonRollbackException.class, ExecContextTooManyInstancesException.class} )
     public ExecContextCreationResult createExecContextAndStart(
         Long sourceCodeId, ExecContextApiData.UserExecContext context, boolean isProduceTasks,
         ExecContextData.@Nullable RootAndParent rootAndParent, ExecContextData.@Nullable ExecContextCreationInfo  execContextCreationInfo,
-        ExecContextParams.@Nullable GitSources gitSources, @Nullable Map<String, ExecContextData.VariableValue> inputVariables) {
+        ExecContextParams.@Nullable GitSources gitSources, @Nullable Map<String, ExecContextData.VariableValue> inputVariables,
+        @Nullable LaunchTerms terms) {
 
         SourceCodeSyncService.checkWriteLockPresent(sourceCodeId);
 
@@ -135,9 +159,12 @@ public class ExecContextCreatorService {
             throw new CommonRollbackException(
                 "562.080 Error creating execContext: sourceCode wasn't found for Id: " + sourceCodeId+", companyId: " + context.companyId(), ERROR);
         }
-        final ExecContextCreationResult creationResult = createExecContext(sourceCode, context, rootAndParent, execContextCreationInfo, gitSources);
+        final ExecContextCreationResult creationResult = createExecContext(sourceCode, context, rootAndParent, execContextCreationInfo, gitSources, terms);
 
         if (!isProduceTasks) {
+            if (terms!=null) {
+                terms.inTx().accept(creationResult.execContext.id);
+            }
             return creationResult;
         }
 
@@ -157,6 +184,9 @@ public class ExecContextCreatorService {
         produceTasksForExecContextInternal(sourceCode, creationResult);
         if (CollectionUtils.isNotEmpty(creationResult.getErrorMessages())) {
             throw new CommonRollbackException(creationResult.getErrorMessages(), ERROR);
+        }
+        if (terms!=null) {
+            terms.inTx().accept(creationResult.execContext.id);
         }
         return creationResult;
     }
@@ -202,6 +232,12 @@ public class ExecContextCreatorService {
     public ExecContextCreationResult createExecContext(SourceCodeImpl sourceCode, ExecContextApiData.UserExecContext context,
                                                        ExecContextData.@Nullable RootAndParent rootAndParent, ExecContextData.@Nullable ExecContextCreationInfo  execContextCreationInfo,
                                                        ExecContextParams.@Nullable GitSources gitSources) {
+        return createExecContext(sourceCode, context, rootAndParent, execContextCreationInfo, gitSources, null);
+    }
+
+    private ExecContextCreationResult createExecContext(SourceCodeImpl sourceCode, ExecContextApiData.UserExecContext context,
+                                                       ExecContextData.@Nullable RootAndParent rootAndParent, ExecContextData.@Nullable ExecContextCreationInfo  execContextCreationInfo,
+                                                       ExecContextParams.@Nullable GitSources gitSources, @Nullable LaunchTerms terms) {
         TxUtils.checkTxExists();
         SourceCodeSyncService.checkWriteLockPresent(sourceCode.id);
 
@@ -215,10 +251,11 @@ public class ExecContextCreatorService {
         SourceCodeGraph scg = SourceCodeGraphFactory.parse(scspy.lang, scspy.source);
 
         // plan 083: a child ExecContext isn't a control loop - how many of them are launched is controlled by the top ExecContext
-        if (rootAndParent==null && scg.instances>0) {
+        final int instances = limitOfInstances(scg.instances, terms==null ? 0 : terms.instances());
+        if (rootAndParent==null && instances>0) {
             int count = execContextRepository.countInProgress(scg.uid);
-            if (count>=scg.instances) {
-                throw new ExecContextTooManyInstancesException(sourceCode.uid, scg.instances, count);
+            if (count>=instances) {
+                throw new ExecContextTooManyInstancesException(sourceCode.uid, instances, count);
             }
         }
 
@@ -287,31 +324,9 @@ public class ExecContextCreatorService {
 
         final Map<String, ExecContextData.VariableValue> values = inputVariables==null ? Map.of() : inputVariables;
 
-        final List<String> missing = new ArrayList<>();
-        for (ExecContextParams.Variable input : inputs) {
-            if (!values.containsKey(input.name)) {
-                missing.add(input.name);
-            }
-        }
-        if (!missing.isEmpty()) {
-            throw new IllegalStateException("562.120 Tasks can't be created with execContext because SourceCode has "
-                + "input variable(s) which weren't initialized: " + String.join(", ", missing)
-                + ". Supply a value for each of them, or initialize them before producing Tasks.");
-        }
-        final List<String> declared = inputs.stream().map(v -> v.name).toList();
-        final List<String> unknown = values.keySet().stream().filter(name -> !declared.contains(name)).toList();
-        if (!unknown.isEmpty()) {
-            throw new IllegalStateException("562.122 Value(s) supplied for name(s) which the SourceCode doesn't "
-                + "declare as an input variable: " + String.join(", ", unknown) + ", declared: " + String.join(", ", declared));
-        }
-        final List<String> nullForNotNullable = inputs.stream()
-                .filter(input -> !input.getNullable() && values.get(input.name).value()==null)
-                .map(input -> input.name)
-                .toList();
-        if (!nullForNotNullable.isEmpty()) {
-            throw new IllegalStateException("01.562.124 Null supplied for input variable(s) which the SourceCode declares "
-                + "as not nullable (no '?'): " + String.join(", ", nullForNotNullable)
-                + ". Supply a value, or declare the variable with '?'.");
+        final List<String> errors = checkInputVariables(inputs, values);
+        if (!errors.isEmpty()) {
+            throw new IllegalStateException(errors.getFirst());
         }
         for (ExecContextParams.Variable input : inputs) {
             final String value = values.get(input.name).value();
@@ -325,6 +340,39 @@ public class ExecContextCreatorService {
                 execContextId, CommonConsts.TOP_LEVEL_CONTEXT_ID, EnumsApi.VariableType.text);
         }
     }
+
+    /**
+     * Whether the values fit the input Variables which a SourceCode declares: every declared one has a value, every value
+     * is declared, and a null is given only to a nullable one. Empty - they do.
+     */
+    public static List<String> checkInputVariables(
+            List<ExecContextParams.Variable> inputs, Map<String, ExecContextData.VariableValue> values) {
+
+        final List<String> errors = new ArrayList<>();
+        final List<String> missing = inputs.stream().map(v -> v.name).filter(name -> !values.containsKey(name)).toList();
+        if (!missing.isEmpty()) {
+            errors.add("01.562.120 Tasks can't be created with execContext because SourceCode has "
+                + "input variable(s) which weren't initialized: " + String.join(", ", missing)
+                + ". Supply a value for each of them, or initialize them before producing Tasks.");
+        }
+        final List<String> declared = inputs.stream().map(v -> v.name).toList();
+        final List<String> unknown = values.keySet().stream().filter(name -> !declared.contains(name)).toList();
+        if (!unknown.isEmpty()) {
+            errors.add("01.562.122 Value(s) supplied for name(s) which the SourceCode doesn't "
+                + "declare as an input variable: " + String.join(", ", unknown) + ", declared: " + String.join(", ", declared));
+        }
+        final List<String> nullForNotNullable = inputs.stream()
+                .filter(input -> !input.getNullable() && values.containsKey(input.name) && values.get(input.name).value()==null)
+                .map(input -> input.name)
+                .toList();
+        if (!nullForNotNullable.isEmpty()) {
+            errors.add("01.562.124 Null supplied for input variable(s) which the SourceCode declares "
+                + "as not nullable (no '?'): " + String.join(", ", nullForNotNullable)
+                + ". Supply a value, or declare the variable with '?'.");
+        }
+        return errors;
+    }
+
     private static void copyToParams(ExecContextData.@Nullable ExecContextCreationInfo info, ExecContextParams ecpy) {
         if (info == null) {
             return;
