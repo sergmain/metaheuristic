@@ -957,6 +957,53 @@ CREATE TABLE MH_EXECUTION_GATE
 CREATE UNIQUE INDEX MH_EXECUTION_GATE_SCOPE_REF_KEY_UNQ_IDX
     ON MH_EXECUTION_GATE (SCOPE, REF_KEY);
 
+-- A schedule: which SourceCode MH launches by itself, with which input values and at which times.
+-- NEXT_FIRE_ON is the next occurrence in epoch millis, null when there is none.
+
+CREATE TABLE MH_SCHEDULE
+(
+    ID              SERIAL PRIMARY KEY,
+    VERSION         NUMERIC(10, 0) NOT NULL,
+    COMPANY_ID      NUMERIC(10, 0) NOT NULL,   -- MH_COMPANY.UNIQUE_ID
+    ACCOUNT_ID      NUMERIC(10, 0) NOT NULL,
+    NAME            VARCHAR(100)   NOT NULL,
+    STATE           VARCHAR(20)    NOT NULL,
+    NEXT_FIRE_ON    bigint,
+    CREATED_ON      bigint         NOT NULL,
+    UPDATED_ON      bigint         NOT NULL,
+    PARAMS          TEXT           NOT NULL
+);
+
+CREATE UNIQUE INDEX MH_SCHEDULE_COMPANY_ID_NAME_UNQ_IDX
+    ON MH_SCHEDULE (COMPANY_ID, NAME);
+
+CREATE INDEX MH_SCHEDULE_STATE_NEXT_FIRE_ON_IDX
+    ON MH_SCHEDULE (STATE, NEXT_FIRE_ON);
+
+-- One record per occurrence of a schedule that came due, and per run started by hand.
+-- (SCHEDULE_ID, KIND, SCHEDULED_ON) refuses a second record of one occurrence whatever the code does.
+
+CREATE TABLE MH_SCHEDULE_RUN
+(
+    ID              SERIAL PRIMARY KEY,
+    VERSION         NUMERIC(10, 0) NOT NULL,
+    SCHEDULE_ID     NUMERIC(10, 0) NOT NULL,
+    KIND            VARCHAR(10)    NOT NULL,
+    SCHEDULED_ON    bigint         NOT NULL,
+    STATE           VARCHAR(30)    NOT NULL,
+    NEXT_ATTEMPT_ON bigint,
+    EXEC_CONTEXT_ID NUMERIC(10, 0),
+    CREATED_ON      bigint         NOT NULL,
+    FINISHED_ON     bigint,
+    PARAMS          TEXT           NOT NULL
+);
+
+CREATE UNIQUE INDEX MH_SCHEDULE_RUN_SCHEDULE_KIND_ON_UNQ_IDX
+    ON MH_SCHEDULE_RUN (SCHEDULE_ID, KIND, SCHEDULED_ON);
+
+CREATE INDEX MH_SCHEDULE_RUN_STATE_IDX
+    ON MH_SCHEDULE_RUN (STATE);
+
 -- Runtime-typed record store. TYPE is a column VALUE, never an enum: a new kind of thing is a new
 -- string and needs no DDL, no recompile and no restart.
 -- BODY is the system of record and is OPAQUE to MH - it is never parsed here. TYPE and REC_KEY are

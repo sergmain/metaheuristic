@@ -967,6 +967,53 @@ CREATE TABLE mh_execution_gate
 CREATE UNIQUE INDEX mh_execution_gate_scope_ref_key_unq_idx
     ON mh_execution_gate (SCOPE, REF_KEY);
 
+-- A schedule: which SourceCode MH launches by itself, with which input values and at which times.
+-- NEXT_FIRE_ON is the next occurrence in epoch millis, null when there is none.
+
+CREATE TABLE mh_schedule
+(
+    ID              INT UNSIGNED    NOT NULL AUTO_INCREMENT  PRIMARY KEY,
+    VERSION         NUMERIC(10, 0)  NOT NULL,
+    COMPANY_ID      INT UNSIGNED    NOT NULL,   -- mh_company.UNIQUE_ID
+    ACCOUNT_ID      INT UNSIGNED    NOT NULL,
+    NAME            VARCHAR(100)    NOT NULL,
+    STATE           VARCHAR(20)     NOT NULL,
+    NEXT_FIRE_ON    BIGINT UNSIGNED,
+    CREATED_ON      BIGINT UNSIGNED NOT NULL,
+    UPDATED_ON      BIGINT UNSIGNED NOT NULL,
+    PARAMS          MEDIUMTEXT      NOT NULL
+);
+
+CREATE UNIQUE INDEX mh_schedule_company_id_name_unq_idx
+    ON mh_schedule (COMPANY_ID, NAME);
+
+CREATE INDEX mh_schedule_state_next_fire_on_idx
+    ON mh_schedule (STATE, NEXT_FIRE_ON);
+
+-- One record per occurrence of a schedule that came due, and per run started by hand.
+-- (SCHEDULE_ID, KIND, SCHEDULED_ON) refuses a second record of one occurrence whatever the code does.
+
+CREATE TABLE mh_schedule_run
+(
+    ID              INT UNSIGNED    NOT NULL AUTO_INCREMENT  PRIMARY KEY,
+    VERSION         NUMERIC(10, 0)  NOT NULL,
+    SCHEDULE_ID     INT UNSIGNED    NOT NULL,
+    KIND            VARCHAR(10)     NOT NULL,
+    SCHEDULED_ON    BIGINT UNSIGNED NOT NULL,
+    STATE           VARCHAR(30)     NOT NULL,
+    NEXT_ATTEMPT_ON BIGINT UNSIGNED,
+    EXEC_CONTEXT_ID INT UNSIGNED,
+    CREATED_ON      BIGINT UNSIGNED NOT NULL,
+    FINISHED_ON     BIGINT UNSIGNED,
+    PARAMS          MEDIUMTEXT      NOT NULL
+);
+
+CREATE UNIQUE INDEX mh_schedule_run_schedule_kind_on_unq_idx
+    ON mh_schedule_run (SCHEDULE_ID, KIND, SCHEDULED_ON);
+
+CREATE INDEX mh_schedule_run_state_idx
+    ON mh_schedule_run (STATE);
+
 -- Runtime-typed record store. TYPE is a column VALUE, never an enum: a new kind of thing is a new
 -- string and needs no DDL, no recompile and no restart.
 -- BODY is the system of record and is OPAQUE to MH - it is never parsed here. TYPE and REC_KEY are
