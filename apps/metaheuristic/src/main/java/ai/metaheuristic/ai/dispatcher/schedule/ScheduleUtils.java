@@ -48,6 +48,9 @@ public class ScheduleUtils {
     /** The input Variable which makes a run a production one. */
     public static final String PRODUCTION = "production";
 
+    /** How many ids of the ExecContexts which hold the places a SKIPPED run keeps. */
+    public static final int MAX_ACTIVE_IDS = 10;
+
     private static final long MINUTE = 60_000L;
 
     // the delay after the 1st, the 2nd and the 3rd failed attempt to launch
@@ -59,6 +62,25 @@ public class ScheduleUtils {
             return RunState.MISSED;
         }
         return active < params.instances ? RunState.CLAIMED : RunState.SKIPPED;
+    }
+
+    /** What a schedule looks like after an occurrence of it was dealt with. */
+    public record Fired(State state, @Nullable Long nextFireOn) {}
+
+    /**
+     * The next time of a schedule which has fired; without one it is COMPLETED - at once, whatever becomes of the run. Only an
+     * AFTER_END schedule whose run is going stays ENABLED without a next time: it gets one when the run ends.
+     *
+     * @param decision what the occurrence has become, see {@link #decide}
+     */
+    public static Fired fired(ScheduleParams params, long createdOn, RunState decision, long now) {
+        final Long next = switch (params.cadence.kind) {
+            case ONCE -> null;
+            case CRON, INTERVAL -> ScheduleCadenceUtils.next(params.cadence, createdOn, params.endOn, now);
+            case AFTER_END -> decision == RunState.CLAIMED ? null : ScheduleCadenceUtils.nextAfterEnd(params.cadence, params.endOn, now);
+        };
+        final boolean waitsForTheEnd = params.cadence.kind == ScheduleEnums.CadenceKind.AFTER_END && decision == RunState.CLAIMED;
+        return new Fired(next == null && !waitsForTheEnd ? State.COMPLETED : State.ENABLED, next);
     }
 
     /**

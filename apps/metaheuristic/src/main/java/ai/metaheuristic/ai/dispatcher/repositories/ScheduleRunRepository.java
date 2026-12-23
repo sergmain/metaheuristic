@@ -17,6 +17,7 @@
 package ai.metaheuristic.ai.dispatcher.repositories;
 
 import ai.metaheuristic.ai.dispatcher.beans.ScheduleRun;
+import ai.metaheuristic.ai.dispatcher.event.events.LaunchScheduleRunEvent;
 import org.jspecify.annotations.Nullable;
 import org.springframework.context.annotation.Profile;
 import org.springframework.data.domain.Pageable;
@@ -55,6 +56,18 @@ public interface ScheduleRunRepository extends CrudRepository<ScheduleRun, Long>
     @Query(value="select r from ScheduleRun r where r.id in " +
             "(select max(r1.id) from ScheduleRun r1 where r1.scheduleId in :scheduleIds group by r1.scheduleId)")
     List<ScheduleRun> findNewest(Collection<Long> scheduleIds);
+
+    /** The LAUNCHED runs whose ExecContext is in one of the states or doesn't exist any more. */
+    @Transactional(readOnly = true)
+    @Query(value="select r.id from ScheduleRun r left join ExecContextImpl e on e.id=r.execContextId " +
+            "where r.state='LAUNCHED' and (e.id is null or e.state in :endStates) order by r.id")
+    List<Long> findIdsOfEnded(Collection<Integer> endStates);
+
+    /** The CLAIMED runs whose next attempt to launch is due. */
+    @Transactional(readOnly = true)
+    @Query(value="select new ai.metaheuristic.ai.dispatcher.event.events.LaunchScheduleRunEvent(r.scheduleId, r.id) from ScheduleRun r " +
+            "where r.state='CLAIMED' and (r.nextAttemptOn is null or r.nextAttemptOn<=:now) order by r.id")
+    List<LaunchScheduleRunEvent> findWaitingForLaunch(long now);
 
     @Transactional(readOnly = true)
     @Query(value="select count(r) from ScheduleRun r where r.scheduleId=:scheduleId and r.state='CLAIMED'")

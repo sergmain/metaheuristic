@@ -43,6 +43,11 @@ public interface ScheduleRepository extends CrudRepository<Schedule, Long> {
     @Query(value="select s from Schedule s where s.companyId=:companyUniqueId and s.name=:name")
     Schedule findByCompanyIdAndName(Long companyUniqueId, String name);
 
+    /** The schedules an occurrence of which is due. */
+    @Transactional(readOnly = true)
+    @Query(value="select s.id from Schedule s where s.state='ENABLED' and s.nextFireOn<=:now order by s.nextFireOn, s.id")
+    List<Long> findIdsOfDue(long now);
+
     @Transactional(readOnly = true)
     @Query(value="select s from Schedule s where s.companyId=:companyUniqueId order by s.id desc")
     List<Schedule> findAllByCompanyId(Long companyUniqueId);

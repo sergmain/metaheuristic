@@ -82,6 +82,37 @@ public class ScheduleUtilsTest {
         assertEquals(MISSED, decide(params(1, DROP), TIME, late, 1), "missed goes before skipped");
     }
 
+    // --- fired
+
+    private static ScheduleParams cadence(ScheduleEnums.CadenceKind kind, @Nullable Long endOn) {
+        final ScheduleParams p = params(1, FIRE_ONCE);
+        p.cadence.kind = kind;
+        p.cadence.timeZone = "UTC";
+        p.cadence.everyMinutes = 10;
+        p.cadence.cron = "*/10 * * * *";
+        p.cadence.startOn = TIME;
+        p.endOn = endOn;
+        return p;
+    }
+
+    @Test
+    public void test_fired() {
+        final long next = TIME + 10 * 60_000L;
+        for (ScheduleEnums.RunState decision : List.of(CLAIMED, SKIPPED, MISSED)) {
+            assertEquals(new Fired(COMPLETED, null), fired(cadence(ScheduleEnums.CadenceKind.ONCE, null), TIME, decision, TIME), decision.name());
+            for (ScheduleEnums.CadenceKind kind : List.of(ScheduleEnums.CadenceKind.INTERVAL, ScheduleEnums.CadenceKind.CRON)) {
+                assertEquals(new Fired(ENABLED, next), fired(cadence(kind, null), TIME, decision, TIME + 1), kind + ", " + decision);
+                assertEquals(new Fired(COMPLETED, null), fired(cadence(kind, next - 1), TIME, decision, TIME + 1), "the end date, " + kind);
+            }
+        }
+
+        final ScheduleParams afterEnd = cadence(ScheduleEnums.CadenceKind.AFTER_END, null);
+        assertEquals(new Fired(ENABLED, null), fired(afterEnd, TIME, CLAIMED, TIME), "the next time is known when the run ends");
+        assertEquals(new Fired(ENABLED, next), fired(afterEnd, TIME, SKIPPED, TIME));
+        assertEquals(new Fired(ENABLED, next), fired(afterEnd, TIME, MISSED, TIME));
+        assertEquals(new Fired(COMPLETED, null), fired(cadence(ScheduleEnums.CadenceKind.AFTER_END, next - 1), TIME, SKIPPED, TIME));
+    }
+
     // --- activeExecContextIds
 
     // the columns of ExecContextRepository.findAllListItemsWithSourceCodeIdByExecStates()

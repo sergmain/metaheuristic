@@ -59,8 +59,6 @@ import java.util.List;
 @RequiredArgsConstructor(onConstructor_={@Autowired})
 public class ScheduleLaunchService {
 
-    private static final int MAX_ACTIVE_IDS = 10;
-
     private final ScheduleService scheduleService;
     private final ScheduleTxService scheduleTxService;
     private final ScheduleRepository scheduleRepository;
@@ -83,6 +81,11 @@ public class ScheduleLaunchService {
     @Async
     @EventListener
     public void handleLaunchScheduleRunEvent(LaunchScheduleRunEvent event) {
+        putToQueue(event);
+    }
+
+    /** An event which waits in the queue already isn't added twice. */
+    public void putToQueue(LaunchScheduleRunEvent event) {
         launchQueue.putToQueue(event);
     }
 
@@ -167,7 +170,7 @@ public class ScheduleLaunchService {
     /** Somebody else holds the places. The occurrence is over, it isn't a failure. */
     private void skip(ScheduleRun run, ScheduleRunParams runParams, List<Long> active, long now) {
         runParams.firedOn = null;
-        runParams.activeExecContextIds = active.stream().limit(MAX_ACTIVE_IDS).toList();
+        runParams.activeExecContextIds = active.stream().limit(ScheduleUtils.MAX_ACTIVE_IDS).toList();
         scheduleService.closeRun(run, ScheduleEnums.RunState.SKIPPED, runParams, now);
     }
 

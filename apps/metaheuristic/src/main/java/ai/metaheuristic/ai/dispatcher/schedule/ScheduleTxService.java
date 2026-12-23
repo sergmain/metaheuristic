@@ -123,6 +123,36 @@ public class ScheduleTxService {
         }
     }
 
+    /**
+     * An occurrence is dealt with: its run and the next time of the schedule, together. So an occurrence is never lost and
+     * never comes twice, whenever the Dispatcher dies.
+     *
+     * @param decision CLAIMED, SKIPPED or MISSED
+     * @param mergeInto the run right before this one, when it has become the same - it stands for both of them; null - a new run
+     * @return id of the run
+     */
+    @Transactional
+    public Long fire(
+            Long scheduleId, ScheduleEnums.RunState decision, long scheduledOn, ScheduleRunParams params, @Nullable Long mergeInto,
+            ScheduleUtils.Fired fired, long now) {
+        ScheduleSyncService.checkWriteLockPresent(scheduleId);
+        final Schedule s = get(scheduleId);
+        if (!fired.state().name().equals(s.state)) {
+            s.state = fired.state().name();
+            s.updatedOn = now;
+        }
+        s.nextFireOn = fired.nextFireOn();
+        scheduleRepository.save(s);
+
+        final ScheduleRun previous = mergeInto == null ? null : scheduleRunRepository.findByIdNullable(mergeInto);
+        if (previous == null) {
+            return createRun(scheduleId, ScheduleEnums.RunKind.TIMER, scheduledOn, decision, params, now).id;
+        }
+        previous.finishedOn = now;
+        previous.updateParams(params);
+        return scheduleRunRepository.save(previous).id;
+    }
+
     /** @return false - the run isn't CLAIMED any more */
     @Transactional
     public boolean postponeLaunch(Long runId, long nextAttemptOn, ScheduleRunParams params) {
