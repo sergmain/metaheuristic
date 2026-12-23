@@ -80,7 +80,7 @@ public class ScheduleRetentionServiceTest extends ScheduleTestBase {
     }
 
     private boolean exists(ScheduleRun run) {
-        return !execContextRepositoryLocal.findExistingIds(List.of(Objects.requireNonNull(run.execContextId))).isEmpty();
+        return !execContextRepositoryLocal.findIdAndSourceCodeId(List.of(Objects.requireNonNull(run.execContextId))).isEmpty();
     }
 
     @Test

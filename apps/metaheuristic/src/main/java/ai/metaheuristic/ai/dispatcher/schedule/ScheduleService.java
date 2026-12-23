@@ -58,10 +58,10 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Schedules as people and agents see them: saved, enabled, disabled, run by hand, deleted and read. It checks and decides;
@@ -309,7 +309,7 @@ public class ScheduleService {
         final Map<Long, ScheduleRun> runs = schedules.isEmpty() ? Map.of()
                 : scheduleRunRepository.findNewest(schedules.stream().map(s -> s.id).toList()).stream()
                         .collect(Collectors.toMap(r -> r.scheduleId, Function.identity()));
-        final Set<Long> existing = existingExecContexts(runs.values());
+        final Map<Long, Long> existing = existingExecContexts(runs.values());
         return new ScheduleData.SchedulesResult(
                 schedules.stream().map(s -> toItem(s, runs.get(s.id), existing)).toList(), isOnHold(), lastTickOn);
     }
@@ -331,7 +331,7 @@ public class ScheduleService {
             return new ScheduleData.RunsResult(notFound(scheduleId));
         }
         final Slice<ScheduleRun> runs = scheduleRunRepository.findByScheduleId(pageable, scheduleId);
-        final Set<Long> existing = existingExecContexts(runs.getContent());
+        final Map<Long, Long> existing = existingExecContexts(runs.getContent());
         return new ScheduleData.RunsResult(runs.map(r -> toItem(r, existing)));
     }
 
@@ -496,12 +496,18 @@ public class ScheduleService {
         return new OperationStatusRest(EnumsApi.OperationStatus.ERROR, es);
     }
 
-    private Set<Long> existingExecContexts(Collection<ScheduleRun> runs) {
-        final List<Long> ids = runs.stream().map(r -> r.execContextId).filter(Objects::nonNull).toList();
-        return ids.isEmpty() ? Set.of() : Set.copyOf(execContextRepository.findExistingIds(ids));
+    /** The ExecContexts which the runs name and which still exist: id - id of the SourceCode. */
+    private Map<Long, Long> existingExecContexts(Collection<ScheduleRun> runs) {
+        final Set<Long> ids = runs.stream().flatMap(ScheduleService::execContextIds).collect(Collectors.toSet());
+        return ids.isEmpty() ? Map.of() : execContextRepository.findIdAndSourceCodeId(ids).stream()
+                .collect(Collectors.toMap(row -> ((Number) row[0]).longValue(), row -> ((Number) row[1]).longValue()));
     }
 
-    private static ScheduleData.ScheduleItem toItem(Schedule s, @Nullable ScheduleRun lastRun, Set<Long> existingExecContexts) {
+    private static Stream<Long> execContextIds(ScheduleRun r) {
+        return Stream.concat(Stream.ofNullable(r.execContextId), r.getScheduleRunParams().activeExecContextIds.stream());
+    }
+
+    private static ScheduleData.ScheduleItem toItem(Schedule s, @Nullable ScheduleRun lastRun, Map<Long, Long> existingExecContexts) {
         final ScheduleParams params = s.getScheduleParams();
         return new ScheduleData.ScheduleItem(
                 s.id, s.name, params.sourceCodeUid, ScheduleEnums.State.valueOf(s.state), params.disabledReason,
@@ -509,12 +515,13 @@ public class ScheduleService {
                 params.cadence.timeZone, s.nextFireOn, lastRun == null ? null : toItem(lastRun, existingExecContexts));
     }
 
-    private static ScheduleData.RunItem toItem(ScheduleRun r, Set<Long> existingExecContexts) {
+    private static ScheduleData.RunItem toItem(ScheduleRun r, Map<Long, Long> existingExecContexts) {
         final ScheduleRunParams params = r.getScheduleRunParams();
         return new ScheduleData.RunItem(
                 r.id, ScheduleEnums.RunKind.valueOf(r.kind), ScheduleEnums.RunState.valueOf(r.state), r.scheduledOn, params.count,
                 params.lastScheduledOn, params.firedOn, r.finishedOn,
-                r.execContextId, r.execContextId != null && !existingExecContexts.contains(r.execContextId),
-                params.attempts, params.errors, params.errorTasks, params.activeExecContextIds);
+                r.execContextId, r.execContextId != null && !existingExecContexts.containsKey(r.execContextId),
+                params.attempts, params.errors, params.errorTasks, params.activeExecContextIds,
+                execContextIds(r).distinct().filter(existingExecContexts::containsKey).collect(Collectors.toMap(Function.identity(), existingExecContexts::get)));
     }
 }

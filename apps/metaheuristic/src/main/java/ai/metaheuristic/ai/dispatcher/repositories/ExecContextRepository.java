@@ -68,10 +68,10 @@ public interface ExecContextRepository extends CrudRepository<ExecContextImpl, L
     @Transactional(readOnly = true)
     List<Long> findAllIds();
 
-    /** Those of the ids whose ExecContext exists. */
-    @Query(value="select w.id from ExecContextImpl w where w.id in :ids")
+    /** Id and SourceCode's id of those of the ExecContexts which exist. */
+    @Query(value="select w.id, w.sourceCodeId from ExecContextImpl w where w.id in :ids")
     @Transactional(readOnly = true)
-    List<Long> findExistingIds(Collection<Long> ids);
+    List<Object[]> findIdAndSourceCodeId(Collection<Long> ids);
 
     @Query(value="select e from ExecContextImpl e where e.latch is not null and e.latch <> ''")
     @Transactional(readOnly = true)

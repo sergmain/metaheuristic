@@ -70,11 +70,15 @@ public final class ScheduleData {
         }
     }
 
-    /** @param execContextDeleted the run was launched, and its ExecContext doesn't exist any more */
+    /**
+     * @param execContextDeleted the run was launched, and its ExecContext doesn't exist any more
+     * @param sourceCodeIds of execContextId and activeExecContextIds, id of the ExecContext - id of its SourceCode; without the
+     *                      ones which don't exist any more
+     */
     public record RunItem(
             Long id, ScheduleEnums.RunKind kind, ScheduleEnums.RunState state, long scheduledOn, int count, @Nullable Long lastScheduledOn,
             @Nullable Long firedOn, @Nullable Long finishedOn, @Nullable Long execContextId, boolean execContextDeleted, int attempts,
-            List<String> errors, int errorTasks, List<Long> activeExecContextIds) {}
+            List<String> errors, int errorTasks, List<Long> activeExecContextIds, Map<Long, Long> sourceCodeIds) {}
 
     /**
      * @param cadence in words, "every 5 min"

@@ -34,11 +34,13 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.cache.test.autoconfigure.AutoConfigureCache;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.test.context.ActiveProfiles;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
 
@@ -210,6 +212,11 @@ public class ScheduleTickServiceTest extends ScheduleTestBase {
         final ScheduleRun skipped = fireAndLaunch(id, start + PERIOD);
         assertEquals(SKIPPED.name(), skipped.state);
         assertEquals(List.of(byHand.id), skipped.getScheduleRunParams().activeExecContextIds);
+
+        // what a page needs for its links
+        final List<ScheduleData.RunItem> items = scheduleService.getRuns(id, PageRequest.of(0, 10), context()).runs.getContent();
+        assertEquals(Map.of(byHand.id, getSourceCode().id), items.get(0).sourceCodeIds());
+        assertEquals(Map.of(launched.execContextId, getSourceCode().id), items.get(1).sourceCodeIds());
     }
 
     @Test
