@@ -89,6 +89,7 @@ public class ArtifactCleanerAtDispatcher implements ShutdownInterface {
     private final ai.metaheuristic.ai.dispatcher.repositories.ExecContextSegmentRepository segmentRepository;
     private final ai.metaheuristic.ai.dispatcher.repositories.ExecContextJoinRepository joinRepository;
     private final ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextChunkedDeletionTxService chunkedDeletionTxService;
+    private final ai.metaheuristic.ai.dispatcher.schedule.ScheduleRetentionService scheduleRetentionService;
 
     /** Segment / join records deleted per transaction (041 Phase 14, decision 3). */
     private static final int SEGMENT_DELETION_BOUND = 100;
@@ -136,6 +137,7 @@ public class ArtifactCleanerAtDispatcher implements ShutdownInterface {
             return;
         }
         run(this::deleteOrphanExecContexts);
+        run(this::deleteObsoleteRunsOfSchedules);
 
         // do not change the order of calling
         run(this::deleteOrphanAndObsoletedBatches);
@@ -153,6 +155,12 @@ public class ArtifactCleanerAtDispatcher implements ShutdownInterface {
             return;
         }
         runnable.run();
+    }
+
+    // before the orphan Tasks: those of the ExecContexts which are deleted here follow in the same pass
+    private void deleteObsoleteRunsOfSchedules() {
+        log.info("01.510.700 start deleteObsoleteRunsOfSchedules()");
+        scheduleRetentionService.clean(System.currentTimeMillis(), this::isShutdown);
     }
 
     private void deleteOrphanCores() {

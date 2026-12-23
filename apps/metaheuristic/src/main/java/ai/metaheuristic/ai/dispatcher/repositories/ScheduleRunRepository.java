@@ -78,6 +78,28 @@ public interface ScheduleRunRepository extends CrudRepository<ScheduleRun, Long>
     @Query(value="select count(r) from ScheduleRun r where r.scheduleId=:scheduleId and r.kind='TIMER' and r.state in ('CLAIMED', 'LAUNCHED')")
     int countOpenTimed(Long scheduleId);
 
+    /** Newest first. */
+    @Transactional(readOnly = true)
+    @Query(value="select r.id from ScheduleRun r where r.scheduleId=:scheduleId order by r.id desc")
+    List<Long> findIds(Pageable pageable, Long scheduleId);
+
+    /** The runs whose ExecContext ran to its end, newest first. */
+    @Transactional(readOnly = true)
+    @Query(value="select r.id from ScheduleRun r where r.scheduleId=:scheduleId and r.state in ('FINISHED', 'FINISHED_WITH_ERRORS') order by r.id desc")
+    List<Long> findFinishedIds(Pageable pageable, Long scheduleId);
+
+    /** The ExecContexts of finished runs older than {@code beforeRunId}, which are in one of the states, the oldest run first. */
+    @Transactional(readOnly = true)
+    @Query(value="select e.id from ScheduleRun r, ExecContextImpl e where r.scheduleId=:scheduleId and r.id<:beforeRunId " +
+            "and r.state in ('FINISHED', 'FINISHED_WITH_ERRORS') and e.id=r.execContextId and e.state in :states order by r.id")
+    List<Long> findExecContextIdsOfFinished(Long scheduleId, Long beforeRunId, Collection<Integer> states);
+
+    /** Closed runs without an ExecContext. */
+    @Modifying
+    @Query(value="delete from ScheduleRun r where r.scheduleId=:scheduleId and r.id<:beforeRunId and r.finishedOn<:finishedBefore " +
+            "and r.state not in ('CLAIMED', 'LAUNCHED') and not exists (select e.id from ExecContextImpl e where e.id=r.execContextId)")
+    int deleteOld(Long scheduleId, Long beforeRunId, long finishedBefore);
+
     /** CLAIMED -> LAUNCHED. */
     @Modifying
     @Query(value="update ScheduleRun r set r.state='LAUNCHED', r.execContextId=:execContextId, r.nextAttemptOn=null, r.params=:params, " +

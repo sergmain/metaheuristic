@@ -47,6 +47,7 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Profile;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Slice;
 import org.springframework.stereotype.Service;
 
 import java.nio.charset.StandardCharsets;
@@ -54,8 +55,11 @@ import java.time.DateTimeException;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -305,8 +309,9 @@ public class ScheduleService {
         final Map<Long, ScheduleRun> runs = schedules.isEmpty() ? Map.of()
                 : scheduleRunRepository.findNewest(schedules.stream().map(s -> s.id).toList()).stream()
                         .collect(Collectors.toMap(r -> r.scheduleId, Function.identity()));
+        final Set<Long> existing = existingExecContexts(runs.values());
         return new ScheduleData.SchedulesResult(
-                schedules.stream().map(s -> toItem(s, runs.get(s.id))).toList(), isOnHold(), lastTickOn);
+                schedules.stream().map(s -> toItem(s, runs.get(s.id), existing)).toList(), isOnHold(), lastTickOn);
     }
 
     public ScheduleData.ScheduleResult getSchedule(Long scheduleId, UserContext context) {
@@ -314,8 +319,10 @@ public class ScheduleService {
         if (s == null) {
             return new ScheduleData.ScheduleResult(List.of(notFound(scheduleId)));
         }
-        final ScheduleRun lastRun = scheduleRunRepository.findNewest(List.of(scheduleId)).stream().findFirst().orElse(null);
-        return new ScheduleData.ScheduleResult(toItem(s, lastRun), s.getScheduleParams(), nextTimes(s, System.currentTimeMillis()));
+        final List<ScheduleRun> newest = scheduleRunRepository.findNewest(List.of(scheduleId));
+        final ScheduleRun lastRun = newest.isEmpty() ? null : newest.getFirst();
+        return new ScheduleData.ScheduleResult(
+                toItem(s, lastRun, existingExecContexts(newest)), s.getScheduleParams(), nextTimes(s, System.currentTimeMillis()));
     }
 
     /** Newest first. */
@@ -323,7 +330,9 @@ public class ScheduleService {
         if (find(scheduleId, context) == null) {
             return new ScheduleData.RunsResult(notFound(scheduleId));
         }
-        return new ScheduleData.RunsResult(scheduleRunRepository.findByScheduleId(pageable, scheduleId).map(ScheduleService::toItem));
+        final Slice<ScheduleRun> runs = scheduleRunRepository.findByScheduleId(pageable, scheduleId);
+        final Set<Long> existing = existingExecContexts(runs.getContent());
+        return new ScheduleData.RunsResult(runs.map(r -> toItem(r, existing)));
     }
 
     /** The next times of a cadence, or why it can't be saved. */
@@ -472,19 +481,25 @@ public class ScheduleService {
         return new OperationStatusRest(EnumsApi.OperationStatus.ERROR, es);
     }
 
-    private static ScheduleData.ScheduleItem toItem(Schedule s, @Nullable ScheduleRun lastRun) {
+    private Set<Long> existingExecContexts(Collection<ScheduleRun> runs) {
+        final List<Long> ids = runs.stream().map(r -> r.execContextId).filter(Objects::nonNull).toList();
+        return ids.isEmpty() ? Set.of() : Set.copyOf(execContextRepository.findExistingIds(ids));
+    }
+
+    private static ScheduleData.ScheduleItem toItem(Schedule s, @Nullable ScheduleRun lastRun, Set<Long> existingExecContexts) {
         final ScheduleParams params = s.getScheduleParams();
         return new ScheduleData.ScheduleItem(
                 s.id, s.name, params.sourceCodeUid, ScheduleEnums.State.valueOf(s.state), params.disabledReason,
                 ScheduleUtils.isProduction(params.inputs), params.cadence.kind, ScheduleCadenceUtils.inWords(params.cadence),
-                params.cadence.timeZone, s.nextFireOn, lastRun == null ? null : toItem(lastRun));
+                params.cadence.timeZone, s.nextFireOn, lastRun == null ? null : toItem(lastRun, existingExecContexts));
     }
 
-    private static ScheduleData.RunItem toItem(ScheduleRun r) {
+    private static ScheduleData.RunItem toItem(ScheduleRun r, Set<Long> existingExecContexts) {
         final ScheduleRunParams params = r.getScheduleRunParams();
         return new ScheduleData.RunItem(
                 r.id, ScheduleEnums.RunKind.valueOf(r.kind), ScheduleEnums.RunState.valueOf(r.state), r.scheduledOn, params.count,
-                params.lastScheduledOn, params.firedOn, r.finishedOn, r.execContextId, params.attempts, params.errors,
-                params.errorTasks, params.activeExecContextIds);
+                params.lastScheduledOn, params.firedOn, r.finishedOn,
+                r.execContextId, r.execContextId != null && !existingExecContexts.contains(r.execContextId),
+                params.attempts, params.errors, params.errorTasks, params.activeExecContextIds);
     }
 }

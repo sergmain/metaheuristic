@@ -55,9 +55,10 @@ public final class ScheduleData {
             Map<String, ScheduleParams.InputValue> inputs, int instances, ScheduleEnums.Missed missed, int missedGraceSeconds,
             int disableAfterFailures, int keepRuns, @Nullable String desc, boolean enabled) {}
 
+    /** @param execContextDeleted the run was launched, and its ExecContext doesn't exist any more */
     public record RunItem(
             Long id, ScheduleEnums.RunKind kind, ScheduleEnums.RunState state, long scheduledOn, int count, @Nullable Long lastScheduledOn,
-            @Nullable Long firedOn, @Nullable Long finishedOn, @Nullable Long execContextId, int attempts,
+            @Nullable Long firedOn, @Nullable Long finishedOn, @Nullable Long execContextId, boolean execContextDeleted, int attempts,
             List<String> errors, int errorTasks, List<Long> activeExecContextIds) {}
 
     /**

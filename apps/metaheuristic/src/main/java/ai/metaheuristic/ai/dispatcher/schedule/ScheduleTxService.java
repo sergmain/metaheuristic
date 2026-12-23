@@ -193,6 +193,12 @@ public class ScheduleTxService {
         return true;
     }
 
+    /** Without the schedule's lock: a closed run isn't changed by anybody, except the newest one, and that one is kept. */
+    @Transactional
+    public int deleteOldRuns(Long scheduleId, Long beforeRunId, long finishedBefore) {
+        return scheduleRunRepository.deleteOld(scheduleId, beforeRunId, finishedBefore);
+    }
+
     private ScheduleRun createRun(
             Long scheduleId, ScheduleEnums.RunKind kind, long scheduledOn, ScheduleEnums.RunState state, ScheduleRunParams params, long now) {
         TxUtils.checkTxExists();
