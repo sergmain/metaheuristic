@@ -16,6 +16,7 @@
 
 package ai.metaheuristic.ai.dispatcher.schedule;
 
+import ai.metaheuristic.ai.Globals;
 import ai.metaheuristic.ai.MhComplexTestConfig;
 import ai.metaheuristic.ai.dispatcher.beans.ScheduleRun;
 import ai.metaheuristic.ai.dispatcher.data.ScheduleData;
@@ -47,6 +48,7 @@ public class ScheduleRetentionServiceTest extends ScheduleTestBase {
     private static final long TIME = System.currentTimeMillis() / MINUTE * MINUTE - 60 * MINUTE;
     private static final long DAY = 24 * 60 * MINUTE;
 
+    @Autowired private Globals globals;
     @Autowired private ScheduleRetentionService scheduleRetentionService;
     @Autowired private ScheduleTickService scheduleTickService;
     @Autowired private ExecContextLatchTxService execContextLatchTxService;
@@ -148,22 +150,23 @@ public class ScheduleRetentionServiceTest extends ScheduleTestBase {
     public void test_oldRecordsAreDeleted() {
         final Long id = saveWithKeepRuns(0);
         final long now = System.currentTimeMillis();
+        final long keepDays = globals.dispatcher.getKeepEventsInDb().getDays();
         final ScheduleRun withExecContext = finished(id, 0);
-        withExecContext.finishedOn = now - 200 * DAY;
+        withExecContext.finishedOn = now - (keepDays + 100) * DAY;
         scheduleRunRepository.save(withExecContext);
         final Long waiting = timerRun(id, TIME + MINUTE);
 
-        final Long old = closed(id, 1_000L, now - 91 * DAY);
-        final Long recent = closed(id, 2_000L, now - 89 * DAY);
+        final Long old = closed(id, 1_000L, now - (keepDays + 1) * DAY);
+        final Long recent = closed(id, 2_000L, now - (keepDays - 1) * DAY);
         final List<Long> newest = new ArrayList<>();
         for (int i = 0; i < ScheduleRetentionService.MIN_RUNS; i++) {
-            newest.add(closed(id, 10_000L + i, now - 300 * DAY));
+            newest.add(closed(id, 10_000L + i, now - (keepDays + 100) * DAY));
         }
 
         clean(id);
 
         assertNull(scheduleRunRepository.findByIdNullable(old));
-        assertNotNull(scheduleRunRepository.findByIdNullable(recent), "within the 90 days of keepEventsInDb");
+        assertNotNull(scheduleRunRepository.findByIdNullable(recent), "within keepEventsInDb");
         assertNotNull(scheduleRunRepository.findByIdNullable(withExecContext.id), "its ExecContext still exists");
         assertNotNull(scheduleRunRepository.findByIdNullable(waiting), "it isn't closed");
         assertTrue(newest.stream().allMatch(r -> scheduleRunRepository.findByIdNullable(r) != null), "the newest ones are kept however old they are");
