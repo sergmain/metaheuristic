@@ -207,6 +207,28 @@ public final class ScheduleData {
         }
     }
 
+    /** A SourceCode which a schedule can start. */
+    public record SourceCodeItem(Long id, String uid) {}
+
+    @Data
+    @EqualsAndHashCode(callSuper = false)
+    @NoArgsConstructor
+    public static class SourceCodesResult extends BaseDataClass {
+        public List<SourceCodeItem> items = List.of();
+
+        @JsonCreator
+        public SourceCodesResult(
+                @JsonProperty("errorMessages") @Nullable List<String> errorMessages,
+                @JsonProperty("infoMessages") @Nullable List<String> infoMessages) {
+            this.errorMessages = errorMessages;
+            this.infoMessages = infoMessages;
+        }
+
+        public SourceCodesResult(List<SourceCodeItem> items) {
+            this.items = items;
+        }
+    }
+
     /** An input Variable which a SourceCode declares. */
     public record InputItem(String name, boolean nullable) {}
 

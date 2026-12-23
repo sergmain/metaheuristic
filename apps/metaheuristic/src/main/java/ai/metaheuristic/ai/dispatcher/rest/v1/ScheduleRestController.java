@@ -80,6 +80,13 @@ public class ScheduleRestController {
         return scheduleService.getRuns(id, pageable, userContextService.getContext(authentication));
     }
 
+    /** Every SourceCode which a schedule can start, for the form of a schedule. */
+    @GetMapping("/source-codes")
+    @PreAuthorize("hasAnyRole('ADMIN', 'DATA')")
+    public ScheduleData.SourceCodesResult sourceCodes(Authentication authentication) {
+        return scheduleService.getSourceCodes(userContextService.getContext(authentication));
+    }
+
     /** The input Variables which a SourceCode declares, for the form of a schedule. */
     @GetMapping("/source-code-inputs/{sourceCodeId}")
     @PreAuthorize("hasAnyRole('ADMIN', 'DATA')")

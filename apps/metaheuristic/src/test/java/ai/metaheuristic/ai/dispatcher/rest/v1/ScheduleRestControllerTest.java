@@ -18,6 +18,7 @@ package ai.metaheuristic.ai.dispatcher.rest.v1;
 
 import ai.metaheuristic.ai.MhComplexTestConfig;
 import ai.metaheuristic.ai.SharedItEnv;
+import ai.metaheuristic.ai.dispatcher.beans.SourceCodeImpl;
 import ai.metaheuristic.ai.dispatcher.schedule.ScheduleTestBase;
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.BeforeEach;
@@ -189,6 +190,19 @@ public class ScheduleRestControllerTest extends ScheduleTestBase {
                         "\"disableAfterFailures\": 0, \"keepRuns\": 0, \"enabled\": true}"), 200);
         final List<String> errors = read(saved, "$.errorMessages");
         assertEquals(List.of("01.562.120", "01.872.020"), errors.stream().map(e -> e.substring(0, 10)).toList(), saved);
+    }
+
+    @Test
+    public void test_sourceCodes_withoutArchivedOnes() throws Exception {
+        final SourceCodeImpl second = deploy(uid + "-b", 0);
+        final SourceCodeImpl archived = deploy(uid + "-a", 0);
+        assertFalse(sourceCodeTxServiceLocal.archiveSourceCodeById(archived.id, context()).isErrorMessages());
+
+        final String answer = getOk(DATA, "/source-codes");
+        final List<String> uids = JsonPath.<List<String>>read(answer, "$.items[*].uid").stream().filter(o -> o.startsWith(uid)).toList();
+        assertEquals(List.of(uid, second.uid), uids);
+        assertEquals(List.of(second.id), JsonPath.<List<Number>>read(answer, "$.items[?(@.uid=='" + second.uid + "')].id").stream().map(Number::longValue).toList());
+        call(MANAGER, get(URL + "/source-codes"), 403);
     }
 
     @Test

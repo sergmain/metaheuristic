@@ -56,6 +56,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -343,6 +344,14 @@ public class ScheduleService {
         return errors.isEmpty()
                 ? new ScheduleData.PreviewResult(cadence.cadence.kind, ScheduleCadenceUtils.preview(cadence.cadence, now, cadence.endOn, now, NEXT_TIMES))
                 : new ScheduleData.PreviewResult(errors);
+    }
+
+    /** The SourceCodes of the company which a schedule can start, neither archived nor invalid, by uid. */
+    public ScheduleData.SourceCodesResult getSourceCodes(UserContext context) {
+        return new ScheduleData.SourceCodesResult(sourceCodeSelectorService.getAvailableSourceCodesForCompany(context.getCompanyId()).items.stream()
+                .map(sc -> new ScheduleData.SourceCodeItem(sc.getId(), sc.getUid()))
+                .sorted(Comparator.comparing(ScheduleData.SourceCodeItem::uid))
+                .toList());
     }
 
     /** What a schedule of the SourceCode has to give values for. */
