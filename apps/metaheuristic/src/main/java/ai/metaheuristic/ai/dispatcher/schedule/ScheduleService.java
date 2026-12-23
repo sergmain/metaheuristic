@@ -345,6 +345,18 @@ public class ScheduleService {
                 : new ScheduleData.PreviewResult(errors);
     }
 
+    /** What a schedule of the SourceCode has to give values for. */
+    public ScheduleData.InputsResult getInputs(Long sourceCodeId, UserContext context) {
+        final SourceCode sourceCode = sourceCodeSelectorService.getAvailableSourceCodesForCompany(context.getCompanyId()).items.stream()
+                .filter(sc -> sc.getId().equals(sourceCodeId)).findFirst().orElse(null);
+        if (sourceCode == null) {
+            return new ScheduleData.InputsResult("01.874.440 SourceCode #" + sourceCodeId + " wasn't found, or it's archived or invalid");
+        }
+        final SourceCodeGraph scg = parse(sourceCode);
+        return new ScheduleData.InputsResult(
+                sourceCode.getUid(), scg.variables.inputs.stream().map(v -> new ScheduleData.InputItem(v.name, v.getNullable())).toList(), scg.instances);
+    }
+
     /** The ExecContexts which hold the places of a SourceCode, newest first: STARTED and STOPPED top ones, whoever started them. */
     public List<Long> findActive(String sourceCodeUid, ScheduleEnums.UidMatch match) {
         return ScheduleUtils.activeExecContextIds(
@@ -362,6 +374,11 @@ public class ScheduleService {
     private static ScheduleUtils.Resolved resolve(List<SourceCode> available, String sourceCodeUid, ScheduleEnums.UidMatch match) {
         return ScheduleUtils.resolve(
                 available.stream().map(sc -> new SourceCodeData.SourceCodeUid(sc.getId(), sc.getUid())).toList(), sourceCodeUid, match);
+    }
+
+    private static SourceCodeGraph parse(SourceCode sourceCode) {
+        final SourceCodeStoredParamsYaml scspy = ((SourceCodeImpl) sourceCode).getSourceCodeStoredParamsYaml();
+        return SourceCodeGraphFactory.parse(scspy.lang, scspy.source);
     }
 
     private static List<String> checkFields(ScheduleData.SaveRequest request) {
@@ -392,9 +409,7 @@ public class ScheduleService {
         if (resolved.error() != null) {
             return List.of(resolved.error());
         }
-        final SourceCodeStoredParamsYaml scspy = ((SourceCodeImpl) available.stream()
-                .filter(sc -> sc.getId().equals(resolved.sourceCodeId())).findFirst().orElseThrow()).getSourceCodeStoredParamsYaml();
-        final SourceCodeGraph scg = SourceCodeGraphFactory.parse(scspy.lang, scspy.source);
+        final SourceCodeGraph scg = parse(available.stream().filter(sc -> sc.getId().equals(resolved.sourceCodeId())).findFirst().orElseThrow());
 
         final List<String> errors = new ArrayList<>();
         if (scg.instances > 0 && request.instances() > scg.instances) {

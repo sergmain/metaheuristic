@@ -53,7 +53,17 @@ public final class ScheduleData {
     public record SaveRequest(
             @Nullable Long id, String name, String sourceCodeUid, ScheduleEnums.UidMatch uidMatch, CadenceRequest cadence,
             Map<String, ScheduleParams.InputValue> inputs, int instances, ScheduleEnums.Missed missed, int missedGraceSeconds,
-            int disableAfterFailures, int keepRuns, @Nullable String desc, boolean enabled) {}
+            int disableAfterFailures, int keepRuns, @Nullable String desc, boolean enabled) {
+
+        // a request comes from outside: what was left out gets the default, or is refused by a check and not by an exception
+        @SuppressWarnings("ConstantValue")
+        public SaveRequest {
+            uidMatch = uidMatch == null ? ScheduleEnums.UidMatch.EXACT : uidMatch;
+            missed = missed == null ? ScheduleEnums.Missed.FIRE_ONCE : missed;
+            inputs = inputs == null ? Map.of() : inputs;
+            cadence = cadence == null ? new CadenceRequest(null, "", null, null, null, null) : cadence;
+        }
+    }
 
     /** @param execContextDeleted the run was launched, and its ExecContext doesn't exist any more */
     public record RunItem(
@@ -145,6 +155,29 @@ public final class ScheduleData {
         public PreviewResult(ScheduleEnums.CadenceKind kind, List<Long> nextTimes) {
             this.kind = kind;
             this.nextTimes = nextTimes;
+        }
+    }
+
+    /** An input Variable which a SourceCode declares. */
+    public record InputItem(String name, boolean nullable) {}
+
+    @Data
+    @EqualsAndHashCode(callSuper = false)
+    @NoArgsConstructor
+    public static class InputsResult extends BaseDataClass {
+        @Nullable public String sourceCodeUid;
+        public List<InputItem> inputs = List.of();
+        /** How many parallel ExecContexts the SourceCode itself allows, 0 - any number. */
+        public int instances;
+
+        public InputsResult(String errorMessage) {
+            addErrorMessage(errorMessage);
+        }
+
+        public InputsResult(String sourceCodeUid, List<InputItem> inputs, int instances) {
+            this.sourceCodeUid = sourceCodeUid;
+            this.inputs = inputs;
+            this.instances = instances;
         }
     }
 
