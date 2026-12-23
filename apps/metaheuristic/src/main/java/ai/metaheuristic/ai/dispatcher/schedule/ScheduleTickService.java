@@ -24,6 +24,7 @@ import ai.metaheuristic.ai.dispatcher.repositories.ExecContextRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.ScheduleRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.ScheduleRunRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
+import ai.metaheuristic.ai.shutdown.ShutdownInterface;
 import ai.metaheuristic.ai.yaml.schedule.ScheduleParams;
 import ai.metaheuristic.ai.yaml.schedule.ScheduleRunParams;
 import ai.metaheuristic.api.EnumsApi;
@@ -54,7 +55,7 @@ import java.util.stream.Stream;
 @Profile("dispatcher")
 @Slf4j
 @RequiredArgsConstructor(onConstructor_={@Autowired})
-public class ScheduleTickService {
+public class ScheduleTickService implements ShutdownInterface {
 
     private static final List<Integer> END_STATES =
             List.of(EnumsApi.ExecContextState.FINISHED.code, EnumsApi.ExecContextState.ERROR.code);
@@ -69,6 +70,18 @@ public class ScheduleTickService {
 
     @Nullable
     private volatile Long lastTickOn = null;
+
+    private volatile boolean shutdown = false;
+
+    @Override
+    public void shutdown() {
+        shutdown = true;
+    }
+
+    @Override
+    public boolean isShutdown() {
+        return shutdown;
+    }
 
     /** When the last tick was started; null - there was none since the start of the Dispatcher. */
     public @Nullable Long lastTickOn() {
@@ -90,8 +103,11 @@ public class ScheduleTickService {
         lastTickOn = now;
     }
 
-    private static void forEach(String what, List<Long> ids, Consumer<Long> action) {
+    private void forEach(String what, List<Long> ids, Consumer<Long> action) {
         for (Long id : ids) {
+            if (isShutdown()) {
+                return;
+            }
             try {
                 action.accept(id);
             }

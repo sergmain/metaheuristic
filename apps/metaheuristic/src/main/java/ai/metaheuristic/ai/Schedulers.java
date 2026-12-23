@@ -26,6 +26,8 @@ import ai.metaheuristic.ai.dispatcher.exec_context_task_state.ExecContextTaskSta
 import ai.metaheuristic.ai.dispatcher.exec_context_variable_state.ExecContextVariableStateTopLevelService;
 import ai.metaheuristic.ai.dispatcher.long_running.LongRunningTopLevelService;
 import ai.metaheuristic.ai.dispatcher.replication.ReplicationService;
+import ai.metaheuristic.ai.dispatcher.schedule.ScheduleCadenceUtils;
+import ai.metaheuristic.ai.dispatcher.schedule.ScheduleTickService;
 import ai.metaheuristic.ai.dispatcher.signal_bus.SignalBusSweeper;
 import ai.metaheuristic.ai.dispatcher.task.TaskCheckCachingService;
 import ai.metaheuristic.ai.dispatcher.thread.DeadLockDetector;
@@ -43,17 +45,21 @@ import ai.metaheuristic.ai.shutdown.ShutdownInterface;
 import ai.metaheuristic.ai.standalone.FrontendCheckerService;
 import ai.metaheuristic.api.EnumsApi;
 import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
+import org.springframework.context.event.EventListener;
 import org.springframework.dao.InvalidDataAccessResourceUsageException;
 import org.springframework.scheduling.TriggerContext;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.scheduling.annotation.SchedulingConfigurer;
+import org.springframework.scheduling.concurrent.ConcurrentTaskScheduler;
 import org.springframework.scheduling.config.ScheduledTaskRegistrar;
 import org.springframework.stereotype.Service;
 
@@ -62,6 +68,7 @@ import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -690,6 +697,54 @@ public class Schedulers {
                 return;
             }
             signalBusSweeper.sweep();
+        }
+    }
+
+    /**
+     * The clock which launches SourceCodes by their schedules: a tick at the start of every minute.
+     *
+     * <p>❗ It isn't a SchedulingConfigurer as the other configs are. Spring hands one registrar to all of them, and the last
+     * executor set there runs the tasks of all (SchedulingConfigurerSharedThreadTest) - a long cleaning would delay the
+     * launches. This one has a thread of its own.
+     */
+    @Configuration
+    @RequiredArgsConstructor(onConstructor_={@Autowired})
+    @Slf4j
+    @Profile("dispatcher")
+    public static class ScheduleTickSchedulingConfig {
+        private final Globals globals;
+        private final ScheduleTickService scheduleTickService;
+
+        private final ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor(
+                runnable -> Thread.ofPlatform().daemon().name("schedule-tick").unstarted(runnable));
+
+        @EventListener(ApplicationReadyEvent.class)
+        public void start() {
+            new ConcurrentTaskScheduler(executor).schedule(
+                    this::tick, context -> ScheduleCadenceUtils.nextTickOn(context.lastCompletion(), Instant.now()));
+        }
+
+        @PreDestroy
+        public void stop() {
+            executor.shutdownNow();
+        }
+
+        public void tick() {
+            if (globals.testing || !globals.dispatcher.enabled) {
+                return;
+            }
+            if (globals.state.shutdownInProgress || scheduleTickService.isShutdown() ||
+                    globals.dispatcher.asset.mode==EnumsApi.DispatcherAssetMode.source) {
+                return;
+            }
+            log.debug("Invoking scheduleTickService.tick()");
+            ArtifactCleanerAtDispatcher.setBusy();
+            try {
+                scheduleTickService.tick(System.currentTimeMillis());
+            }
+            finally {
+                ArtifactCleanerAtDispatcher.notBusy();
+            }
         }
     }
 }

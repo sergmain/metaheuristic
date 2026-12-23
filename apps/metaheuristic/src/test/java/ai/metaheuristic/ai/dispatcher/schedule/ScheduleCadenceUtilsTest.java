@@ -254,6 +254,20 @@ public class ScheduleCadenceUtilsTest {
         assertEquals("once at 2026-12-22 09:00", inWords(once(NOW)));
     }
 
+    // --- the clock
+
+    @Test
+    public void test_nextTickOn() {
+        final Instant now = Instant.parse("2026-12-22T09:05:00Z");
+        assertEquals(Instant.parse("2026-12-22T09:01:00Z"), nextTickOn(Instant.parse("2026-12-22T09:00:00.200Z"), now));
+        assertEquals(Instant.parse("2026-12-22T09:02:00Z"), nextTickOn(Instant.parse("2026-12-22T09:01:30Z"), now), "the tick took longer than a minute");
+        assertEquals(Instant.parse("2026-12-22T09:01:00Z"), nextTickOn(Instant.parse("2026-12-22T09:00:00Z"), now));
+        assertEquals(Instant.parse("2026-12-22T09:00:00Z"), nextTickOn(Instant.parse("2026-12-22T08:59:59.998Z"), now), "a timer which fired early");
+
+        assertEquals(Instant.parse("2026-12-22T09:02:00Z"), nextTickOn(null, Instant.parse("2026-12-22T09:00:30Z")), "after the start");
+        assertEquals(Instant.parse("2026-12-22T09:01:00Z"), nextTickOn(null, Instant.parse("2026-12-22T09:00:00Z")));
+    }
+
     // --- check
 
     @Test

@@ -24,11 +24,11 @@ import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextCreatorService;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextCreatorTopLevelService;
 import ai.metaheuristic.ai.dispatcher.repositories.ScheduleRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.ScheduleRunRepository;
+import ai.metaheuristic.ai.shutdown.ShutdownInterface;
 import ai.metaheuristic.ai.yaml.schedule.ScheduleParams;
 import ai.metaheuristic.ai.yaml.schedule.ScheduleRunParams;
 import ai.metaheuristic.api.data.exec_context.ExecContextApiData;
 import ai.metaheuristic.commons.utils.threads.MultiTenantedQueue;
-import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -57,7 +57,7 @@ import java.util.List;
 @Profile("dispatcher")
 @Slf4j
 @RequiredArgsConstructor(onConstructor_={@Autowired})
-public class ScheduleLaunchService {
+public class ScheduleLaunchService implements ShutdownInterface {
 
     private final ScheduleService scheduleService;
     private final ScheduleTxService scheduleTxService;
@@ -73,9 +73,15 @@ public class ScheduleLaunchService {
         return launchQueue;
     }
 
-    @PreDestroy
-    public void onExit() {
+    /** What waits in the queue is still CLAIMED, the first tick after the next start hands it over again. */
+    @Override
+    public void shutdown() {
         launchQueue.shutdown();
+    }
+
+    @Override
+    public boolean isShutdown() {
+        return launchQueue.isShutdown();
     }
 
     @Async
@@ -90,6 +96,9 @@ public class ScheduleLaunchService {
     }
 
     private void process(LaunchScheduleRunEvent event) {
+        if (isShutdown()) {
+            return;
+        }
         try {
             launch(event.runId(), System.currentTimeMillis());
         }

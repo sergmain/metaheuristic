@@ -17,6 +17,7 @@
 package ai.metaheuristic.ai.dispatcher.schedule;
 
 import ai.metaheuristic.ai.MhComplexTestConfig;
+import ai.metaheuristic.ai.Schedulers;
 import ai.metaheuristic.ai.dispatcher.beans.ExecContextImpl;
 import ai.metaheuristic.ai.dispatcher.beans.ScheduleRun;
 import ai.metaheuristic.ai.dispatcher.beans.SourceCodeImpl;
@@ -60,6 +61,7 @@ public class ScheduleTickServiceTest extends ScheduleTestBase {
     private static final long PERIOD = 5 * MINUTE;
 
     @Autowired private ScheduleTickService scheduleTickService;
+    @Autowired private Schedulers.ScheduleTickSchedulingConfig tickSchedulingConfig;
     @Autowired private ExecContextTopLevelService execContextTopLevelServiceForDelete;
     @Autowired private TaskRepositoryForTest taskRepositoryForTestLocal;
 
@@ -517,6 +519,14 @@ public class ScheduleTickServiceTest extends ScheduleTestBase {
         assertEquals(List.of(), runs(broken));
         assertEquals(1, runs(healthy).size());
         assertEquals(start, scheduleTickService.lastTickOn());
+    }
+
+    /** The clock of the application stands still in tests: they would see schedules fire by themselves. */
+    @Test
+    public void test_theClockDoesNothingInTests() {
+        final Long before = scheduleTickService.lastTickOn();
+        tickSchedulingConfig.tick();
+        assertEquals(before, scheduleTickService.lastTickOn());
     }
 
     // --- helpers

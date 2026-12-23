@@ -177,6 +177,15 @@ public class ScheduleCadenceUtils {
         return times;
     }
 
+    /**
+     * When the clock ticks next: at the start of the minute after the previous tick has ended.
+     *
+     * @param lastCompletion null - there was no tick yet: the first one is a minute or more after the start of the Dispatcher
+     */
+    public static Instant nextTickOn(@Nullable Instant lastCompletion, Instant now) {
+        return Instant.ofEpochMilli(wholeMinuteAfter(lastCompletion == null ? now.toEpochMilli() + MINUTE - 1 : lastCompletion.toEpochMilli()));
+    }
+
     /** For a list of schedules: "every 5 min", "once at 2026-12-22 09:00". */
     public static String inWords(ScheduleParams.Cadence cadence) {
         return switch (cadence.kind) {
