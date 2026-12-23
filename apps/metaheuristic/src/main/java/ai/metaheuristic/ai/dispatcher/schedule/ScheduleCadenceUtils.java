@@ -132,10 +132,14 @@ public class ScheduleCadenceUtils {
         return beforeEnd(next, endOn);
     }
 
-    /** The next occurrence of an AFTER_END schedule: the period after {@code end}, as a whole minute; null - there is none. */
+    /**
+     * The next occurrence of an AFTER_END schedule: the period after {@code end}, as a whole minute, and not earlier than its
+     * start; null - there is none.
+     */
     public static @Nullable Long nextAfterEnd(ScheduleParams.Cadence cadence, @Nullable Long endOn, long end) {
         // a whole minute, not earlier than the period after the end
-        return beforeEnd(wholeMinuteAfter(end + periodOf(cadence) - 1), endOn);
+        final long next = wholeMinuteAfter(end + periodOf(cadence) - 1);
+        return beforeEnd(cadence.startOn == null ? next : Math.max(next, cadence.startOn), endOn);
     }
 
     /**

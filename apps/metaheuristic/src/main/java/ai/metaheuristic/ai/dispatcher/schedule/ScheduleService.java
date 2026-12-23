@@ -22,6 +22,7 @@ import ai.metaheuristic.ai.dispatcher.beans.SourceCodeImpl;
 import ai.metaheuristic.ai.dispatcher.data.ScheduleData;
 import ai.metaheuristic.ai.dispatcher.data.SourceCodeData;
 import ai.metaheuristic.ai.dispatcher.dispatcher_params.DispatcherParamsTopLevelService;
+import ai.metaheuristic.ai.dispatcher.event.events.LaunchScheduleRunEvent;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextCreatorService;
 import ai.metaheuristic.ai.dispatcher.repositories.ExecContextRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.ScheduleRepository;
@@ -42,6 +43,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Profile;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Pageable;
@@ -85,6 +87,7 @@ public class ScheduleService {
     private final SourceCodeRepository sourceCodeRepository;
     private final ExecContextRepository execContextRepository;
     private final DispatcherParamsTopLevelService dispatcherParamsTopLevelService;
+    private final ApplicationEventPublisher eventPublisher;
 
     // --- writes
 
@@ -208,8 +211,16 @@ public class ScheduleService {
         });
     }
 
-    /** One run, whatever the state of the schedule. Neither the state nor the next time changes. */
+    /** One run, whatever the state of the schedule. Neither the state nor the next time changes. It doesn't wait for a tick. */
     public ScheduleData.RunResult runNow(Long scheduleId, UserContext context) {
+        final ScheduleData.RunResult result = createManualRun(scheduleId, context);
+        if (result.runId != null) {
+            eventPublisher.publishEvent(new LaunchScheduleRunEvent(scheduleId, result.runId));
+        }
+        return result;
+    }
+
+    private ScheduleData.RunResult createManualRun(Long scheduleId, UserContext context) {
         return ScheduleSyncService.getWithSync(scheduleId, () -> {
             final Schedule s = find(scheduleId, context);
             if (s == null) {
@@ -240,6 +251,37 @@ public class ScheduleService {
             scheduleTxService.delete(scheduleId);
             log.info("01.874.220 schedule #{} '{}' was deleted by account #{}", scheduleId, s.name, context.getAccountId());
             return OperationStatusRest.OPERATION_STATUS_OK;
+        });
+    }
+
+    /**
+     * An open run is over: its record, and what follows from its end for the schedule, are written together.
+     *
+     * @param run as it was read, CLAIMED or LAUNCHED
+     * @param end when it ended; an AFTER_END schedule counts its next time from it
+     * @return false - somebody else moved the run on, or deleted the schedule; nothing was written
+     */
+    public boolean closeRun(ScheduleRun run, ScheduleEnums.RunState outcome, ScheduleRunParams runParams, long end) {
+        return ScheduleSyncService.getWithSync(run.scheduleId, () -> {
+            final Schedule s = scheduleRepository.findByIdNullable(run.scheduleId);
+            if (s == null) {
+                return false;
+            }
+            final ScheduleEnums.State state = ScheduleEnums.State.valueOf(s.state);
+            final ScheduleEnums.RunKind kind = ScheduleEnums.RunKind.valueOf(run.kind);
+            // the run itself is open and is counted
+            final int others = scheduleRunRepository.countOpenTimed(run.scheduleId) - (kind == ScheduleEnums.RunKind.TIMER ? 1 : 0);
+
+            final ScheduleUtils.Closing closing = ScheduleUtils.closing(state, s.nextFireOn, s.getScheduleParams(), run.id, kind, outcome, end, others > 0);
+            final boolean closed = scheduleTxService.closeRun(run, outcome, end, runParams, closing, System.currentTimeMillis());
+            if (closed) {
+                log.info("01.874.400 run #{} of schedule #{} '{}' is over: {}, ExecContext #{}, errors: {}",
+                        run.id, s.id, s.name, outcome, run.execContextId, runParams.errors);
+                if (state != closing.state()) {
+                    log.warn("01.874.420 schedule #{} '{}' is {} now, {}", s.id, s.name, closing.state(), closing.disabledReason());
+                }
+            }
+            return closed;
         });
     }
 

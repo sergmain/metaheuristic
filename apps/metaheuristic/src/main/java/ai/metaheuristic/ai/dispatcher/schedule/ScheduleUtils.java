@@ -19,6 +19,7 @@ package ai.metaheuristic.ai.dispatcher.schedule;
 import ai.metaheuristic.ai.dispatcher.data.ExecContextData;
 import ai.metaheuristic.ai.dispatcher.data.SourceCodeData;
 import ai.metaheuristic.ai.dispatcher.schedule.ScheduleEnums.Missed;
+import ai.metaheuristic.ai.dispatcher.schedule.ScheduleEnums.RunKind;
 import ai.metaheuristic.ai.dispatcher.schedule.ScheduleEnums.RunState;
 import ai.metaheuristic.ai.dispatcher.schedule.ScheduleEnums.State;
 import ai.metaheuristic.ai.dispatcher.schedule.ScheduleEnums.UidMatch;
@@ -46,6 +47,8 @@ public class ScheduleUtils {
 
     /** The input Variable which makes a run a production one. */
     public static final String PRODUCTION = "production";
+
+    private static final long MINUTE = 60_000L;
 
     // the delay after the 1st, the 2nd and the 3rd failed attempt to launch
     private static final int[] ATTEMPT_DELAYS_MINUTES = {1, 5, 15};
@@ -125,10 +128,51 @@ public class ScheduleUtils {
         return taskCountByState.getOrDefault(EnumsApi.TaskExecState.ERROR.value, 0);
     }
 
-    /** When a launch is tried again after {@code failedAttempts} attempts; null - it isn't. */
+    /**
+     * What a schedule looks like after one of its runs was closed.
+     *
+     * @param disabledReason why the schedule disabled itself
+     */
+    public record Closing(State state, @Nullable Long nextFireOn, int failuresInRow, @Nullable String disabledReason) {}
+
+    /**
+     * What closing a run changes in its schedule: the failures in a row, the disabling after too many of them, and the next
+     * time of an AFTER_END schedule which has none.
+     *
+     * <p>Only timed runs count, and only the ones which were launched or could not be: a skipped run and one whose ExecContext
+     * was deleted say nothing about the SourceCode.
+     *
+     * @param end when the run ended
+     * @param othersAreGoing the schedule has other timed runs which are still going
+     */
+    public static Closing closing(
+            State state, @Nullable Long nextFireOn, ScheduleParams params, Long runId, RunKind kind, RunState outcome, long end, boolean othersAreGoing) {
+
+        final boolean failed = kind == RunKind.TIMER && (outcome == RunState.FINISHED_WITH_ERRORS || outcome == RunState.LAUNCH_FAILED);
+        final boolean succeeded = kind == RunKind.TIMER && outcome == RunState.FINISHED;
+        final int failuresInRow = failed ? params.failuresInRow + 1 : succeeded ? 0 : params.failuresInRow;
+
+        if (state != State.ENABLED) {
+            return new Closing(state, nextFireOn, failuresInRow, params.disabledReason);
+        }
+        if (failed && params.disableAfterFailures > 0 && failuresInRow >= params.disableAfterFailures) {
+            return new Closing(State.DISABLED, nextFireOn, failuresInRow,
+                    "failures in a row: " + failuresInRow + ", the last one is run #" + runId + ", " + outcome);
+        }
+        if (params.cadence.kind != ScheduleEnums.CadenceKind.AFTER_END || nextFireOn != null || othersAreGoing) {
+            return new Closing(state, nextFireOn, failuresInRow, params.disabledReason);
+        }
+        final Long next = ScheduleCadenceUtils.nextAfterEnd(params.cadence, params.endOn, end);
+        return new Closing(next == null ? State.COMPLETED : state, next, failuresInRow, params.disabledReason);
+    }
+
+    /**
+     * When a launch is tried again after {@code failedAttempts} attempts; null - it isn't. A whole minute, because the clock
+     * ticks once a minute: a time shortly after a tick would wait for the next one.
+     */
     public static @Nullable Long nextAttemptOn(int failedAttempts, long now) {
         return failedAttempts < 1 || failedAttempts > ATTEMPT_DELAYS_MINUTES.length
-                ? null : now + ATTEMPT_DELAYS_MINUTES[failedAttempts - 1] * 60_000L;
+                ? null : (Math.floorDiv(now + MINUTE / 2, MINUTE) + ATTEMPT_DELAYS_MINUTES[failedAttempts - 1]) * MINUTE;
     }
 
     /** Either the SourceCode or the error. */

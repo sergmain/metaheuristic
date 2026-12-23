@@ -34,6 +34,7 @@ import java.util.Map;
 
 import static ai.metaheuristic.ai.dispatcher.schedule.ScheduleEnums.FireValue.*;
 import static ai.metaheuristic.ai.dispatcher.schedule.ScheduleEnums.Missed.*;
+import static ai.metaheuristic.ai.dispatcher.schedule.ScheduleEnums.RunKind.*;
 import static ai.metaheuristic.ai.dispatcher.schedule.ScheduleEnums.RunState.*;
 import static ai.metaheuristic.ai.dispatcher.schedule.ScheduleEnums.State.*;
 import static ai.metaheuristic.ai.dispatcher.schedule.ScheduleEnums.UidMatch.*;
@@ -172,7 +173,69 @@ public class ScheduleUtilsTest {
         }
     }
 
+    // --- closing
+
+    private static ScheduleParams failing(int failuresInRow, int disableAfterFailures) {
+        final ScheduleParams p = params(1, FIRE_ONCE);
+        p.cadence.kind = ScheduleEnums.CadenceKind.INTERVAL;
+        p.failuresInRow = failuresInRow;
+        p.disableAfterFailures = disableAfterFailures;
+        return p;
+    }
+
+    private static Closing closed(ScheduleEnums.State state, ScheduleParams p, ScheduleEnums.RunKind kind, ScheduleEnums.RunState outcome) {
+        return closing(state, TIME, p, 17L, kind, outcome, TIME, false);
+    }
+
+    @Test
+    public void test_closing_failures() {
+        assertEquals(new Closing(ENABLED, TIME, 4, null), closed(ENABLED, failing(3, 5), TIMER, FINISHED_WITH_ERRORS));
+        assertEquals(new Closing(ENABLED, TIME, 4, null), closed(ENABLED, failing(3, 5), TIMER, LAUNCH_FAILED));
+        assertEquals(new Closing(ENABLED, TIME, 0, null), closed(ENABLED, failing(3, 5), TIMER, FINISHED));
+
+        for (ScheduleEnums.RunState outcome : List.of(SKIPPED, EXEC_CONTEXT_DELETED)) {
+            assertEquals(new Closing(ENABLED, TIME, 3, null), closed(ENABLED, failing(3, 5), TIMER, outcome), outcome.name());
+        }
+        for (ScheduleEnums.RunState outcome : List.of(FINISHED, FINISHED_WITH_ERRORS, LAUNCH_FAILED)) {
+            assertEquals(new Closing(ENABLED, TIME, 4, null), closed(ENABLED, failing(4, 5), MANUAL, outcome), "a manual run doesn't count, " + outcome);
+        }
+    }
+
+    @Test
+    public void test_closing_disablesAfterFailuresInRow() {
+        assertEquals(new Closing(DISABLED, TIME, 5, "failures in a row: 5, the last one is run #17, LAUNCH_FAILED"),
+                closed(ENABLED, failing(4, 5), TIMER, LAUNCH_FAILED));
+        assertEquals(new Closing(ENABLED, TIME, 100, null), closed(ENABLED, failing(99, 0), TIMER, LAUNCH_FAILED), "0 - never");
+        assertEquals(new Closing(COMPLETED, TIME, 5, null), closed(COMPLETED, failing(4, 5), TIMER, LAUNCH_FAILED), "it doesn't fire any more");
+        assertEquals(new Closing(DISABLED, TIME, 5, null), closed(DISABLED, failing(4, 5), TIMER, LAUNCH_FAILED), "a person disabled it");
+    }
+
+    @Test
+    public void test_closing_afterEnd() {
+        final ScheduleParams p = failing(0, 5);
+        p.cadence.kind = ScheduleEnums.CadenceKind.AFTER_END;
+        p.cadence.timeZone = "UTC";
+        p.cadence.everyMinutes = 10;
+        final long next = TIME + 10 * 60_000L;
+
+        assertEquals(new Closing(ENABLED, next, 0, null), closing(ENABLED, null, p, 17L, TIMER, FINISHED, TIME, false));
+        assertEquals(new Closing(ENABLED, next, 0, null), closing(ENABLED, null, p, 17L, TIMER, SKIPPED, TIME, false));
+        assertEquals(new Closing(ENABLED, null, 0, null), closing(ENABLED, null, p, 17L, TIMER, FINISHED, TIME, true), "another one is going");
+        assertEquals(new Closing(ENABLED, TIME, 0, null), closing(ENABLED, TIME, p, 17L, MANUAL, FINISHED, TIME, false), "it has a next time");
+        assertEquals(new Closing(DISABLED, null, 0, null), closing(DISABLED, null, p, 17L, TIMER, FINISHED, TIME, false));
+
+        p.endOn = next - 1;
+        assertEquals(new Closing(COMPLETED, null, 0, null), closing(ENABLED, null, p, 17L, TIMER, FINISHED, TIME, false), "no time is left");
+    }
+
     // --- nextAttemptOn
+
+    @Test
+    public void test_nextAttemptOn_isAWholeMinute() {
+        assertEquals(TIME + 60_000L, nextAttemptOn(1, TIME + 300L), "an attempt right after a tick is repeated by the next one");
+        assertEquals(TIME + 60_000L, nextAttemptOn(1, TIME + 29_999L));
+        assertEquals(TIME + 120_000L, nextAttemptOn(1, TIME + 30_000L));
+    }
 
     @Test
     public void test_nextAttemptOn() {

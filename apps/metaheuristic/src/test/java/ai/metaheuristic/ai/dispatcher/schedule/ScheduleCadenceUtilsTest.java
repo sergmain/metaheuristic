@@ -215,6 +215,8 @@ public class ScheduleCadenceUtilsTest {
         final ScheduleParams.Cadence later = every(AFTER_END, 10, t("2026-12-23T17:00:00Z"));
         assertEquals(t("2026-12-23T17:00:00Z"), next(later, NOW, null, NOW), "the start is the earliest time");
         assertEquals(t("2026-12-23T17:01:00Z"), next(later, NOW, null, t("2026-12-23T17:00:00Z")));
+        assertEquals(t("2026-12-23T17:00:00Z"), nextAfterEnd(later, null, NOW), "the start was moved while a run was going");
+        assertEquals(t("2026-12-23T17:15:00Z"), nextAfterEnd(later, null, t("2026-12-23T17:05:00Z")));
     }
 
     // --- once

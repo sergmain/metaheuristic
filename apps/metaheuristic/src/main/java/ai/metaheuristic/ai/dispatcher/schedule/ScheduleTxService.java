@@ -123,6 +123,46 @@ public class ScheduleTxService {
         }
     }
 
+    /** @return false - the run isn't CLAIMED any more */
+    @Transactional
+    public boolean postponeLaunch(Long runId, long nextAttemptOn, ScheduleRunParams params) {
+        return scheduleRunRepository.toNextAttempt(runId, nextAttemptOn, ScheduleRunParamsUtils.BASE_UTILS.toString(params)) == 1;
+    }
+
+    /**
+     * The end of a run and what follows from it for its schedule, together.
+     *
+     * @param run as it was read, in the state it leaves
+     * @return false - somebody else moved the run out of that state, nothing was written
+     */
+    @Transactional
+    public boolean closeRun(
+            ScheduleRun run, ScheduleEnums.RunState outcome, long finishedOn, ScheduleRunParams params, ScheduleUtils.Closing closing, long now) {
+        ScheduleSyncService.checkWriteLockPresent(run.scheduleId);
+        if (scheduleRunRepository.close(run.id, run.state, outcome.name(), finishedOn, ScheduleRunParamsUtils.BASE_UTILS.toString(params)) != 1) {
+            return false;
+        }
+        final Schedule s = get(run.scheduleId);
+        final boolean stateChanged = !closing.state().name().equals(s.state);
+
+        final ScheduleParams sp = s.getScheduleParams();
+        sp.failuresInRow = closing.failuresInRow();
+        sp.disabledReason = closing.disabledReason();
+        s.updateParams(sp);
+        s.state = closing.state().name();
+        s.nextFireOn = closing.nextFireOn();
+        if (stateChanged) {
+            s.updatedOn = now;
+        }
+        scheduleRepository.save(s);
+
+        // as when a person disables it: what is CLAIMED isn't launched any more
+        if (stateChanged && closing.state() == ScheduleEnums.State.DISABLED) {
+            scheduleRunRepository.cancelClaimed(run.scheduleId, now);
+        }
+        return true;
+    }
+
     private ScheduleRun createRun(
             Long scheduleId, ScheduleEnums.RunKind kind, long scheduledOn, ScheduleEnums.RunState state, ScheduleRunParams params, long now) {
         TxUtils.checkTxExists();

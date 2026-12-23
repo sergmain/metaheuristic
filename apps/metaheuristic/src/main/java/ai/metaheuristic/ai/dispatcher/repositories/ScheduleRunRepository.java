@@ -71,6 +71,18 @@ public interface ScheduleRunRepository extends CrudRepository<ScheduleRun, Long>
             "r.version=r.version+1 where r.id=:id and r.state='CLAIMED'")
     int toLaunched(Long id, Long execContextId, String params);
 
+    /** The run stays CLAIMED, its launch is tried again later. */
+    @Modifying
+    @Query(value="update ScheduleRun r set r.nextAttemptOn=:nextAttemptOn, r.params=:params, " +
+            "r.version=r.version+1 where r.id=:id and r.state='CLAIMED'")
+    int toNextAttempt(Long id, long nextAttemptOn, String params);
+
+    /** From CLAIMED or LAUNCHED to a state in which the run is over. */
+    @Modifying
+    @Query(value="update ScheduleRun r set r.state=:to, r.finishedOn=:finishedOn, r.nextAttemptOn=null, r.params=:params, " +
+            "r.version=r.version+1 where r.id=:id and r.state=:from")
+    int close(Long id, String from, String to, long finishedOn, String params);
+
     /** CLAIMED -> CANCELLED, every run of the schedule. */
     @Modifying
     @Query(value="update ScheduleRun r set r.state='CANCELLED', r.finishedOn=:finishedOn, r.nextAttemptOn=null, " +

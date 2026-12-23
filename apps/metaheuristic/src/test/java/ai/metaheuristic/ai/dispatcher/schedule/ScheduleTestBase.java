@@ -37,12 +37,14 @@ import ai.metaheuristic.ai.dispatcher.source_code.SourceCodeService;
 import ai.metaheuristic.ai.dispatcher.source_code.SourceCodeTxService;
 import ai.metaheuristic.ai.preparing.PreparingSourceCode;
 import ai.metaheuristic.ai.yaml.schedule.ScheduleParams.InputValue;
+import ai.metaheuristic.ai.yaml.schedule.ScheduleRunParams;
 import ai.metaheuristic.api.EnumsApi;
 import ai.metaheuristic.api.data.exec_context.ExecContextApiData;
 import ai.metaheuristic.api.data.source_code.SourceCodeApiData;
 import ai.metaheuristic.commons.account.UserContext;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 
@@ -55,12 +57,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * What the tests of the scheduler share: a SourceCode of the {@code @Test}'s own, schedules which are deleted after it, and
  * ExecContexts started and ended by hand.
+ *
+ * <p>The launch queue is suspended: a run which was handed over waits there, and a {@code @Test} launches it by hand.
  *
  * <p>The uid of the SourceCode has a timestamp: the harness leaves ExecContexts STOPPED, and those hold places. The only
  * process calls the external function-01:1.1 of the harness, which nothing executes, so an ExecContext stays STARTED until
@@ -74,6 +79,7 @@ public abstract class ScheduleTestBase extends PreparingSourceCode {
 
     @Autowired protected ScheduleService scheduleService;
     @Autowired protected ScheduleTxService scheduleTxService;
+    @Autowired protected ScheduleLaunchService scheduleLaunchService;
     @Autowired protected ScheduleRepository scheduleRepository;
     @Autowired protected ScheduleRunRepository scheduleRunRepository;
     @Autowired protected ExecContextRepository execContextRepositoryLocal;
@@ -110,12 +116,20 @@ public abstract class ScheduleTestBase extends PreparingSourceCode {
                 """.formatted(uid, instances == 0 ? "" : "(instances = " + instances + ")");
     }
 
+    @BeforeEach
+    public void suspendLaunchQueue() {
+        scheduleLaunchService.getLaunchQueue().registerProcessSuspender(() -> true);
+    }
+
     @AfterEach
     public void deleteSchedules() {
         scheduleService.setOnHold(false);
         for (Long id : scheduleIds) {
             scheduleService.delete(id, context());
         }
+        // an event which arrives after that finds no run
+        scheduleLaunchService.getLaunchQueue().clearQueue();
+        scheduleLaunchService.getLaunchQueue().deRegisterProcessSuspender();
     }
 
     protected UserContext context() {
@@ -217,6 +231,25 @@ public abstract class ScheduleTestBase extends PreparingSourceCode {
         final ScheduleData.RunResult r = scheduleService.runNow(scheduleId, context());
         assertFalse(r.isErrorMessages(), r.getErrorMessagesAsStr());
         return Objects.requireNonNull(r.runId);
+    }
+
+    /** A run as the clock makes it. */
+    protected Long timerRun(Long scheduleId, long scheduledOn) {
+        final ScheduleRun r = new ScheduleRun();
+        r.scheduleId = scheduleId;
+        r.kind = ScheduleEnums.RunKind.TIMER.name();
+        r.scheduledOn = scheduledOn;
+        r.state = ScheduleEnums.RunState.CLAIMED.name();
+        r.createdOn = scheduledOn;
+        r.updateParams(new ScheduleRunParams());
+        return scheduleRunRepository.save(r).id;
+    }
+
+    /** What only the clock does, or time itself. */
+    protected void change(Long scheduleId, Consumer<Schedule> change) {
+        final Schedule s = schedule(scheduleId);
+        change.accept(s);
+        scheduleRepository.save(s);
     }
 
     protected static void assertError(String code, List<String> errors) {

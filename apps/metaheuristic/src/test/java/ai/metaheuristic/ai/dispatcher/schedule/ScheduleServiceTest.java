@@ -41,7 +41,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Objects;
 import java.util.function.Consumer;
 
 import static ai.metaheuristic.ai.dispatcher.schedule.ScheduleEnums.CadenceKind.*;
@@ -500,12 +499,5 @@ public class ScheduleServiceTest extends ScheduleTestBase {
         final CommonRollbackException e = assertThrows(CommonRollbackException.class, () -> new TransactionTemplate(transactionManager)
                 .executeWithoutResult(s -> scheduleTxService.bindExecContext(runId, 1L, new ScheduleRunParams())));
         assertTrue(e.messages.getFirst().startsWith("01.875.020"), e.messages.toString());
-    }
-
-    /** What only the clock does, or time itself. */
-    private void change(Long scheduleId, Consumer<Schedule> change) {
-        final Schedule s = Objects.requireNonNull(scheduleRepository.findByIdNullable(scheduleId));
-        change.accept(s);
-        scheduleRepository.save(s);
     }
 }
