@@ -50,6 +50,17 @@ public class EnvParamsYamlV5 implements BaseParams {
         public String tags;
     }
 
+    // a group of cores - code carries a range expression, e.g. proc-{1..10} or proc-{11}, see EnvCoreCodeUtils
+    @Data
+    @AllArgsConstructor
+    @NoArgsConstructor
+    @EqualsAndHashCode( of={"code"})
+    public static class CoreGroupV5 {
+        public String code;
+        @Nullable
+        public String tags;
+    }
+
     @Data
     @AllArgsConstructor
     @NoArgsConstructor
@@ -103,6 +114,7 @@ public class EnvParamsYamlV5 implements BaseParams {
     public final List<EnvV5> envs = new ArrayList<>();
     public final List<DiskStorageV5> disk = new ArrayList<>();
     public final List<CoreV5> cores = new ArrayList<>();
+    public final List<CoreGroupV5> coreGroups = new ArrayList<>();
     public final QuotasV5 quotas = new QuotasV5();
 
 }

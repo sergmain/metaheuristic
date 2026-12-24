@@ -54,6 +54,10 @@ public class EnvParamsYamlUtilsV5
         src.envs.stream().map(EnvParamsYamlUtilsV5::to).collect(Collectors.toCollection(() -> trg.envs));
         src.disk.stream().map(o->new EnvParamsYaml.DiskStorage(o.code, o.path)).collect(Collectors.toCollection(() -> trg.disk));
         src.cores.stream().map(o->new EnvParamsYaml.Core(o.code, o.tags)).collect(Collectors.toCollection(()->trg.cores));
+        // a group of cores is replaced with the list of cores it stands for; trg.coreGroups stays empty
+        src.coreGroups.stream()
+            .flatMap(o->EnvCoreCodeUtils.expandCode(o.code).stream().map(code->new EnvParamsYaml.Core(code, o.tags)))
+            .collect(Collectors.toCollection(()->trg.cores));
         src.quotas.values.stream().map(o->new EnvParamsYaml.Quota(o.tag, o.amount, o.processingTime)).collect(Collectors.toCollection(()->trg.quotas.values));
         trg.quotas.limit = src.quotas.limit;
         trg.quotas.disabled = src.quotas.disabled;

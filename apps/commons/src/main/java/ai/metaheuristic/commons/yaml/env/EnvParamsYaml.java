@@ -58,6 +58,17 @@ public class EnvParamsYaml implements BaseParams {
         public String tags;
     }
 
+    // a group of cores - code carries a range expression, e.g. proc-{1..10} or proc-{11}, see EnvCoreCodeUtils
+    @Data
+    @AllArgsConstructor
+    @NoArgsConstructor
+    @EqualsAndHashCode( of={"code"})
+    public static class CoreGroup {
+        public String code;
+        @Nullable
+        public String tags;
+    }
+
     @Data
     @AllArgsConstructor
     @NoArgsConstructor
@@ -106,6 +117,10 @@ public class EnvParamsYaml implements BaseParams {
     public final List<Env> envs = new ArrayList<>();
     public final List<DiskStorage> disk = new ArrayList<>();
     public final List<Core> cores = new ArrayList<>();
+    // stays empty in memory: while env.yaml is upgraded, every group is replaced with the cores it stands for and
+    // they are added to cores (see EnvParamsYamlUtilsV5). Kept empty, a dumped env.yaml doesn't expand the same
+    // groups a second time when it is read back. The list exists for the same set of fields as EnvParamsYamlV5
+    public final List<CoreGroup> coreGroups = new ArrayList<>();
     public final Quotas quotas = new Quotas();
 
 }
