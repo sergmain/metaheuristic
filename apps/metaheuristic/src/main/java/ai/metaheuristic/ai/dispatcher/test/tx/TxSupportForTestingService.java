@@ -28,6 +28,7 @@ import ai.metaheuristic.ai.dispatcher.function.FunctionCache;
 import ai.metaheuristic.ai.dispatcher.source_code.SourceCodeCache;
 import ai.metaheuristic.commons.spi.DispatcherBlobStorage;
 import ai.metaheuristic.ai.dispatcher.processor.ProcessorCache;
+import ai.metaheuristic.ai.dispatcher.repositories.ExecContextRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.LogDataRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.VariableRepository;
 import ai.metaheuristic.ai.dispatcher.source_code.SourceCodeSyncService;
@@ -78,6 +79,7 @@ public class TxSupportForTestingService {
     private final TaskResetTxService taskResetTxService;
     private final SourceCodeCache sourceCodeCache;
     private final LogDataRepository logDataRepository;
+    private final ExecContextRepository execContextRepository;
 
     @Transactional
     public LogData saveLog(LogData logData) {
@@ -339,7 +341,7 @@ public class TxSupportForTestingService {
         if (!globals.testing) {
             throw new IllegalStateException("Only for testing");
         }
-        return addTasksToGraph(execContextCache.findById(execContextId, true), parentTaskIds, taskIds, EnumsApi.TaskExecState.NONE);
+        return addTasksToGraph(execContextId, parentTaskIds, taskIds, EnumsApi.TaskExecState.NONE);
     }
 
     @Transactional
@@ -347,22 +349,23 @@ public class TxSupportForTestingService {
         if (!globals.testing) {
             throw new IllegalStateException("Only for testing");
         }
-        return addTasksToGraph(execContextCache.findById(execContextId, true), parentTaskIds, taskIds, initialState);
+        return addTasksToGraph(execContextId, parentTaskIds, taskIds, initialState);
     }
 
-    private OperationStatusRest addTasksToGraph(@Nullable ExecContextImpl execContext, List<Long> parentTaskIds, List<TaskApiData.TaskWithContext> taskIds, EnumsApi.TaskExecState initialState) {
+    private OperationStatusRest addTasksToGraph(Long execContextId, List<Long> parentTaskIds, List<TaskApiData.TaskWithContext> taskIds, EnumsApi.TaskExecState initialState) {
         TxUtils.checkTxExists();
 
-        if (execContext==null) {
+        // only that the ExecContext exists - nothing of it is read inside this transaction
+        if (execContextRepository.findIdById(execContextId)==null) {
             return OperationStatusRest.OPERATION_STATUS_OK;
         }
-        ExecContextSyncService.checkWriteLockPresent(execContext.id);
+        ExecContextSyncService.checkWriteLockPresent(execContextId);
         // 041 Phase 21: the whole-ExecContext graph is gone; Tasks join an ExecContext through its segments
         // (ExecContextSegmentTxService), so adding them to a graph by hand has no counterpart
         // 041 Phase 22: the counterpart is the production writer itself - a Task with no parent starts the root line, a
         // Task at a ctx that has a line follows that line's tail (other parents: tails of lines joining it), a Task at a
         // new ctx starts a line forked from its single parent, in the segment of that parent's line
-        segmentTxServiceForTest.addTasks(execContext.id, parentTaskIds, taskIds, initialState, null, null,
+        segmentTxServiceForTest.addTasks(execContextId, parentTaskIds, taskIds, initialState, null, null,
                 ExecContextSegmentTxService.SegmentStart.ENCLOSING);
         return OperationStatusRest.OPERATION_STATUS_OK;
     }

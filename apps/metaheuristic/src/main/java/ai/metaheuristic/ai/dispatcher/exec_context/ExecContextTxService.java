@@ -104,21 +104,6 @@ public class ExecContextTxService {
         execContextCache.save(execContext);
     }
 
-    @Transactional(readOnly = true)
-    public SourceCodeApiData.ExecContextResult getExecContextExtended(Long execContextId) {
-        ExecContextImpl execContext = execContextCache.findById(execContextId, true);
-        if (execContext == null) {
-            return new SourceCodeApiData.ExecContextResult("705.180 execContext wasn't found, execContextId: " + execContextId);
-        }
-        SourceCodeImpl sourceCode = sourceCodeCache.findById(execContext.getSourceCodeId());
-        if (sourceCode == null) {
-            return new SourceCodeApiData.ExecContextResult("705.200 sourceCode wasn't found, sourceCodeId: " + execContext.getSourceCodeId());
-        }
-
-        SourceCodeApiData.ExecContextResult result = new SourceCodeApiData.ExecContextResult(sourceCode, execContext);
-        return result;
-    }
-
     public @Nullable String getCompositeVersions(ExecContextImpl ec) {
         Integer ecV = ec.version;
         // 041 Phase 12: graph, task state and variable state live in the segment and join records
@@ -227,7 +212,8 @@ public class ExecContextTxService {
 
     @Transactional
     public void deleteExecContext(Long execContextId) {
-        ExecContextImpl ec = execContextCache.findById(execContextId, true);
+        // the ExecContext is deleted by this transaction - read in it
+        ExecContextImpl ec = execContextCache.findById(execContextId);
         if (ec==null) {
             return;
         }
@@ -242,20 +228,10 @@ public class ExecContextTxService {
         // tasks and variables will be deleted in another thread launched by Scheduler
     }
 
-    @Transactional(readOnly = true)
-    public SourceCodeApiData.ExecContextForDeletion getExecContextExtendedForDeletion(Long execContextId, UserContext context) {
-        ExecContextImpl execContext = execContextCache.findById(execContextId, true);
-        if (execContext == null) {
-            return new SourceCodeApiData.ExecContextForDeletion("705.260 execContext wasn't found, execContextId: " + execContextId);
-        }
-        ExecContextParams ecpy = execContext.getExecContextParamsYaml();
-        SourceCodeApiData.ExecContextForDeletion result = new SourceCodeApiData.ExecContextForDeletion(execContext.sourceCodeId, execContext.id, ecpy.sourceCodeUid, EnumsApi.ExecContextState.from(execContext.state));
-        return result;
-    }
-
     @Transactional
     public OperationStatusRest deleteExecContextById(Long execContextId, UserContext context) {
-        ExecContextImpl ec = execContextCache.findById(execContextId, true);
+        // the ExecContext is deleted by this transaction - read in it
+        ExecContextImpl ec = execContextCache.findById(execContextId);
         if (ec==null) {
             throw new CommonRollbackException("705.280 ExecContext wasn't found, execContextId: " + execContextId, ERROR);
         }

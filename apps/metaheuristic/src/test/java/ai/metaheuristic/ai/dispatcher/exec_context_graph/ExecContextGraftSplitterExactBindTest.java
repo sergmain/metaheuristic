@@ -146,7 +146,8 @@ public class ExecContextGraftSplitterExactBindTest extends MhSharedItTest {
         Long splitterTaskId = createSplitterTask(ecId);
 
         ExecContextGraftService.InputBinding binding =
-                execContextGraftService.resolveEnclosingDynamicSplitterBinding(ecId, splitterTaskId, CHILD_CTX);
+                execContextGraftService.resolveEnclosingDynamicSplitterBinding(
+                        java.util.Objects.requireNonNull(execContextCache.findById(ecId)).asSimple(), splitterTaskId, CHILD_CTX);
 
         assertNotNull(binding, "the enclosing splitter's per-line output must resolve to a binding");
         assertEquals(OUTPUT_VAR, binding.name());

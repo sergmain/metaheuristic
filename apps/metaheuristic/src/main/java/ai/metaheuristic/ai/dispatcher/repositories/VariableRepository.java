@@ -76,6 +76,11 @@ public interface VariableRepository extends CrudRepository<Variable, Long> {
     @Query(value="select v.id, v.filename from Variable v where v.name=:name and v.taskContextId=:taskContextId and v.execContextId=:execContextId")
     List<Object[]> findAsObject(String name, String taskContextId, Long execContextId);
 
+    // (taskContextId, id, filename) of the Variables named name at the ctxs taskContextIds - one lookup of an input over
+    // the ctxs of a Task's parents' lines (VariableTxService.findVariableInAllInternalContexts)
+    @Query(value="select v.taskContextId, v.id, v.filename from Variable v where v.name=:name and v.execContextId=:execContextId and v.taskContextId in :taskContextIds")
+    List<Object[]> findAsObjectInContexts(String name, Collection<String> taskContextIds, Long execContextId);
+
     @Nullable
     @Query(value="select v from Variable v where v.id=:variableId")
     Variable findByIdAsSimple(Long variableId);

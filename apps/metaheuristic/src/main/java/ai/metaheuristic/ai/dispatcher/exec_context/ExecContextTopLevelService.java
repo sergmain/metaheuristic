@@ -18,6 +18,7 @@ package ai.metaheuristic.ai.dispatcher.exec_context;
 
 import ai.metaheuristic.ai.dispatcher.beans.CacheProcess;
 import ai.metaheuristic.ai.dispatcher.beans.ExecContextImpl;
+import ai.metaheuristic.ai.dispatcher.beans.SourceCodeImpl;
 import ai.metaheuristic.ai.dispatcher.beans.TaskImpl;
 import ai.metaheuristic.ai.dispatcher.data.CacheData;
 import ai.metaheuristic.ai.dispatcher.data.ExecContextData;
@@ -31,6 +32,7 @@ import java.time.Duration;
 import ai.metaheuristic.ai.dispatcher.repositories.CacheProcessRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.ExecContextRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
+import ai.metaheuristic.ai.dispatcher.source_code.SourceCodeCache;
 import ai.metaheuristic.ai.dispatcher.task.TaskCheckCachingService;
 import ai.metaheuristic.ai.dispatcher.task.TaskCheckCachingTxService;
 import ai.metaheuristic.ai.dispatcher.task.TaskSyncService;
@@ -88,6 +90,7 @@ public class ExecContextTopLevelService implements ShutdownInterface {
     private final TaskCheckCachingService taskCheckCachingTopLevelService;
     private final CacheProcessRepository cacheProcessRepository;
     private final TaskCheckCachingTxService taskCheckCachingTxService;
+    private final SourceCodeCache sourceCodeCache;
 
     // the sink of UpdateExecContextStatusEvent, keyed by execContextId: one ExecContext is reconciled by one thread at a time,
     // and a request for an ExecContext that is already waiting in the queue is dropped (checkForDouble)
@@ -201,12 +204,19 @@ public class ExecContextTopLevelService implements ShutdownInterface {
         return ids;
     }
 
+    /**
+     * A read outside any transaction: the ExecContext is read detached, the SourceCode from its repository.
+     */
     public SourceCodeApiData.ExecContextResult getExecContextExtended(Long execContextId) {
-        SourceCodeApiData.ExecContextResult result = execContextTxService.getExecContextExtended(execContextId);
-
-        if (result.isErrorMessages()) {
-            return result;
+        ExecContextImpl execContext = execContextCache.findById(execContextId, true);
+        if (execContext == null) {
+            return new SourceCodeApiData.ExecContextResult("01.210.500 execContext wasn't found, execContextId: " + execContextId);
         }
+        SourceCodeImpl sourceCode = sourceCodeCache.findById(execContext.getSourceCodeId());
+        if (sourceCode == null) {
+            return new SourceCodeApiData.ExecContextResult("01.210.510 sourceCode wasn't found, sourceCodeId: " + execContext.getSourceCodeId());
+        }
+        SourceCodeApiData.ExecContextResult result = new SourceCodeApiData.ExecContextResult(sourceCode, execContext);
 
         if (!result.sourceCode.getId().equals(result.execContext.getSourceCodeId())) {
             ExecContextSyncService.getWithSyncVoid(execContextId,
@@ -215,6 +225,18 @@ public class ExecContextTopLevelService implements ShutdownInterface {
                     "sourceCodeId: " + result.execContext.getSourceCodeId() + ", execContext.sourceCodeId: " + result.execContext.getSourceCodeId());
         }
         return result;
+    }
+
+    /**
+     * A read outside any transaction: the ExecContext is read detached.
+     */
+    public SourceCodeApiData.ExecContextForDeletion getExecContextExtendedForDeletion(Long execContextId, UserContext context) {
+        ExecContextImpl execContext = execContextCache.findById(execContextId, true);
+        if (execContext == null) {
+            return new SourceCodeApiData.ExecContextForDeletion("01.210.520 execContext wasn't found, execContextId: " + execContextId);
+        }
+        ExecContextParams ecpy = execContext.getExecContextParamsYaml();
+        return new SourceCodeApiData.ExecContextForDeletion(execContext.sourceCodeId, execContext.id, ecpy.sourceCodeUid, EnumsApi.ExecContextState.from(execContext.state));
     }
 
     public OperationStatusRest changeExecContextState(String state, Long execContextId, UserContext context) {

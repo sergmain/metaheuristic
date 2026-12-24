@@ -15,6 +15,7 @@
  */
 package ai.metaheuristic.ai;
 
+import ai.metaheuristic.ai.dispatcher.batch.BatchTopLevelService;
 import ai.metaheuristic.ai.dispatcher.batch.BatchTxService;
 import ai.metaheuristic.ai.dispatcher.commons.ArtifactCleanerAtDispatcher;
 import ai.metaheuristic.ai.dispatcher.event.events.FindUnassignedTasksAndRegisterInQueueEvent;
@@ -107,7 +108,7 @@ public class Schedulers {
     @Profile("dispatcher")
     public static class UpdateBatchStatusesSchedulingConfig implements SchedulingConfigurer, ShutdownInterface {
         private final Globals globals;
-        private final BatchTxService batchService;
+        private final BatchTopLevelService batchService;
 
         private volatile boolean shutdown = false;
 

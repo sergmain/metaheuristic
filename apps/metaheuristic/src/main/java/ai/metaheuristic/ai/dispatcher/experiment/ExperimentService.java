@@ -177,7 +177,8 @@ public class ExperimentService {
                 return  new OperationStatusRest(EnumsApi.OperationStatus.ERROR,
                         "284.140 experiment wasn't found, experimentId: " + id);
             }
-            ExecContext ex = execContextCache.findById(experiment.execContextId, true);
+            // the ExecContext is deleted by this transaction - read in it
+            ExecContext ex = execContextCache.findById(experiment.execContextId);
             if (ex != null) {
                 OperationStatusRest operationStatusRest = execContextTxService.deleteExecContextById(experiment.execContextId, context);
                 if (operationStatusRest.isErrorMessages()) {

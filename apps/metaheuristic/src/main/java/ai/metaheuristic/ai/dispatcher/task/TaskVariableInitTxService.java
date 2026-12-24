@@ -63,10 +63,20 @@ public class TaskVariableInitTxService {
     private final GlobalVariableRepository globalVariableRepository;
     private final EventPublisherService eventPublisherService;
     private final TaskTxService taskTxService;
-    private final ExecContextSegmentReadService execContextSegmentReadService;
 
+    /**
+     * The context of this write is prepared before its transaction, by {@link TaskVariableInitService#intiVariables}
+     * (SPRING-TX-RULES sec 1): the Task was checked to be INIT, and its parents' ctxs and its next state were read.
+     * The INIT check is repeated on the Task this transaction updates: the write is INIT -> nextState, and a Task that
+     * left INIT after the caller's read (e.g. SKIPPED by a graft committed in between) must not be overwritten.
+     *
+     * @param allParentTaskContextIds the ctxs the Task's inputs are looked up in; null when the ExecContext has no line -
+     *                                the inputs aren't initialized then
+     * @param nextState               the state the Task's {@code init} moves it to
+     */
     @Transactional(rollbackFor = CommonRollbackException.class)
-    public void intiVariables(InitVariablesEvent event, ExecContextParams execContextParamsYaml) {
+    public void intiVariables(InitVariablesEvent event, ExecContextParams execContextParamsYaml,
+                              @Nullable List<String> allParentTaskContextIds, EnumsApi.TaskExecState nextState) {
         TaskImpl task = taskRepository.findById(event.taskId).orElse(null);
         if (task==null) {
             throw new CommonRollbackException();
@@ -74,17 +84,11 @@ public class TaskVariableInitTxService {
         if (task.execState!=EnumsApi.TaskExecState.INIT.value) {
             throw new CommonRollbackException();
         }
-        final TaskParamsYaml paramsYaml = task.getTaskParamsYaml();
-        if (paramsYaml.task.init==null) {
-            throw new CommonRollbackException();
-        }
-
-        List<String> allParentTaskContextIds = getAllParentTaskContextIds(task, paramsYaml.task.init.parentTaskIds, paramsYaml.task.taskContextId);
         if (allParentTaskContextIds!=null) {
             prepareVariables(execContextParamsYaml, task, allParentTaskContextIds);
         }
-        task.execState = paramsYaml.task.init.nextState.value;
-        taskExecStateService.updateTaskExecStates(task, paramsYaml.task.init.nextState, false);
+        task.execState = nextState.value;
+        taskExecStateService.updateTaskExecStates(task, nextState, false);
         taskTxService.save(task);
 
         eventPublisherService.publishUpdateTaskExecStatesInGraphTxEvent(new UpdateTaskExecStatesInExecContextTxEvent(task.execContextId, List.of(task.id)));
@@ -160,28 +164,4 @@ public class TaskVariableInitTxService {
         return iv;
     }
 
-    @Nullable
-    private List<String> getAllParentTaskContextIds(TaskImpl task, List<Long> parentTaskIds, String taskContextId) {
-        // 041 Phase 10: the ancestors come from the segments - every line of the ExecContext (a paged read), as the whole
-        // graph did: a join's ancestors span every line resolving into it. O(N) per initialization, as the graph walk was.
-        // 076-ANALYSIS-SEGMENT-READS § 4.2: computed by ExecContextSegmentReadService.parentLineCtxs. Was:
-        // final ExecContextSegmentReadService.Snapshot snapshot = segmentReadService.snapshot(task.execContextId);
-        // if (snapshot.lines().isEmpty()) { log.error("01.179.200 ..."); return null; }
-        // final SegmentStates.Adjacency adj = SegmentStates.Adjacency.of(snapshot.lines());
-        // for every parent: its line's ctx ("179.240" when no line holds it) and the ctx of every ancestor's line
-        final ExecContextSegmentReadService.ParentLineCtxs scope =
-                execContextSegmentReadService.parentLineCtxs(task.execContextId, task.id, taskContextId, parentTaskIds);
-        if (scope==null) {
-            log.error("01.179.200 no segment for ExecContext #{}", task.execContextId);
-            return null;
-        }
-        if (scope.missingParent()!=null) {
-            throw new RuntimeException("179.240 vertex wasn't found for task #" + task.id);
-        }
-        Set<String> set = new HashSet<>(scope.ctxs());
-        set.add(taskContextId);
-
-        List<String> list = ContextUtils.sortSetAsTaskContextId(set);
-        return list;
-    }
 }

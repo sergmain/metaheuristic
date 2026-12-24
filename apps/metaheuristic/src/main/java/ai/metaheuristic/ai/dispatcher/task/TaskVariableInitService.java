@@ -17,13 +17,17 @@
 package ai.metaheuristic.ai.dispatcher.task;
 
 import ai.metaheuristic.ai.dispatcher.beans.ExecContextImpl;
+import ai.metaheuristic.ai.dispatcher.beans.TaskImpl;
 import ai.metaheuristic.ai.dispatcher.event.events.InitVariablesEvent;
 import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextCache;
+import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentReadService;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
 import ai.metaheuristic.ai.exceptions.TaskCreationException;
 import ai.metaheuristic.ai.exceptions.VariableImmutabilityException;
 import ai.metaheuristic.commons.exceptions.CommonRollbackException;
 import ai.metaheuristic.commons.S;
+import ai.metaheuristic.commons.utils.ContextUtils;
+import ai.metaheuristic.commons.yaml.task.TaskParamsYaml;
 import ai.metaheuristic.commons.utils.threads.MultiTenantedQueue;
 import ai.metaheuristic.api.EnumsApi;
 import jakarta.annotation.PreDestroy;
@@ -36,6 +40,10 @@ import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.Semaphore;
 
 /**
  * @author Sergio Lissner
@@ -52,9 +60,17 @@ public class TaskVariableInitService {
     private final TaskFinishingTxService taskFinishingTxService;
     private final TaskRepository taskRepository;
     private final ExecContextCache execContextCache;
+    private final ExecContextSegmentReadService execContextSegmentReadService;
 
     private final MultiTenantedQueue<Long, InitVariablesEvent> threadedPool =
             new MultiTenantedQueue<>(10, Duration.ZERO, true, "InitVariablesEvent-", this::intiVariables);
+
+    // 75 is 75% of the size of the db connection pool. That pool size is configured in Hikari in application.properties
+    // (spring.datasource.hikari.maximum-pool-size). An initialization holds a connection for its reads and for its
+    // transaction, and threadedPool runs a thread per Task with no cap of its own - a wide ExecContext took the whole
+    // pool (ExecContext 16404)
+    private static final int MAX_PARALLEL_INITS = 75;
+    private final Semaphore parallelInits = new Semaphore(MAX_PARALLEL_INITS, true);
 
     @PreDestroy
     public void onDestroy() {
@@ -72,15 +88,36 @@ public class TaskVariableInitService {
     }
 
     public void intiVariables(InitVariablesEvent event) {
+        // the permit is taken before the lock of the Task: a worker waiting for a permit holds no lock
+        parallelInits.acquireUninterruptibly();
+        try {
+            intiVariablesWithinCap(event);
+        } finally {
+            parallelInits.release();
+        }
+    }
+
+    private void intiVariablesWithinCap(InitVariablesEvent event) {
         try {
             TaskSyncService.getWithSyncVoid(event.taskId, () -> {
-                // ExecContext is resolved OUTSIDE the @Transactional boundary; the tx-service
-                // receives only the already-resolved execContextGraphId and ExecContextParamsYaml.
+                // the context of the write is read here, before its transaction (SPRING-TX-RULES sec 1): the ExecContext's
+                // params, the Task's state, the ctxs of its parents' lines and its next state. The Task's lock doesn't keep
+                // the Task as read here: a writer can take that lock inside its own transaction and release it before its
+                // commit (ExecContextGraftTxService.markLineSkippedTx) - the transaction checks the state again
                 final ExecContextImpl ec = execContextCache.findById(event.execContextId, true);
                 if (ec==null) {
                     return;
                 }
-                taskVariableInitTxService.intiVariables(event, ec.getExecContextParamsYaml());
+                final TaskImpl task = taskRepository.findByIdReadOnly(event.taskId);
+                if (task==null || task.execState!=EnumsApi.TaskExecState.INIT.value) {
+                    return;
+                }
+                final TaskParamsYaml paramsYaml = task.getTaskParamsYaml();
+                if (paramsYaml.task.init==null) {
+                    return;
+                }
+                final List<String> allParentTaskContextIds = getAllParentTaskContextIds(task, paramsYaml.task.init.parentTaskIds, paramsYaml.task.taskContextId);
+                taskVariableInitTxService.intiVariables(event, ec.getExecContextParamsYaml(), allParentTaskContextIds, paramsYaml.task.init.nextState);
             });
         } catch (CommonRollbackException e) {
             //
@@ -102,6 +139,28 @@ public class TaskVariableInitService {
                 log.error("179.330 Failed to set task #{} to ERROR_WITH_RECOVERY state after input-variable init error", event.taskId, th);
             }
         }
+    }
+
+    @Nullable
+    private List<String> getAllParentTaskContextIds(TaskImpl task, List<Long> parentTaskIds, String taskContextId) {
+        // 041 Phase 10: the ancestors come from the segments - every line of the ExecContext (a paged read), as the whole
+        // graph did: a join's ancestors span every line resolving into it. O(N) per initialization, as the graph walk was.
+        // 076-ANALYSIS-SEGMENT-READS § 4.2: computed by ExecContextSegmentReadService.parentLineCtxs.
+        // for every parent: its line's ctx ("179.240" when no line holds it) and the ctx of every ancestor's line
+        final ExecContextSegmentReadService.ParentLineCtxs scope =
+                execContextSegmentReadService.parentLineCtxs(task.execContextId, task.id, taskContextId, parentTaskIds);
+        if (scope==null) {
+            log.error("01.179.200 no segment for ExecContext #{}", task.execContextId);
+            return null;
+        }
+        if (scope.missingParent()!=null) {
+            throw new RuntimeException("179.240 vertex wasn't found for task #" + task.id);
+        }
+        Set<String> set = new HashSet<>(scope.ctxs());
+        set.add(taskContextId);
+
+        List<String> list = ContextUtils.sortSetAsTaskContextId(set);
+        return list;
     }
 
     @Nullable

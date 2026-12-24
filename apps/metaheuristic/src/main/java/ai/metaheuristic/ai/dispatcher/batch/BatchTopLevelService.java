@@ -115,6 +115,29 @@ public class BatchTopLevelService {
     public static final Function<ZipEntry, ZipUtils.ValidationResult> VALIDATE_ZIP_FUNCTION = BatchTopLevelService::isZipEntityNameOk;
     public static final Function<ZipEntry, ZipUtils.ValidationResult> VALIDATE_ZIP_ENTRY_SIZE_FUNCTION = BatchTopLevelService::isZipEntitySizeOk;
 
+    /**
+     * The unfinished Batches whose ExecContext has finished become Finished. The ExecContexts' states are the context of
+     * that write, so they are read here, before its transaction (SPRING-TX-RULES sec 1). A Batch that is gone is passed
+     * on too - the transaction reports it.
+     */
+    public void updateBatchStatuses() {
+        final List<Long> batchIds = new ArrayList<>();
+        for (Long batchId : batchRepository.findAllUnfinishedAsId()) {
+            final Long execContextId = batchRepository.getExecContextId(batchId);
+            if (execContextId==null) {
+                batchIds.add(batchId);
+                continue;
+            }
+            final ExecContextImpl ec = execContextCache.findById(execContextId, true);
+            if (ec!=null && EnumsApi.ExecContextState.isFinishedState(ec.state)) {
+                batchIds.add(batchId);
+            }
+        }
+        if (!batchIds.isEmpty()) {
+            batchTxService.updateBatchStatuses(batchIds);
+        }
+    }
+
     public void deleteOrphanOrObsoletedBatches(Set<Long> batchIds) {
         for (Long batchId : batchIds) {
             try {
@@ -443,7 +466,10 @@ public class BatchTopLevelService {
     @Nullable
     public CleanerInfo getBatchOriginFile(Long batchId) {
         try {
-            return batchTxService.getBatchOriginFile(batchId);
+            // the ExecContext is the context of the read - read before its transaction (SPRING-TX-RULES sec 1)
+            final Long execContextId = batchRepository.getExecContextId(batchId);
+            final ExecContextImpl execContext = execContextId==null ? null : execContextCache.findById(execContextId, true);
+            return batchTxService.getBatchOriginFile(batchId, execContext==null ? null : execContext.getExecContextParamsYaml());
         } catch (Throwable th) {
             String es = S.f("981.420 Error while getting an original file for batch #%d, error: %s", batchId, th.getMessage());
             log.error(es, th);

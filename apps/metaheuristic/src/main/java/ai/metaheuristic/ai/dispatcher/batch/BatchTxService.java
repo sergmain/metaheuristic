@@ -73,6 +73,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Collection;
 import java.util.List;
 import java.util.function.BiFunction;
 
@@ -130,20 +131,17 @@ public class BatchTxService implements ShutdownInterface {
                 "companyId", b.companyId)));
     }
 
+    /**
+     * @param batchIds the unfinished Batches whose ExecContext has finished - the ExecContexts' states are the context of
+     *                 this write, read before its transaction ({@link BatchTopLevelService#updateBatchStatuses()},
+     *                 SPRING-TX-RULES sec 1)
+     */
     @Transactional
-    public void updateBatchStatuses() {
-        List<Long> batchIds = batchRepository.findAllUnfinishedAsId();
+    public void updateBatchStatuses(Collection<Long> batchIds) {
         for (Long batchId : batchIds) {
             Batch b = batchCache.findById(batchId);
             if (b==null) {
                 log.warn("990.050 batch wasn't found {}", batchId);
-                continue;
-            }
-            ExecContextImpl ec = execContextCache.findById(b.execContextId, true);
-            if (ec==null) {
-                continue;
-            }
-            if (!EnumsApi.ExecContextState.isFinishedState(ec.state)) {
                 continue;
             }
             if (b.execState != Enums.BatchExecState.Processing.code && b.execState != Enums.BatchExecState.Finished.code) {
@@ -317,22 +315,26 @@ public class BatchTxService implements ShutdownInterface {
         }
     }
 
+    /**
+     * @param execContextParams the params of the Batch's ExecContext, read before this transaction
+     *                          ({@link BatchTopLevelService#getBatchOriginFile}, SPRING-TX-RULES sec 1); null when the
+     *                          ExecContext doesn't exist
+     */
     @Transactional(readOnly = true)
-    public CleanerInfo getBatchOriginFile(Long batchId) {
+    public CleanerInfo getBatchOriginFile(Long batchId, @Nullable ExecContextParams execContextParams) {
         final Batch batch = batchCache.findById(batchId);
         if (batch == null) {
             final String es = "981.440 Batch wasn't found, batchId: " + batchId;
             log.warn(es);
             return new CleanerInfo();
         }
-        ExecContextImpl execContext = execContextCache.findById(batch.execContextId, true);
-        if (execContext==null) {
+        if (execContextParams==null) {
             return new CleanerInfo();
         }
 
         return getVariable(batch, null, true,
                 BatchTxService::selectVariable,
-                (execContextId, _) -> batchHelperService.findUploadedFilenameForBatchId(execContextId, execContext.getExecContextParamsYaml(), "origin-file.zip"));
+                (execContextId, _) -> batchHelperService.findUploadedFilenameForBatchId(execContextId, execContextParams, "origin-file.zip"));
     }
 
     @Nullable

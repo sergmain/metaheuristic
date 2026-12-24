@@ -70,7 +70,7 @@ public class BatchSignalPublishingTest extends PreparingSourceCode {
         return new SourceCodeUriAndLang("/source_code/yaml/default-source-code-for-batch-testing.yaml", EnumsApi.SourceCodeLang.yaml, null);
     }
 
-    @Autowired BatchTxService batchTxService;
+    @Autowired BatchTopLevelService batchTopLevelService;
     @Autowired SignalBus signalBus;
     @Autowired TxSupportForTestingService txSupport;
 
@@ -97,7 +97,7 @@ public class BatchSignalPublishingTest extends PreparingSourceCode {
             getAccount().id, companyId)).id;
 
         // act
-        batchTxService.updateBatchStatuses();
+        batchTopLevelService.updateBatchStatuses();
 
         // assert
         await().atMost(Duration.ofSeconds(2)).untilAsserted(() -> {

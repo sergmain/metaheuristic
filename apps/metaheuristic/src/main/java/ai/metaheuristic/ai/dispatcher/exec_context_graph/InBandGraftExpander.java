@@ -16,6 +16,7 @@
 
 package ai.metaheuristic.ai.dispatcher.exec_context_graph;
 
+import ai.metaheuristic.api.data.exec_context.ExecContextApiData;
 import ai.metaheuristic.api.data.exec_context.ExecContextParams;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -42,7 +43,7 @@ public class InBandGraftExpander implements GraftExpander {
     private final ExecContextGraftService execContextGraftService;
 
     @Override
-    public List<Long> expand(Long execContextId, ExecContextParams.Process graftNode, Long targetTaskId, String currTaskContextId) {
+    public List<Long> expand(ExecContextApiData.SimpleExecContext sec, ExecContextParams.Process graftNode, Long targetTaskId, String currTaskContextId) {
         final ExecContextParams.Graft graft = graftNode.graft;
         if (graft == null) {
             throw new IllegalStateException("832.020 expand() called on a non-graft process " + graftNode.processCode);
@@ -51,12 +52,12 @@ public class InBandGraftExpander implements GraftExpander {
         // map onto the group's declared formals, value read at the target ctx). Enables a rebind such as
         // the per-level depth counter (enclosing nextDepth -> child formal depth).
         final List<ExecContextGraftService.InputBinding> inputs =
-                new ArrayList<>(execContextGraftService.resolveInBandInputBindings(execContextId, currTaskContextId, graft));
+                new ArrayList<>(execContextGraftService.resolveInBandInputBindings(sec, currTaskContextId, graft));
         // when the enclosing target is a dynamic batch-line-splitter, carry its per-line output variable
         // into the isolated grafted line ctx (v1 parity) so a head consuming it by name (e.g. reqJson)
         // resolves it instead of failing with 179.120
         final ExecContextGraftService.InputBinding enclosingSplitterBinding =
-                execContextGraftService.resolveEnclosingDynamicSplitterBinding(execContextId, targetTaskId, currTaskContextId);
+                execContextGraftService.resolveEnclosingDynamicSplitterBinding(sec, targetTaskId, currTaskContextId);
         if (enclosingSplitterBinding != null && inputs.stream().noneMatch(b -> b.name().equals(enclosingSplitterBinding.name()))) {
             inputs.add(enclosingSplitterBinding);
         }
@@ -65,10 +66,10 @@ public class InBandGraftExpander implements GraftExpander {
             // run-now: a live line - if it could not terminate at graft time, its unwired tail(s) rejoin
             // the enclosing block's downstream via the caller's lastIds.
             case "run-now" -> execContextGraftService.attachGroupInBandRunNow(
-                    execContextId, targetTaskId, graft.groupName, inputs).unwiredTails();
+                    sec, targetTaskId, graft.groupName, inputs).unwiredTails();
             // place-now: a SKIPPED (dormant, objection-reopenable) line - it does NOT rejoin the flow.
             case "place-now" -> {
-                execContextGraftService.attachGroupInBandPlaceNow(execContextId, targetTaskId, graft.groupName, inputs);
+                execContextGraftService.attachGroupInBandPlaceNow(sec, targetTaskId, graft.groupName, inputs);
                 yield List.of();
             }
             default -> throw new IllegalStateException(

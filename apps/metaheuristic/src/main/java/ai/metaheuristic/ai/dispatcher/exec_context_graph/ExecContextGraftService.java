@@ -86,7 +86,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * the ExecContext lock; its reset takes its own locks. In band, the caller's locks and transaction are joined as before
  * and the line keeps today's sequential number ({@link ExecContextSegmentLineCtxService#nextSequentialLineCtx}).
  *
- * Error code prefix: {@code 830.}
+ * Error code prefix: {@code 01.830.}
  *
  * @author Sergio Lissner
  */
@@ -300,20 +300,27 @@ public class ExecContextGraftService {
     }
 
     /**
-     * Resolve the body to graft and compute the fresh isolated line ctx - the lock-free, tx-free
-     * setup shared by {@link #attachGroup} and the in-band dispatcher path. Reads only (findById /
-     * findByIdReadOnly), so it is valid both tx-free (public attachGroup) and inside a tx (in-band).
+     * The out-of-band setup ({@link #attachGroup}): no transaction is open, so the ExecContext is read here, detached, and
+     * the setup goes on as {@link #graftSetup(ExecContextApiData.SimpleExecContext, Long, GroupRef)}.
      */
     public GraftSetup graftSetup(Long execContextId, Long targetTaskId, GroupRef groupRef) {
         ExecContextImpl ec = execContextCache.findById(execContextId, true);
         if (ec == null) {
             throw new IllegalStateException("830.040 ExecContext #" + execContextId + " not found");
         }
-        ExecContextApiData.SimpleExecContext sec = ec.asSimple();
+        return graftSetup(ec.asSimple(), targetTaskId, groupRef);
+    }
 
+    /**
+     * Resolve the body to graft and compute the fresh isolated line ctx - the lock-free setup shared by
+     * {@link #attachGroup} and the in-band dispatcher path. The ExecContext is the caller's {@code sec}, read before any
+     * transaction (SPRING-TX-RULES sec 1); the target Task is read here (findByIdReadOnly joins an open transaction), as
+     * the in-band caller may have created it in its own transaction.
+     */
+    public GraftSetup graftSetup(ExecContextApiData.SimpleExecContext sec, Long targetTaskId, GroupRef groupRef) {
         TaskImpl targetTask = taskRepository.findByIdReadOnly(targetTaskId);
         if (targetTask == null) {
-            throw new IllegalStateException("830.060 target task #" + targetTaskId + " not found in execContext #" + execContextId);
+            throw new IllegalStateException("01.830.060 target task #" + targetTaskId + " not found in execContext #" + sec.execContextId);
         }
         TaskParamsYaml targetTpy = targetTask.getTaskParamsYaml();
 
@@ -355,9 +362,9 @@ public class ExecContextGraftService {
         // caller allocates it from the segments: in band sequentially, out of band by decision 10.
 
         // 041 Phase 21: the three lock keys are the ExecContext id (the whole-ExecContext records are gone)
-        final Long graphId = ec.id;
-        final Long taskStateId = ec.id;
-        final Long varStateId = ec.id;
+        final Long graphId = sec.execContextId;
+        final Long taskStateId = sec.execContextId;
+        final Long varStateId = sec.execContextId;
         return new GraftSetup(sec, ecd, rootProcessCode, graphId, taskStateId, varStateId, base);
     }
 
@@ -379,18 +386,17 @@ public class ExecContextGraftService {
      * write-once at the fresh line ctx by {@code createGroupTasksTx}, so the grafted body resolves its formal
      * inputs by name - INCLUDING a rebind (formal name != enclosing name), which is what a per-level depth
      * counter needs (bind {@code nextDepth} onto the child's {@code depth}).
+     * The group comes from the caller's {@code sec}, read before its transaction (SPRING-TX-RULES sec 1); the bound
+     * values are read inside it - an enclosing splitter's per-line value can be written by that transaction.
      */
     public List<InputBinding> resolveInBandInputBindings(
-            Long execContextId, String resolutionTaskContextId, ExecContextParams.Graft graft) {
+            ExecContextApiData.SimpleExecContext sec, String resolutionTaskContextId, ExecContextParams.Graft graft) {
         if (graft.inputBindings.isEmpty()) {
             return List.of();
         }
-        ExecContextImpl ec = execContextCache.findById(execContextId);
-        if (ec == null) {
-            throw new IllegalStateException("01.830.300 execContext #" + execContextId + " not found");
-        }
+        final Long execContextId = sec.execContextId;
         ExecContextParams.Group group = null;
-        for (ExecContextParams.Group g : ec.getExecContextParamsYaml().groups) {
+        for (ExecContextParams.Group g : sec.paramsYaml.groups) {
             if (graft.groupName.equals(g.name)) {
                 group = g;
                 break;
@@ -427,20 +433,17 @@ public class ExecContextGraftService {
      * v1 binding that direct sub-process expansion did implicitly: read the splitter's per-line output at
      * {@code currTaskContextId} and carry it as a write-once {@link InputBinding} into the grafted line ctx.
      * Returns null when the target is not a dynamic splitter (no {@code output-variable} meta) or the
-     * per-line variable is not (yet) resolvable.
+     * per-line variable is not (yet) resolvable. The process comes from the caller's {@code sec}, read before its
+     * transaction (SPRING-TX-RULES sec 1).
      */
     @Nullable
-    public InputBinding resolveEnclosingDynamicSplitterBinding(Long execContextId, Long targetTaskId, String currTaskContextId) {
+    public InputBinding resolveEnclosingDynamicSplitterBinding(ExecContextApiData.SimpleExecContext sec, Long targetTaskId, String currTaskContextId) {
         TaskImpl targetTask = taskRepository.findByIdReadOnly(targetTaskId);
         if (targetTask == null) {
             return null;
         }
         final String targetProcessCode = targetTask.getTaskParamsYaml().task.processCode;
-        ExecContextImpl ec = execContextCache.findById(execContextId);
-        if (ec == null) {
-            return null;
-        }
-        ExecContextParams.Process p = ec.getExecContextParamsYaml().findProcess(targetProcessCode);
+        ExecContextParams.Process p = sec.paramsYaml.findProcess(targetProcessCode);
         if (p == null) {
             return null;
         }
@@ -454,7 +457,7 @@ public class ExecContextGraftService {
         // ancestry walk from the per-line ctx could return a same-named ANCESTOR (its per-line row is written in
         // the same tx and is not yet in the async ExecContextVariableState), masking the exact per-line value -
         // which made every grafted rung store the same content.
-        Variable v = variableTxService.findVariableByExactTaskContextId(outputVar, currTaskContextId, execContextId);
+        Variable v = variableTxService.findVariableByExactTaskContextId(outputVar, currTaskContextId, sec.execContextId);
         if (v == null) {
             return null;
         }
@@ -462,12 +465,12 @@ public class ExecContextGraftService {
         return new InputBinding(outputVar, value);
     }
 
-    public GraftResult attachGroupInBandPlaceNow(Long execContextId, Long targetTaskId, String groupName,
+    public GraftResult attachGroupInBandPlaceNow(ExecContextApiData.SimpleExecContext sec, Long targetTaskId, String groupName,
                                                  List<InputBinding> inputBindings) {
         TxUtils.checkTxExists();
-        GraftSetup s = graftSetup(execContextId, targetTaskId, new GroupRef(groupName));
+        GraftSetup s = graftSetup(sec, targetTaskId, new GroupRef(groupName));
         // 041 Phase 8: today's sequential sibling number, from the segments (decision 10 is out-of-band only)
-        final String lineCtxId = lineCtxService.nextSequentialLineCtx(execContextId, s.lineBaseCtxId());
+        final String lineCtxId = lineCtxService.nextSequentialLineCtx(sec.execContextId, s.lineBaseCtxId());
         Long head = graftTxService.createGroupTasksTx(
                 s.sec(), s.ecd(), targetTaskId, lineCtxId, s.rootProcessCode(), inputBindings, new ArrayList<>());
         graftTxService.markLineSkippedTx(s.sec(), head, lineCtxId);
@@ -486,12 +489,12 @@ public class ExecContextGraftService {
      * 041 Phase 8: {@link GraftResult#unwiredTails()} holds EVERY tail of the line - the caller registers them with the
      * derived join together with its block's own tails, once the block is complete.
      */
-    public GraftResult attachGroupInBandRunNow(Long execContextId, Long targetTaskId, String groupName,
+    public GraftResult attachGroupInBandRunNow(ExecContextApiData.SimpleExecContext sec, Long targetTaskId, String groupName,
                                                List<InputBinding> inputBindings) {
         TxUtils.checkTxExists();
-        GraftSetup s = graftSetup(execContextId, targetTaskId, new GroupRef(groupName));
+        GraftSetup s = graftSetup(sec, targetTaskId, new GroupRef(groupName));
         // 041 Phase 8: today's sequential sibling number, from the segments (decision 10 is out-of-band only)
-        final String lineCtxId = lineCtxService.nextSequentialLineCtx(execContextId, s.lineBaseCtxId());
+        final String lineCtxId = lineCtxService.nextSequentialLineCtx(sec.execContextId, s.lineBaseCtxId());
         List<Long> unwiredTails = new ArrayList<>();
         Long head = graftTxService.createGroupTasksTx(
                 s.sec(), s.ecd(), targetTaskId, lineCtxId, s.rootProcessCode(), inputBindings, unwiredTails);

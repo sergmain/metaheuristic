@@ -26,6 +26,7 @@ import ai.metaheuristic.ai.dispatcher.repositories.ExecContextRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepositoryForTest;
 import ai.metaheuristic.ai.dispatcher.task.TaskFinishingTxService;
 import ai.metaheuristic.ai.dispatcher.task.TaskSyncService;
+import ai.metaheuristic.ai.dispatcher.task.TaskVariableInitService;
 import ai.metaheuristic.ai.dispatcher.task.TaskVariableInitTxService;
 import ai.metaheuristic.ai.dispatcher.test.tx.TxSupportForTestingService;
 import ai.metaheuristic.ai.dispatcher.variable.VariableService;
@@ -52,7 +53,7 @@ public abstract class TestBaseEvaluation extends PreparingSourceCode {
     @Autowired public ExecContextTaskStateService execContextTaskStateTopLevelService;
     @Autowired public ExecContextRepository execContextRepository;
     @Autowired public PreparingSourceCodeService preparingSourceCodeService;
-    @Autowired public TaskVariableInitTxService taskVariableInitTxService;
+    @Autowired public TaskVariableInitService taskVariableInitService;
     @Autowired public ExecContextTaskStateService execContextTaskStateService;
     @Autowired public TaskFinishingTxService taskFinishingTxService;
     @Autowired public VariableService variableService;
@@ -84,18 +85,16 @@ public abstract class TestBaseEvaluation extends PreparingSourceCode {
         // (TaskVariableInitService.handleEvent) on InitVariablesEvent which
         // transitions an INIT task to NONE via the same intiVariables call we
         // make below. By the time the test thread arrives the task is usually
-        // already in NONE state, so taskVariableInitTxService.intiVariables
-        // throws CommonRollbackException — that's expected, not a failure: the
-        // variables were initialized for us. Treat "successfully initialized"
-        // and "already initialized (CommonRollbackException)" as equivalent
-        // success outcomes and pick the first such task as the active one.
+        // already in NONE state, so taskVariableInitService.intiVariables
+        // does nothing - that's expected, not a failure: the variables were
+        // initialized for us. Treat "successfully initialized" and "already
+        // initialized" as equivalent success outcomes and pick the first such
+        // task as the active one.
         List<Long> taskIds = getUnfinishedTaskVertices(getExecContextForTest());
-        final var ecForTest = getExecContextForTest();
         Long forUpdating = null;
         for (Long taskId : taskIds) {
             try {
-                TaskSyncService.getWithSyncVoid(taskId,
-                    ()-> taskVariableInitTxService.intiVariables(new InitVariablesEvent(getExecContextForTest().id, taskId), ecForTest.getExecContextParamsYaml()));
+                taskVariableInitService.intiVariables(new InitVariablesEvent(getExecContextForTest().id, taskId));
                 forUpdating = taskId;
                 break;
             } catch (CommonRollbackException e) {
