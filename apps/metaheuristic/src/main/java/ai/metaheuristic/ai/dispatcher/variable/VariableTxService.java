@@ -161,6 +161,10 @@ public class VariableTxService {
         TxUtils.checkTxExists();
 
         Variable data = getVariableNotNull(variableId);
+        // plan 078 Phase 2, defect 8: a Variable is immutable - as update() refuses one holding a value (171.100)
+        if (data.inited) {
+            throw new IllegalStateException("171.170 Variable can't be mutated, Variable: " + data);
+        }
 
         data.filename = filename;
         data.setUploadTs(new Timestamp(System.currentTimeMillis()));
@@ -865,7 +869,9 @@ public class VariableTxService {
                     Variable sv = variableRepository.findByNameAndTaskContextIdAndExecContextId(name, contextId, execContextId);
                     return sv != null ? sv.id : null;
                 },
-                (name, contextId) -> createUninitialized(name, execContextId, contextId).id
+                (name, contextId) -> createUninitialized(name, execContextId, contextId).id,
+                // plan 078 Phase 2, defect 8: a Variable holding a value was created before the Task - an input
+                id -> variableRepository.findById(id).map(v -> v.inited).orElse(false)
         );
         task.updatedOn = System.currentTimeMillis();
         task.updateParams(taskParamsYaml);

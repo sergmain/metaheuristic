@@ -67,6 +67,8 @@ public class FinishFunction implements InternalFunction {
 
         try {
             variableTopLevelService.checkFinalOutputVariables(taskParamsYaml, simpleExecContext.execContextId);
+            // plan 078 Phase 0, defect 5: a child ExecContext ends ERROR when it didn't set every output it declares
+            variableTopLevelService.checkDeclaredOutputsOfChild(simpleExecContext.execContextId);
 
             log.info(S.f("054.010 change state of task #%s with internal function %s to 'OK'", taskId, CommonConsts.MH_FINISH_FUNCTION));
             ExecContextSyncService.getWithSyncVoid(simpleExecContext.execContextId,

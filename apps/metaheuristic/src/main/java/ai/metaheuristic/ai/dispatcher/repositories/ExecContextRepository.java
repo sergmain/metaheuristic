@@ -99,9 +99,11 @@ public interface ExecContextRepository extends CrudRepository<ExecContextImpl, L
 
     /**
      * One row per ExecContext in one of execStates: its sourceCodeId followed by the columns of
-     * ExecContextsListItem - sourceCodeId, id, createdOn, valid, completedOn, state - and rootExecContextId, null for a top
-     * ExecContext. Newest first.
-     * Rows are turned into ExecContextsListItem by SourceCodeUtils.groupListItemsBySourceCodeId()
+     * ExecContextsListItem - sourceCodeId, id, createdOn, valid, completedOn, state - and its rootExecContextId, null for
+     * a root. Newest first.
+     * Rows are turned into ExecContextsListItem by SourceCodeUtils.groupListItemsBySourceCodeId(), the parents of the
+     * ExecContexts which have one are found by SourceCodeUtils.rootIdsOf() and parentsOf(). Which of them hold a place of
+     * a SourceCode is decided by ScheduleUtils.activeExecContextIds()
      */
     @Query(value="select e.sourceCodeId, e.id, e.createdOn, e.valid, e.completedOn, e.state, e.rootExecContextId from ExecContextImpl e " +
             "where e.state in :execStates order by e.createdOn desc")

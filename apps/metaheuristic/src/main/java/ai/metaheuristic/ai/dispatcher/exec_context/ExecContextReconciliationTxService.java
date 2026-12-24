@@ -78,6 +78,13 @@ public class ExecContextReconciliationTxService {
                     log.error("305.200 task is null");
                     return;
                 }
+                // plan 078 Phase 0, defect 6: the status was computed while the Task was IN_PROGRESS; a Task that has ended
+                // since then - an error finish sets resultReceived and completed too - keeps the state it ended with
+                if (task.execState != EnumsApi.TaskExecState.IN_PROGRESS.value) {
+                    log.info("01.305.210 Task #{} isn't IN_PROGRESS any more ({}), the reconciliation leaves it as it is",
+                            task.id, EnumsApi.TaskExecState.from(task.execState));
+                    return;
+                }
                 taskExecStateService.updateTaskExecStates(task, EnumsApi.TaskExecState.OK, false);
                 taskTxService.save(task);
             });

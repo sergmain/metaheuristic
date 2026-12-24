@@ -19,15 +19,18 @@ package ai.metaheuristic.ai.dispatcher.source_code;
 import ai.metaheuristic.ai.dispatcher.data.SourceCodeData;
 import ai.metaheuristic.api.EnumsApi;
 import ai.metaheuristic.api.data.exec_context.ExecContextsListItem;
+import ai.metaheuristic.api.dispatcher.ExecContext;
 import ai.metaheuristic.api.dispatcher.SourceCode;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
 
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
@@ -145,8 +148,9 @@ public class SourceCodeUtils {
 
     /**
      * Group the rows of ExecContextRepository.findAllListItemsWithSourceCodeIdByExecStates() by SourceCode.
-     * A row is {sourceCodeId, id, createdOn, valid, completedOn, state}. The order of the rows is kept inside each group,
-     * a row without sourceCodeId is skipped.
+     * A row is {sourceCodeId, id, createdOn, valid, completedOn, state, rootExecContextId}; rootExecContextId isn't part
+     * of an ExecContextsListItem, see rootIdsOf(). The order of the rows is kept inside each group, a row without
+     * sourceCodeId is skipped.
      */
     public static Map<Long, List<ExecContextsListItem>> groupListItemsBySourceCodeId(List<Object[]> rows) {
         return rows.stream()
@@ -186,6 +190,60 @@ public class SourceCodeUtils {
                 })
                 .filter(Objects::nonNull)
                 .collect(Collectors.toList());
+    }
+
+    /**
+     * rootExecContextId of each listed ExecContext which has one, keyed by its id, in the order of rows.
+     *
+     * @param rows rows of ExecContextRepository.findAllListItemsWithSourceCodeIdByExecStates() - the 7th column is
+     *             rootExecContextId, null for a root; a row without it counts as a root's
+     * @param listed what the page lists, as pairSourceCodesWithExecContexts() returns it - a row of an ExecContext which
+     *               isn't listed (another company's, an archived SourceCode's) is skipped
+     */
+    public static Map<Long, Long> rootIdsOf(List<Object[]> rows, List<SourceCodeData.SourceCodeWithExecContexts> listed) {
+        final Set<Long> listedIds = listed.stream().flatMap(o -> o.execContexts.stream()).map(o -> o.id).collect(Collectors.toSet());
+        return rows.stream()
+                .filter(row -> row.length > 6 && row[6]!=null)
+                .filter(row -> listedIds.contains(((Number) row[1]).longValue()))
+                .collect(Collectors.toMap(
+                        row -> ((Number) row[1]).longValue(),
+                        row -> ((Number) row[6]).longValue(),
+                        (first, second) -> first,
+                        LinkedHashMap::new));
+    }
+
+    /**
+     * The parents of the listed ExecContexts which have one, keyed by the listed ExecContext's id; a root isn't a key.
+     *
+     * @param rootIds rootExecContextId of each listed ExecContext which has one, keyed by its id - see rootIdsOf()
+     * @param graphParentOf the parent which an ExecContext's params name (execContextGraph.parentExecContextId), null
+     *                      when they name none - the root is the parent then
+     * @param execContextFinder an ExecContext by its id, null when it doesn't exist anymore
+     * @param sourceCodeFinder a SourceCode by its id, null when it doesn't exist anymore
+     */
+    public static <E extends ExecContext, T extends SourceCode> Map<Long, SourceCodeData.ParentExecContext> parentsOf(
+            Map<Long, Long> rootIds, Function<Long, @Nullable Long> graphParentOf,
+            Function<Long, @Nullable E> execContextFinder, Function<Long, @Nullable T> sourceCodeFinder) {
+        // children of one parent share it - each parent is looked up once
+        final Map<Long, SourceCodeData.ParentExecContext> byParentId = new HashMap<>();
+        final Map<Long, SourceCodeData.ParentExecContext> parents = new LinkedHashMap<>();
+        rootIds.forEach((id, rootId) -> {
+            final Long parentId = Objects.requireNonNullElse(graphParentOf.apply(id), rootId);
+            parents.put(id, byParentId.computeIfAbsent(parentId, o -> parentOf(o, rootId, execContextFinder, sourceCodeFinder)));
+        });
+        return parents;
+    }
+
+    private static <E extends ExecContext, T extends SourceCode> SourceCodeData.ParentExecContext parentOf(
+            Long parentId, Long rootId, Function<Long, @Nullable E> execContextFinder, Function<Long, @Nullable T> sourceCodeFinder) {
+        final E parent = execContextFinder.apply(parentId);
+        if (parent==null) {
+            return new SourceCodeData.ParentExecContext(parentId, rootId,
+                    EnumsApi.ExecContextState.UNKNOWN.code, EnumsApi.ExecContextState.UNKNOWN.toString(), null, null);
+        }
+        final T sourceCode = parent.getSourceCodeId()==null ? null : sourceCodeFinder.apply(parent.getSourceCodeId());
+        return new SourceCodeData.ParentExecContext(parentId, rootId, parent.getState(), EnumsApi.ExecContextState.from(parent.getState()),
+                sourceCode==null ? null : sourceCode.getId(), sourceCode==null ? null : sourceCode.getUid());
     }
 
     public static EnumsApi.SourceCodeLang determineLang(String sourceCodeAsStr) {

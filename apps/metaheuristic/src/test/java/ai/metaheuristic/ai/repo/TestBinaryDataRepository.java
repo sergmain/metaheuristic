@@ -125,4 +125,27 @@ public class TestBinaryDataRepository extends MhSharedItTest {
         final byte[] readBack = variableTxService.getVariableAsBytes(variableId);
         assertArrayEquals(originalBytes, readBack, "Original bytes must survive the rejected update attempt");
     }
+
+    /**
+     * Plan 078 Phase 2, defect 8: {@code storeData}, the path {@code mh.evaluation} stores an output through, refuses a
+     * Variable that already holds a value (171.170), as {@code update} does (171.100).
+     */
+    @Test
+    public void test_storingIntoInitedVariable_isRejectedByImmutabilityInvariant() {
+        final byte[] originalBytes = "original payload".getBytes();
+        var1 = variableTxService.createInitializedTx(
+                new ByteArrayInputStream(originalBytes), originalBytes.length, "test-03", "test-file.bin", 12L, CommonConsts.TOP_LEVEL_CONTEXT_ID, EnumsApi.VariableType.binary);
+        assertTrue(var1.inited);
+
+        final byte[] replacementBytes = "replacement payload".getBytes();
+        final Long variableId = var1.getId();
+        final IllegalStateException thrown = assertThrows(IllegalStateException.class, () ->
+                ExecContextSyncService.getWithSyncVoid(12L,
+                        () -> VariableSyncService.getWithSyncVoidForCreation(variableId,
+                                () -> variableTxService.storeData(-1L, new ByteArrayInputStream(replacementBytes), replacementBytes.length, variableId, null))));
+        assertTrue(thrown.getMessage().contains("171.170"), "Exception must carry the 171.170 marker, was: " + thrown.getMessage());
+        assertTrue(thrown.getMessage().contains("can't be mutated"), "Exception must say the variable can't be mutated, was: " + thrown.getMessage());
+
+        assertArrayEquals(originalBytes, variableTxService.getVariableAsBytes(variableId), "Original bytes must survive the rejected store");
+    }
 }

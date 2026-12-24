@@ -78,6 +78,35 @@ public class VariableService {
         return variableRepository.findFilenameByVariableAndExecContextId(execContextId, variable);
     }
 
+    /**
+     * Plan 078 Phase 0, defect 5 (decision 2.2.6): an ExecContext with a parent - one {@code mh.exec-source-code} runs -
+     * must have set every output its source code declares before it ends; its parent copies them back. Throws when one
+     * isn't inited at the top-level context, so mh.finish ends the ExecContext ERROR. A root ExecContext is not checked.
+     */
+    public void checkDeclaredOutputsOfChild(Long execContextId) {
+        ExecContextImpl execContext = execContextCache.findById(execContextId, true);
+        if (execContext == null) {
+            throw new InternalFunctionException(exec_context_not_found, "992.410 ExecContext #" + execContextId + " not found");
+        }
+        ExecContextParams ecpy = execContext.getExecContextParamsYaml();
+        if (ecpy.execContextGraph == null || ecpy.execContextGraph.parentExecContextId == null) {
+            return;
+        }
+        final List<String> notSet = new java.util.ArrayList<>();
+        for (ExecContextParams.Variable output : ecpy.variables.outputs) {
+            List<VariableUtils.VariableHolder> holders = internalFunctionVariableService.discoverVariables(
+                    execContextId, CommonConsts.TOP_LEVEL_CONTEXT_ID, output.name);
+            if (holders.size() != 1 || holders.get(0).variable == null || !holders.get(0).variable.inited) {
+                notSet.add(output.name);
+            }
+        }
+        if (!notSet.isEmpty()) {
+            throw new InternalFunctionException(variable_not_found,
+                    S.f("992.420 ExecContext #%d, a child of #%d, ends without its declared output(s) %s",
+                            execContextId, ecpy.execContextGraph.parentExecContextId, notSet));
+        }
+    }
+
     public void checkFinalOutputVariables(TaskParamsYaml taskParamsYaml, Long subExecContextId) {
         ExecContextImpl execContext = execContextCache.findById(subExecContextId, true);
         if (execContext == null) {

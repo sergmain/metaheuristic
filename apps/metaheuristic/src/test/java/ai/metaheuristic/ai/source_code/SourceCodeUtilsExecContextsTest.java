@@ -16,21 +16,27 @@
 
 package ai.metaheuristic.ai.source_code;
 
+import ai.metaheuristic.ai.dispatcher.beans.ExecContextImpl;
 import ai.metaheuristic.ai.dispatcher.beans.SourceCodeImpl;
 import ai.metaheuristic.ai.dispatcher.data.SourceCodeData;
 import ai.metaheuristic.api.data.exec_context.ExecContextsListItem;
+import ai.metaheuristic.commons.utils.JsonUtils;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static ai.metaheuristic.ai.dispatcher.source_code.SourceCodeUtils.groupListItemsBySourceCodeId;
 import static ai.metaheuristic.ai.dispatcher.source_code.SourceCodeUtils.pairSourceCodesWithExecContexts;
+import static ai.metaheuristic.ai.dispatcher.source_code.SourceCodeUtils.parentsOf;
+import static ai.metaheuristic.ai.dispatcher.source_code.SourceCodeUtils.rootIdsOf;
 import static ai.metaheuristic.ai.dispatcher.source_code.SourceCodeUtils.startedExecContextsPageStates;
 import static ai.metaheuristic.api.EnumsApi.ExecContextState.STARTED;
 import static ai.metaheuristic.api.EnumsApi.ExecContextState.STOPPED;
@@ -201,5 +207,138 @@ public class SourceCodeUtilsExecContextsTest {
         Map<Long, SourceCodeImpl> sourceCodes = Map.of(10L, sc(10));
 
         assertTrue(pairSourceCodesWithExecContexts(List.of(10L), Map.of(), sourceCodes::get, o -> true).isEmpty());
+    }
+
+    // ---- the parent of a listed ExecContext ----
+
+    // a row with its 7th column, rootExecContextId - null for a root
+    private static Object[] row(Long sourceCodeId, Long id, Long rootId) {
+        return new Object[]{sourceCodeId, id, 1000L, true, null, 3, rootId};
+    }
+
+    private static List<SourceCodeData.SourceCodeWithExecContexts> listed(long sourceCodeId, long... execContextIds) {
+        List<ExecContextsListItem> items = new ArrayList<>();
+        for (long id : execContextIds) {
+            items.add(item(id));
+        }
+        return List.of(new SourceCodeData.SourceCodeWithExecContexts(sc(sourceCodeId), items));
+    }
+
+    private static ExecContextImpl ec(long id, long sourceCodeId, int state) {
+        ExecContextImpl ec = new ExecContextImpl();
+        ec.id = id;
+        ec.sourceCodeId = sourceCodeId;
+        ec.state = state;
+        return ec;
+    }
+
+    @Test
+    public void test_rootIdsOf_onlyListedExecContextsWhichHaveARoot() {
+        List<Object[]> rows = List.of(
+                row(10L, 101L, null),
+                row(10L, 103L, 7L),
+                row(10L, 102L, 101L),
+                // another company's or an archived SourceCode's - not listed
+                row(20L, 201L, 101L)
+        );
+
+        Map<Long, Long> rootIds = rootIdsOf(rows, listed(10, 101, 102, 103));
+
+        assertEquals(List.of(103L, 102L), new ArrayList<>(rootIds.keySet()));
+        assertEquals(7L, rootIds.get(103L));
+        assertEquals(101L, rootIds.get(102L));
+    }
+
+    @Test
+    public void test_rootIdsOf_rowWithoutTheRootColumnIsARoot() {
+        List<Object[]> rows = new ArrayList<>();
+        rows.add(row(10L, 101L, 1000L, true, null, 3));
+
+        assertTrue(rootIdsOf(rows, listed(10, 101)).isEmpty());
+    }
+
+    @Test
+    public void test_rootIdsOf_acceptsOtherNumberTypes() {
+        List<Object[]> rows = new ArrayList<>();
+        rows.add(new Object[]{10, 102, 1000, true, null, 3, 101});
+
+        assertEquals(Map.of(102L, 101L), rootIdsOf(rows, listed(10, 102)));
+    }
+
+    @Test
+    public void test_parentsOf_theParentWhichTheParamsName_theRootOtherwise() {
+        Map<Long, Long> rootIds = new LinkedHashMap<>();
+        rootIds.put(102L, 101L);
+        rootIds.put(103L, 7L);
+        rootIds.put(104L, 7L);
+        // 102 names its parent; 103 names none, so its root is its parent; 104 is a grandchild of root 7, child of 103
+        Map<Long, Long> graphParents = Map.of(102L, 101L, 104L, 103L);
+        Map<Long, ExecContextImpl> execContexts = Map.of(101L, ec(101, 10, 3), 7L, ec(7, 20, 4), 103L, ec(103, 10, 3));
+        Map<Long, SourceCodeImpl> sourceCodes = Map.of(10L, sc(10), 20L, sc(20));
+
+        Map<Long, SourceCodeData.ParentExecContext> parents = parentsOf(rootIds, graphParents::get, execContexts::get, sourceCodes::get);
+
+        assertEquals(List.of(102L, 103L, 104L), new ArrayList<>(parents.keySet()));
+        assertEquals(new SourceCodeData.ParentExecContext(101L, 101L, 3, "STARTED", 10L, "sc-10"), parents.get(102L));
+        assertEquals(new SourceCodeData.ParentExecContext(7L, 7L, 4, "STOPPED", 20L, "sc-20"), parents.get(103L));
+        assertEquals(new SourceCodeData.ParentExecContext(103L, 7L, 3, "STARTED", 10L, "sc-10"), parents.get(104L));
+    }
+
+    @Test
+    public void test_parentsOf_parentWhichDoesNotExistAnymore() {
+        Map<Long, SourceCodeData.ParentExecContext> parents = parentsOf(
+                Map.of(102L, 999L), id -> null, id -> (ExecContextImpl) null, id -> (SourceCodeImpl) null);
+
+        assertEquals(new SourceCodeData.ParentExecContext(999L, 999L, -1, "UNKNOWN", null, null), parents.get(102L));
+    }
+
+    @Test
+    public void test_parentsOf_parentWhoseSourceCodeDoesNotExistAnymore() {
+        Map<Long, ExecContextImpl> execContexts = Map.of(101L, ec(101, 30, 3));
+
+        Map<Long, SourceCodeData.ParentExecContext> parents = parentsOf(
+                Map.of(102L, 101L), id -> null, execContexts::get, id -> (SourceCodeImpl) null);
+
+        assertEquals(new SourceCodeData.ParentExecContext(101L, 101L, 3, "STARTED", null, null), parents.get(102L));
+    }
+
+    @Test
+    public void test_parentsOf_aParentOfSeveralChildrenIsLookedUpOnce() {
+        Map<Long, ExecContextImpl> execContexts = Map.of(101L, ec(101, 10, 3));
+        Map<Long, AtomicInteger> lookups = new HashMap<>();
+
+        Map<Long, SourceCodeData.ParentExecContext> parents = parentsOf(
+                Map.of(102L, 101L, 103L, 101L, 104L, 101L), id -> null,
+                id -> {
+                    lookups.computeIfAbsent(id, o -> new AtomicInteger()).incrementAndGet();
+                    return execContexts.get(id);
+                },
+                Map.of(10L, sc(10))::get);
+
+        assertEquals(3, parents.size());
+        assertEquals(1, lookups.get(101L).get());
+    }
+
+    @Test
+    public void test_parentsOf_noChildren() {
+        assertTrue(parentsOf(Map.of(), id -> null, id -> (ExecContextImpl) null, id -> (SourceCodeImpl) null).isEmpty());
+    }
+
+    @Test
+    public void test_parents_asTheBrowserGetsThem() {
+        // what the Angular 'Started ECs' page reads: parents keyed by the child's id, each parent with these fields
+        SourceCodeData.SourceCodesWithExecContextsResult result = new SourceCodeData.SourceCodesWithExecContextsResult();
+        result.parents.put(102L, new SourceCodeData.ParentExecContext(101L, 7L, 3, "STARTED", 10L, "sc-10"));
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> json = JsonUtils.getMapper().readValue(JsonUtils.getMapper().writeValueAsString(result), Map.class);
+
+        assertEquals(Map.of("102", Map.of("id", 101, "rootId", 7, "state", 3, "execState", "STARTED", "sourceCodeId", 10, "sourceCodeUid", "sc-10")),
+                json.get("parents"));
+    }
+
+    @Test
+    public void test_parents_noneByDefault() {
+        assertTrue(new SourceCodeData.SourceCodesWithExecContextsResult().parents.isEmpty());
     }
 }

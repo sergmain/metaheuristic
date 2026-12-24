@@ -1,0 +1,19 @@
+// One external Function, mh.bedrock-converse-1.0 on env python-3: one Amazon Bedrock Converse call with the Vault key
+// AWS_BEARER_TOKEN_BEDROCK (a Bedrock API key). Launched with
+// POST /rest/v1/dispatcher/source-code/exec-context-with-variables-add-commit and the variables model (a model or
+// inference profile id, e.g. us.amazon.nova-lite-v1:0), region (the Region of the key, e.g. us-west-1) and prompt.
+source "mh-bedrock-converse-1.0" {
+
+    variables {
+        <- model
+        <- region
+        <- prompt
+        -> answer
+    }
+
+    converse := mh.bedrock-converse-1.0 {
+        <- model, region, prompt
+        -> answer: ext=".txt"
+        timeout 300
+    }
+}

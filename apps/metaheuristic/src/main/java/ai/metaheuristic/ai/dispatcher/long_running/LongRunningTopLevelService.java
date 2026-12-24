@@ -67,6 +67,10 @@ public class LongRunningTopLevelService {
         try {
             ExecContextImpl execContext = execContextCache.findById(longRunningExecContext.execContextId, true);
             if (execContext==null) {
+                // plan 078 Phase 0, defect 2: the child is gone - its Task would wait for it forever
+                execSourceCodeTopLevelService.finishLongRunningTaskWithError(longRunningExecContext,
+                        "018.040 long-running execContext #" + longRunningExecContext.execContextId + " of Task #"
+                                + longRunningExecContext.taskId + " doesn't exist any more");
                 dispatcherParamsTopLevelService.deRegisterLongRunningExecContext(longRunningExecContext.taskId);
                 return;
             }

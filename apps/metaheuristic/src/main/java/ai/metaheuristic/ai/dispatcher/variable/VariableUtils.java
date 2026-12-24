@@ -113,6 +113,22 @@ public class VariableUtils {
             String taskContextId,
             VariableResolver findVariable,
             VariableCreator createVariable) {
+        initOutputVariables(processOutputs, taskOutputs, taskContextId, findVariable, createVariable, id -> false);
+    }
+
+    /**
+     * As above. Plan 078 Phase 2, defect 8: a Variable is immutable - a Task's output is a Variable made for that Task. A
+     * Variable of the output's name already at the output's ctx and holding a value ({@code holdsValue}) was created
+     * before the Task (a graft's binding, another Task's output): it is an input, never written, never abandoned - so the
+     * output can't be it (171.865).
+     */
+    public static void initOutputVariables(
+            List<ExecContextParams.Variable> processOutputs,
+            List<TaskParamsYaml.OutputVariable> taskOutputs,
+            String taskContextId,
+            VariableResolver findVariable,
+            VariableCreator createVariable,
+            VariableHoldsValue holdsValue) {
 
         Set<String> existingOutputNames = taskOutputs.stream()
                 .map(o -> o.name)
@@ -155,6 +171,12 @@ public class VariableUtils {
             }
 
             Long variableId = findVariable.find(variable.name, contextId);
+            if (variableId != null && holdsValue.test(variableId)) {
+                throw new VariableImmutabilityException(
+                        S.f("171.865 Variable '%s' at context '%s' holds a value - it was created before the Task, so it is " +
+                                "an input and can't be the Task's output. Variables are immutable.", variable.name, contextId),
+                        variable.name, contextId, contextId);
+            }
             if (variableId == null) {
                 variableId = createVariable.create(variable.name, contextId);
             }
@@ -212,6 +234,12 @@ public class VariableUtils {
     @FunctionalInterface
     public interface VariableCreator {
         Long create(String name, String contextId);
+    }
+
+    /** Plan 078 Phase 2, defect 8: whether the Variable holds a value (it is inited). */
+    @FunctionalInterface
+    public interface VariableHoldsValue {
+        boolean test(Long variableId);
     }
 
     @Data

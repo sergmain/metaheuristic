@@ -191,15 +191,20 @@ public class ExecContextCreatorService {
         return creationResult;
     }
 
+    /**
+     * @param sourceCode the SourceCode of the ExecContext - it is validated before its Tasks are produced
+     * @return the errors of the validation and of the production; none when the Tasks were produced
+     */
     @Transactional
-    public void produceTasksForExecContext(SourceCodeImpl sourceCode, Long execContextId) {
+    public ExecContextCreationResult produceTasksForExecContext(SourceCodeImpl sourceCode, Long execContextId) {
         ExecContextImpl ec = execContextCache.findById(execContextId);
         if (ec==null) {
-            return;
+            return new ExecContextCreationResult("562.140 execContext #" + execContextId + " wasn't found");
         }
         ExecContextCreationResult result = new ExecContextCreationResult();
         result.execContext = ec;
         produceTasksForExecContextInternal(sourceCode, result);
+        return result;
     }
 
     private void produceTasksForExecContextInternal(SourceCodeImpl sourceCode, ExecContextCreationResult creationResult) {
