@@ -20,6 +20,7 @@ import ai.metaheuristic.ai.exceptions.VariableProviderException;
 import ai.metaheuristic.api.EnumsApi;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
+import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
@@ -43,12 +44,13 @@ public class VariableProviderFactory {
         variableProviders.put(dispatcherVariableProvider.getSourcing(), dispatcherVariableProvider);
     }
 
-    public VariableProvider getVariableProvider(EnumsApi.DataSourcing sourcing) {
-        VariableProvider provider = variableProviders.get(sourcing);
+    public VariableProvider getVariableProvider(EnumsApi.@Nullable DataSourcing sourcing) {
+        EnumsApi.DataSourcing actual = sourcing==null ? EnumsApi.DataSourcing.dispatcher : sourcing;
+        VariableProvider provider = variableProviders.get(actual);
         if (provider!=null) {
             return provider;
         }
-        throw new VariableProviderException("Unknown DataSourcing: " + sourcing);
+        throw new VariableProviderException("Unknown DataSourcing: " + actual);
     }
 
 }

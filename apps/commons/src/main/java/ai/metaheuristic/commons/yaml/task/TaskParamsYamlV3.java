@@ -132,7 +132,7 @@ public class TaskParamsYamlV3 implements BaseParams {
         public Long id;
         public EnumsApi.VariableContext context;
         public String name;
-        public EnumsApi.DataSourcing sourcing = EnumsApi.DataSourcing.dispatcher;
+        public EnumsApi.@Nullable DataSourcing sourcing = EnumsApi.DataSourcing.dispatcher;
         public @Nullable GitInfo git;
         public @Nullable DiskInfo disk;
 

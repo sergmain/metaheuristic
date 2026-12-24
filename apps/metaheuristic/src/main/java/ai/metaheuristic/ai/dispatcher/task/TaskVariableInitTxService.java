@@ -20,9 +20,7 @@ import ai.metaheuristic.ai.dispatcher.beans.TaskImpl;
 import ai.metaheuristic.ai.dispatcher.event.EventPublisherService;
 import ai.metaheuristic.ai.dispatcher.event.events.InitVariablesEvent;
 import ai.metaheuristic.ai.dispatcher.event.events.UpdateTaskExecStatesInExecContextTxEvent;
-import ai.metaheuristic.ai.dispatcher.exec_context.ExecContextCache;
 import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentReadService;
-import ai.metaheuristic.ai.dispatcher.exec_context_segment.SegmentData;
 import ai.metaheuristic.ai.dispatcher.repositories.GlobalVariableRepository;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
 import ai.metaheuristic.ai.dispatcher.variable.VariableTxService;
@@ -60,13 +58,12 @@ import java.util.stream.Collectors;
 public class TaskVariableInitTxService {
 
     private final VariableTxService variableTxService;
-    private final ExecContextCache execContextCache;
     private final TaskExecStateService taskExecStateService;
     private final TaskRepository taskRepository;
     private final GlobalVariableRepository globalVariableRepository;
     private final EventPublisherService eventPublisherService;
     private final TaskTxService taskTxService;
-    private final ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentReadService segmentReadService;
+    private final ExecContextSegmentReadService execContextSegmentReadService;
 
     @Transactional(rollbackFor = CommonRollbackException.class)
     public void intiVariables(InitVariablesEvent event, ExecContextParams execContextParamsYaml) {
@@ -173,7 +170,7 @@ public class TaskVariableInitTxService {
         // final SegmentStates.Adjacency adj = SegmentStates.Adjacency.of(snapshot.lines());
         // for every parent: its line's ctx ("179.240" when no line holds it) and the ctx of every ancestor's line
         final ExecContextSegmentReadService.ParentLineCtxs scope =
-                segmentReadService.parentLineCtxs(task.execContextId, task.id, taskContextId, parentTaskIds);
+                execContextSegmentReadService.parentLineCtxs(task.execContextId, task.id, taskContextId, parentTaskIds);
         if (scope==null) {
             log.error("01.179.200 no segment for ExecContext #{}", task.execContextId);
             return null;

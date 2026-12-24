@@ -234,17 +234,12 @@ public class ProcessorService {
             if (!outputVariable.id.equals(variableId)) {
                 continue;
             }
-            Enums.ResendTaskOutputResourceStatus status;
-            switch (outputVariable.sourcing) {
-                case dispatcher:
-                    status = scheduleSendingToDispatcher(core, taskId, taskDir, outputVariable);
-                    break;
-                case disk:
-                case git:
-                case inline:
-                default:
+            Enums.ResendTaskOutputResourceStatus status = switch (outputVariable.sourcing) {
+                case null -> scheduleSendingToDispatcher(core, taskId, taskDir, outputVariable);
+                case dispatcher -> scheduleSendingToDispatcher(core, taskId, taskDir, outputVariable);
+                default ->
                     throw new NotImplementedException("749.060 need to set 'uploaded' in params for this variableId");
-            }
+            };
             if (status!=Enums.ResendTaskOutputResourceStatus.SEND_SCHEDULED) {
                 return status;
             }
