@@ -18,7 +18,11 @@ package ai.metaheuristic.commons.yaml.env;
 
 import ai.metaheuristic.commons.exceptions.CheckIntegrityFailedException;
 
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.IntStream;
@@ -69,6 +73,20 @@ public class EnvCoreCodeUtils {
         final String prefix = code.substring(0, start);
         final String suffix = code.substring(end + 1);
         return IntStream.rangeClosed(from, to).mapToObj(i -> prefix + pad(i, width) + suffix).toList();
+    }
+
+    /**
+     * @return every code present in codes more than once, each one once, in the order of its first repetition
+     */
+    public static List<String> duplicateCodes(List<String> codes) {
+        final Set<String> seen = new HashSet<>();
+        final Set<String> duplicates = new LinkedHashSet<>();
+        for (String code : codes) {
+            if (!seen.add(code)) {
+                duplicates.add(code);
+            }
+        }
+        return new ArrayList<>(duplicates);
     }
 
     private static int toInt(String number, String code) {

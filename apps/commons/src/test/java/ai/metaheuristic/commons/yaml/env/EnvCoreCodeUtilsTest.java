@@ -21,6 +21,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.stream.IntStream;
 
@@ -172,6 +174,34 @@ public class EnvCoreCodeUtilsTest {
     @Test
     public void test_lowerBoundGreaterThanUpperBound() {
         assertError("proc-{10..1}", "01.133.030");
+    }
+
+    @Test
+    public void test_duplicateCodes_none() {
+        assertEquals(List.of(), EnvCoreCodeUtils.duplicateCodes(List.of()));
+        assertEquals(List.of(), EnvCoreCodeUtils.duplicateCodes(List.of("proc-1", "proc-2", "proc-01")));
+    }
+
+    @Test
+    public void test_duplicateCodes_eachOnce_inOrderOfFirstRepetition() {
+        assertEquals(List.of("proc-1"), EnvCoreCodeUtils.duplicateCodes(List.of("proc-1", "proc-1")));
+        assertEquals(List.of("proc-1"), EnvCoreCodeUtils.duplicateCodes(List.of("proc-1", "proc-1", "proc-1")));
+        assertEquals(List.of("b", "a"), EnvCoreCodeUtils.duplicateCodes(List.of("a", "b", "b", "a")));
+    }
+
+    @Test
+    public void test_duplicateCodes_ofExpandedDefinitions() {
+        // cores: proc-1, coreGroups: proc-{1..10} and proc-{10}
+        final List<String> codes = new ArrayList<>(List.of("proc-1"));
+        codes.addAll(EnvCoreCodeUtils.expandCode("proc-{1..10}"));
+        codes.addAll(EnvCoreCodeUtils.expandCode("proc-{10}"));
+
+        assertEquals(List.of("proc-1", "proc-10"), EnvCoreCodeUtils.duplicateCodes(codes));
+    }
+
+    @Test
+    public void test_duplicateCodes_nullCode() {
+        assertEquals(Arrays.asList((String) null), EnvCoreCodeUtils.duplicateCodes(Arrays.asList(null, "proc-1", null)));
     }
 
     @Test

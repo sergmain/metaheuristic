@@ -25,6 +25,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
+/**
+ * <p>Error code prefix: {@code 01.135.} (unique to this class).
+ */
 @Data
 @NoArgsConstructor
 @ToString
@@ -35,6 +38,12 @@ public class EnvParamsYaml implements BaseParams {
     public boolean checkIntegrity() {
         if (!quotas.disabled && (quotas.defaultValue==0)) {
             throw new CheckIntegrityFailedException("(!quotas.disabled && (quotas.defaultValue==0))");
+        }
+        // cores holds every core of cores and of coreGroups, so an overlap of any two definitions is a repeated code
+        final List<String> duplicates = EnvCoreCodeUtils.duplicateCodes(cores.stream().map(o->o.code).toList());
+        if (!duplicates.isEmpty()) {
+            throw new CheckIntegrityFailedException(
+                "01.135.010 definitions of cores overlap - code of core is defined more than once in cores and coreGroups: " + String.join(", ", duplicates));
         }
         return true;
     }

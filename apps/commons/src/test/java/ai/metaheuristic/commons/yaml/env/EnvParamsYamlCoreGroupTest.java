@@ -104,6 +104,25 @@ public class EnvParamsYamlCoreGroupTest {
     }
 
     @Test
+    public void test_onlyCoreGroups_withoutCoresKey() {
+        final String yaml = """
+            version: 5
+            coreGroups:
+              - code: 'proc-{1..3}'
+                tags: rg
+            quotas:
+              disabled: true
+            """;
+        assertFalse(yaml.contains("cores:"), yaml);
+
+        final EnvParamsYaml env = EnvParamsYamlUtils.BASE_YAML_UTILS.to(yaml);
+
+        assertEquals(List.of("proc-1", "proc-2", "proc-3"), codes(env));
+        assertEquals(List.of("rg", "rg", "rg"), tags(env));
+        assertTrue(env.coreGroups.isEmpty());
+    }
+
+    @Test
     public void test_coreGroup_60cores() {
         final EnvParamsYaml env = EnvParamsYamlUtils.BASE_YAML_UTILS.to(ENV_YAML_60_CORES);
 
@@ -171,8 +190,8 @@ public class EnvParamsYamlCoreGroupTest {
     }
 
     @Test
-    public void test_duplicateCodes_arePassedOnToEnvParams() {
-        // the parsing keeps a duplicate - a code present more than once is refused by EnvParams.verifyCoreCodes
+    public void test_duplicateCodeOfCoresAndCoreGroups_isRefused() {
+        // an overlap of definitions is refused while env.yaml is read, by EnvParamsYaml.checkIntegrity
         final String yaml = """
             version: 5
             cores:
@@ -182,9 +201,85 @@ public class EnvParamsYamlCoreGroupTest {
             quotas:
               disabled: true
             """;
+        final CheckIntegrityFailedException e = assertThrows(CheckIntegrityFailedException.class, () -> EnvParamsYamlUtils.BASE_YAML_UTILS.to(yaml));
+        assertNotNull(e.getMessage());
+        assertTrue(e.getMessage().startsWith("01.135.010"), e.getMessage());
+        assertTrue(e.getMessage().endsWith(": proc-1"), e.getMessage());
+    }
+
+    @Test
+    public void test_overlappingDefinitionsOfCores() {
+        final String yaml = """
+            version: 5
+            cores:
+              - code: proc-1
+            coreGroups:
+              - code: 'proc-{1..10}'
+                tags: rg, nrrvv
+              - code: 'proc-{10}'
+                tags: rg, nrrvv
+            envs:
+              - code: java-25
+                exec: java -Dfile.encoding=UTF-8 -jar
+                verify:
+                  run: true
+                  params: --version
+            quotas:
+              disabled: true
+            """;
+        final CheckIntegrityFailedException e = assertThrows(CheckIntegrityFailedException.class, () -> EnvParamsYamlUtils.BASE_YAML_UTILS.to(yaml));
+        assertNotNull(e.getMessage());
+        assertTrue(e.getMessage().startsWith("01.135.010"), e.getMessage());
+        assertTrue(e.getMessage().endsWith(": proc-1, proc-10"), e.getMessage());
+    }
+
+    @Test
+    public void test_duplicateCodeInCores_isRefused() {
+        final String yaml = """
+            version: 5
+            cores:
+              - code: proc-01
+              - code: proc-02
+              - code: proc-01
+            quotas:
+              disabled: true
+            """;
+        final CheckIntegrityFailedException e = assertThrows(CheckIntegrityFailedException.class, () -> EnvParamsYamlUtils.BASE_YAML_UTILS.to(yaml));
+        assertNotNull(e.getMessage());
+        assertTrue(e.getMessage().startsWith("01.135.010"), e.getMessage());
+        assertTrue(e.getMessage().endsWith(": proc-01"), e.getMessage());
+    }
+
+    @Test
+    public void test_partlyOverlappingCoreGroups_areRefused() {
+        final String yaml = """
+            version: 5
+            coreGroups:
+              - code: 'proc-{1..5}'
+              - code: 'proc-{4..8}'
+            quotas:
+              disabled: true
+            """;
+        final CheckIntegrityFailedException e = assertThrows(CheckIntegrityFailedException.class, () -> EnvParamsYamlUtils.BASE_YAML_UTILS.to(yaml));
+        assertNotNull(e.getMessage());
+        assertTrue(e.getMessage().startsWith("01.135.010"), e.getMessage());
+        assertTrue(e.getMessage().endsWith(": proc-4, proc-5"), e.getMessage());
+    }
+
+    @Test
+    public void test_paddedAndNotPaddedCodes_doNotOverlap() {
+        // proc-01 and proc-1 are different codes of cores
+        final String yaml = """
+            version: 5
+            coreGroups:
+              - code: 'proc-{01..03}'
+              - code: 'proc-{1..3}'
+            quotas:
+              disabled: true
+            """;
         final EnvParamsYaml env = EnvParamsYamlUtils.BASE_YAML_UTILS.to(yaml);
 
-        assertEquals(List.of("proc-1", "proc-1", "proc-2"), codes(env));
+        assertEquals(List.of("proc-01", "proc-02", "proc-03", "proc-1", "proc-2", "proc-3"), codes(env));
     }
 
     @Test
