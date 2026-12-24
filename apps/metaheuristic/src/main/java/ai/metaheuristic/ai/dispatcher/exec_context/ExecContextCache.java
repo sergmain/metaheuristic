@@ -26,6 +26,7 @@ import org.springframework.context.annotation.Profile;
 import org.jspecify.annotations.Nullable;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * @author Serge
@@ -40,6 +41,7 @@ import org.springframework.stereotype.Service;
 public class ExecContextCache {
 
     private final ExecContextRepository execContextRepository;
+    private final ExecContextCacheTx execContextCacheTx;
 
     public ExecContextImpl save(ExecContextImpl execContext) {
         TxUtils.checkTxExists();
@@ -80,18 +82,35 @@ public class ExecContextCache {
         }
     }
 
-    @Nullable
-    public ExecContextImpl findById(Long id) {
+    public @Nullable ExecContextImpl findById(Long id) {
         return findById(id, false);
     }
 
-    @Nullable
-    public ExecContextImpl findById(Long id, boolean detached) {
+    public @Nullable ExecContextImpl findById_old(Long id, boolean detached) {
         if (detached) {
             final ExecContextImpl execContext = execContextRepository.findByIdNullable(id);
             return execContext;
         }
         TxUtils.checkTxExists();
         return execContextRepository.findById(id).orElse(null);
+    }
+
+    public @Nullable ExecContextImpl findById(Long id, boolean detached) {
+        if (detached) {
+            TxUtils.checkTxNotExists();
+        }
+        else {
+            TxUtils.checkTxExists();
+        }
+        return findExecContextById(id);
+    }
+
+    private @Nullable ExecContextImpl findExecContextById(Long id) {
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            TxUtils.checkTxExists();
+            return execContextRepository.findById(id).orElse(null);
+        }
+        TxUtils.checkTxNotExists();
+        return execContextCacheTx.getExecContext(id);
     }
 }
