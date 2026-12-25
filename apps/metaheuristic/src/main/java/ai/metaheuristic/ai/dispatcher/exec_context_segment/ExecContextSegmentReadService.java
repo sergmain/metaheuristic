@@ -38,7 +38,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Profile;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 
@@ -105,7 +104,7 @@ public class ExecContextSegmentReadService {
      */
     public List<SegmentData.Line> lines(Long execContextId) {
         final List<SegmentData.Line> lines = new ArrayList<>();
-        final List<Long> graphIds = execContextSegmentGraphRepository.findIdsPageByExecContextId(Pageable.unpaged(), execContextId);
+        final List<Long> graphIds = execContextSegmentGraphRepository.findIdsPageByExecContextId(execContextId);
         for (int from = 0; from < graphIds.size(); from += PAGE) {
             for (ExecContextSegmentGraph g : execContextSegmentGraphRepository.findAllById(graphIds.subList(from, Math.min(from + PAGE, graphIds.size())))) {
                 lines.addAll(SegmentParamsConverter.lines(g.getExecContextSegmentGraphParams()));
@@ -134,7 +133,7 @@ public class ExecContextSegmentReadService {
      * record is loaded. The condition {@code !lines(execContextId).isEmpty()}.
      */
     public boolean hasSegments(Long execContextId) {
-        return !execContextSegmentGraphRepository.findIdsPageByExecContextId(PageRequest.of(0, 1), execContextId).isEmpty();
+        return execContextSegmentGraphRepository.countByExecContextId(execContextId)>0;
     }
 
     /**
@@ -414,7 +413,7 @@ public class ExecContextSegmentReadService {
     /** Every segment's stored and recomputed structure hash, reading the segments in pages of {@value #PAGE}. */
     public StructureHashes recomputedStructureHashes(Long execContextId) {
         // 076 Phase 4: the stored hash and the structure are the graph record's; ctx and fork the segment record's
-        final List<Long> ids = execContextSegmentGraphRepository.findIdsPageByExecContextId(Pageable.unpaged(), execContextId);
+        final List<Long> ids = execContextSegmentGraphRepository.findIdsPageByExecContextId(execContextId);
         final List<SegmentStructureHash.SegmentHash> stored = new ArrayList<>(ids.size());
         final List<SegmentStructureHash.SegmentHash> recomputed = new ArrayList<>(ids.size());
         for (int from = 0; from < ids.size(); from += PAGE) {

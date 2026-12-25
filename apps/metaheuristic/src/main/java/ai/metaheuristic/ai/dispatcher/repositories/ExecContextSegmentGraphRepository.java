@@ -19,7 +19,6 @@ package ai.metaheuristic.ai.dispatcher.repositories;
 import ai.metaheuristic.ai.dispatcher.beans.ExecContextSegmentGraph;
 import org.jspecify.annotations.Nullable;
 import org.springframework.context.annotation.Profile;
-import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.CrudRepository;
@@ -48,7 +47,7 @@ public interface ExecContextSegmentGraphRepository extends CrudRepository<ExecCo
 
     /** One page of graph-record ids of an ExecContext, by id (no unbounded read, plan 041 decision 3). */
     @Query(value="select g.id from ExecContextSegmentGraph g where g.execContextId=:execContextId order by g.id")
-    List<Long> findIdsPageByExecContextId(Pageable pageable, Long execContextId);
+    List<Long> findIdsPageByExecContextId(Long execContextId);
 
     /** Number of graph records of an ExecContext (part of the change-detection version, decision 2.2.7). */
     @Query(value="select count(g.id) from ExecContextSegmentGraph g where g.execContextId=:execContextId")

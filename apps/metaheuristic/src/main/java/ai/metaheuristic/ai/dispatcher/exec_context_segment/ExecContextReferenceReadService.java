@@ -117,7 +117,7 @@ public class ExecContextReferenceReadService {
 
     /** 076 Phase 4: every graph record of the ExecContext. */
     private Iterable<ExecContextSegmentGraph> graphs(Long execContextId) {
-        return graphRepository.findAllById(graphRepository.findIdsPageByExecContextId(Pageable.unpaged(), execContextId));
+        return graphRepository.findAllById(graphRepository.findIdsPageByExecContextId(execContextId));
     }
 
     /**

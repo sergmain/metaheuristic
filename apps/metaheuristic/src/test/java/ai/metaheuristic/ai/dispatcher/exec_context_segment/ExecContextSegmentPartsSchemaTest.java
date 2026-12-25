@@ -130,7 +130,7 @@ public class ExecContextSegmentPartsSchemaTest extends MhSharedItTest {
         assertEquals("END", p.lines.getFirst().tasks.get(1).anchor);
 
         assertEquals(List.of(read.id), graphRepository.findAllByExecContextSegmentIdIn(List.of(segmentId)).stream().map(g -> g.id).toList());
-        assertEquals(List.of(read.id), graphRepository.findIdsPageByExecContextId(PageRequest.of(0, 500), ecId));
+        assertEquals(List.of(read.id), graphRepository.findIdsPageByExecContextId(ecId));
         assertEquals(1L, graphRepository.countByExecContextId(ecId));
         assertEquals(Long.valueOf(read.version), graphRepository.sumVersionByExecContextId(ecId));
         assertNull(graphRepository.findByExecContextSegmentId(SharedItEnv.uniqueLong()));

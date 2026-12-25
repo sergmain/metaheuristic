@@ -192,7 +192,7 @@ public class SegmentInvariantAsserts {
         final Map<Long, String> ctxOfSegment = new HashMap<>();
         segments.forEach(s -> ctxOfSegment.put(s.id, s.lineCtxId));
         final Pageable all = Pageable.unpaged();
-        assertPartRecordsOf(ec, "graph", ctxOfSegment, ids(graphRepository.findAllById(graphRepository.findIdsPageByExecContextId(all, execContextId)), g -> g.execContextSegmentId));
+        assertPartRecordsOf(ec, "graph", ctxOfSegment, ids(graphRepository.findAllById(graphRepository.findIdsPageByExecContextId(execContextId)), g -> g.execContextSegmentId));
         assertPartRecordsOf(ec, "task-state", ctxOfSegment, ids(taskStateRepository.findAllById(taskStateRepository.findIdsPageByExecContextId(all, execContextId)), t -> t.execContextSegmentId));
         assertPartRecordsOf(ec, "variable-state", ctxOfSegment, ids(variableStateRepository.findAllById(variableStateRepository.findIdsPageByExecContextId(all, execContextId)), v -> v.execContextSegmentId));
     }
