@@ -72,10 +72,12 @@ public class TaskVariableInitService {
     // 2026-12-24 (ExecContext 16404 again): with one fair semaphore of 75 an external Task's init waited behind thousands of
     // internal ones - a splitter's children queue theirs first and the permits go in order - while the Processor had nothing
     // to run. Each init is classed first (one short read of the Task, CLASSIFY_PERMITS at a time) and then takes a permit of
-    // its own kind: external Tasks have EXTERNAL_PERMITS of their own. The three together stay at 75.
+    // its own kind: external Tasks have EXTERNAL_PERMITS of their own. The three together stay at 75. External Tasks have the
+    // most: each is work a Processor waits for, an internal one mostly only feeds the next (16404: 12,826 initialized
+    // internal Tasks waited to run while the external ones waited for their inits)
     private static final int CLASSIFY_PERMITS = 10;
-    private static final int EXTERNAL_PERMITS = 15;
-    private static final int INTERNAL_PERMITS = 50;
+    private static final int EXTERNAL_PERMITS = 45;
+    private static final int INTERNAL_PERMITS = 20;
     private final Semaphore classifying = new Semaphore(CLASSIFY_PERMITS, true);
     private final Semaphore externalInits = new Semaphore(EXTERNAL_PERMITS, true);
     private final Semaphore internalInits = new Semaphore(INTERNAL_PERMITS, true);
