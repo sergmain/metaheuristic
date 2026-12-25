@@ -69,8 +69,16 @@ public class TaskVariableInitService {
     // (spring.datasource.hikari.maximum-pool-size). An initialization holds a connection for its reads and for its
     // transaction, and threadedPool runs a thread per Task with no cap of its own - a wide ExecContext took the whole
     // pool (ExecContext 16404)
-    private static final int MAX_PARALLEL_INITS = 75;
-    private final Semaphore parallelInits = new Semaphore(MAX_PARALLEL_INITS, true);
+    // 2026-12-24 (ExecContext 16404 again): with one fair semaphore of 75 an external Task's init waited behind thousands of
+    // internal ones - a splitter's children queue theirs first and the permits go in order - while the Processor had nothing
+    // to run. Each init is classed first (one short read of the Task, CLASSIFY_PERMITS at a time) and then takes a permit of
+    // its own kind: external Tasks have EXTERNAL_PERMITS of their own. The three together stay at 75.
+    private static final int CLASSIFY_PERMITS = 10;
+    private static final int EXTERNAL_PERMITS = 15;
+    private static final int INTERNAL_PERMITS = 50;
+    private final Semaphore classifying = new Semaphore(CLASSIFY_PERMITS, true);
+    private final Semaphore externalInits = new Semaphore(EXTERNAL_PERMITS, true);
+    private final Semaphore internalInits = new Semaphore(INTERNAL_PERMITS, true);
 
     @PreDestroy
     public void onDestroy() {
@@ -89,11 +97,28 @@ public class TaskVariableInitService {
 
     public void intiVariables(InitVariablesEvent event) {
         // the permit is taken before the lock of the Task: a worker waiting for a permit holds no lock
-        parallelInits.acquireUninterruptibly();
+        final Semaphore permits = isExternal(event.taskId) ? externalInits : internalInits;
+        permits.acquireUninterruptibly();
         try {
             intiVariablesWithinCap(event);
         } finally {
-            parallelInits.release();
+            permits.release();
+        }
+    }
+
+    /** Whether Task {@code taskId} runs an external Function - read CLASSIFY_PERMITS at a time; false for one not read. */
+    private boolean isExternal(Long taskId) {
+        classifying.acquireUninterruptibly();
+        try {
+            final TaskImpl task = taskRepository.findByIdReadOnly(taskId);
+            return task != null && task.getTaskParamsYaml().task.context == EnumsApi.FunctionExecContext.external;
+        }
+        catch (Throwable th) {
+            log.warn("179.400 task #{}: its kind wasn't read, it is initialized as an internal one: {}", taskId, th.getMessage());
+            return false;
+        }
+        finally {
+            classifying.release();
         }
     }
 
