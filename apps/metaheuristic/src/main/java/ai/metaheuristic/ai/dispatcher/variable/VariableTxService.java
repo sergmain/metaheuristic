@@ -73,10 +73,8 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.function.Function;
 import java.util.stream.Collectors;
-import java.util.stream.IntStream;
 
 import static ai.metaheuristic.ai.Enums.InternalFunctionProcessing.*;
 import static ai.metaheuristic.api.EnumsApi.DataSourcing;
@@ -650,45 +648,21 @@ public class VariableTxService {
         return null;
     }
 
-    /**
-     * The ctxs one query of {@link #findVariableInAllInternalContexts(List, String, Long)} binds in its IN list - far below
-     * the 65,535 parameters of PostgreSQL's JDBC driver (TaskTxService.MAX_IDS_PER_QUERY), and the first of them usually
-     * holds the Variable, so a query reads at most this many rows.
-     */
-    public static final int MAX_CONTEXTS_PER_LOOKUP = 1_000;
-
-    // 2026-12-24: one query per MAX_CONTEXTS_PER_LOOKUP ctxs, not one per ctx - each query auto-flushes the session of
-    // the caller's transaction (TaskVariableInitTxService, ExecContext 16404). The order of taskCtxIds decides as before:
-    // at each ctx its own row, then a referenced one, and the first ctx with either wins. Was: a findAsObject per ctx
     public Object @Nullable [] findVariableInAllInternalContexts(List<String> taskCtxIds, String variable, Long execContextId) {
-        return IntStream.range(0, (taskCtxIds.size() + MAX_CONTEXTS_PER_LOOKUP - 1) / MAX_CONTEXTS_PER_LOOKUP)
-                .mapToObj(i -> taskCtxIds.subList(i * MAX_CONTEXTS_PER_LOOKUP, Math.min((i + 1) * MAX_CONTEXTS_PER_LOOKUP, taskCtxIds.size())))
-                .map(chunk -> findVariableInContexts(chunk, variable, execContextId))
-                .filter(Objects::nonNull)
-                .findFirst()
-                .orElse(null);
-    }
-
-    private Object @Nullable [] findVariableInContexts(List<String> taskCtxIds, String variable, Long execContextId) {
-        // (id, filename) by ctx: an ExecContext has one Variable of a name at a ctx (the unique index of mh_variable)
-        final Map<String, Object[]> own = variableRepository.findAsObjectInContexts(variable, taskCtxIds, execContextId).stream()
-                .collect(Collectors.toMap(o -> (String) o[0], o -> new Object[]{o[1], o[2]}, (o1, o2) -> o1));
-        return taskCtxIds.stream()
-                .map(taskCtxId -> ownOrReferenced(own.get(taskCtxId), variable, taskCtxId, execContextId))
-                .filter(Objects::nonNull)
-                .findFirst()
-                .orElse(null);
-    }
-
-    private Object @Nullable [] ownOrReferenced(Object @Nullable [] own, String variable, String taskCtxId, Long execContextId) {
-        if (own != null) {
-            return own;
+        for (String taskCtxId : taskCtxIds) {
+            List<Object[]> obj = variableRepository.findAsObject(variable, taskCtxId, execContextId);
+            if (obj!=null && !obj.isEmpty()) {
+                return obj.get(0);
+            }
+            // 072 Phase 14: in a copy by reference a Variable at this context may be another ExecContext's record, named
+            // only by the copy's entries (a Task that became real re-initializes its inputs here - TaskVariableInitTxService);
+            // the same (id, filename) as an own row, after the own probe of the same context
+            final Variable referenced = referenceReadService.referencedVariable(execContextId, variable, taskCtxId);
+            if (referenced != null) {
+                return new Object[]{referenced.id, referenced.filename};
+            }
         }
-        // 072 Phase 14: in a copy by reference a Variable at this context may be another ExecContext's record, named
-        // only by the copy's entries (a Task that became real re-initializes its inputs here - TaskVariableInitTxService);
-        // the same (id, filename) as an own row, after the own row of the same context
-        final Variable referenced = referenceReadService.referencedVariable(execContextId, variable, taskCtxId);
-        return referenced == null ? null : new Object[]{referenced.id, referenced.filename};
+        return null;
     }
 
     @Nullable
