@@ -83,7 +83,8 @@ public class GateMonitoring {
             Enums.TaskRejectingStatus.not_enough_quotas,
             Enums.TaskRejectingStatus.functions_not_ready,
             Enums.TaskRejectingStatus.function_is_quarantined,
-            Enums.TaskRejectingStatus.api_is_quarantined);
+            Enums.TaskRejectingStatus.api_is_quarantined,
+            Enums.TaskRejectingStatus.api_rate_limited);
 
     public static RejectionClass classify(Enums.TaskRejectingStatus reason) {
         if (BENIGN.contains(reason)) {

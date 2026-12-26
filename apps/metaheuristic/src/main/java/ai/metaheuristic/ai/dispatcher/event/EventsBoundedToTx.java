@@ -71,6 +71,13 @@ public class EventsBoundedToTx {
 
     @Async
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    public void handleTaskFailedWithRecoveryTxEvent(TaskFailedWithRecoveryTxEvent event) {
+        // event will land at ai.metaheuristic.ai.dispatcher.exec_context.ExecContextTaskResettingTopLevelService#handleTaskFailedWithRecoveryEvent
+        eventPublisher.publishEvent(event.to());
+    }
+
+    @Async
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void handleVariableUploadedTxEvent(VariableUploadedTxEvent event) {
         eventPublisher.publishEvent(event.to());
     }

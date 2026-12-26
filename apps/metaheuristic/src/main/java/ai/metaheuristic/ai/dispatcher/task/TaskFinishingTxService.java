@@ -23,6 +23,7 @@ import ai.metaheuristic.ai.dispatcher.cache.CacheTxService;
 import ai.metaheuristic.ai.dispatcher.event.DispatcherEventService;
 import ai.metaheuristic.ai.dispatcher.event.EventPublisherService;
 import ai.metaheuristic.ai.dispatcher.event.events.*;
+import ai.metaheuristic.ai.dispatcher.execution_gate.ExecutionGateService;
 import ai.metaheuristic.ai.dispatcher.repositories.TaskRepository;
 import ai.metaheuristic.ai.utils.TxUtils;
 import ai.metaheuristic.ai.yaml.function_exec.FunctionExecUtils;
@@ -64,6 +65,7 @@ public class TaskFinishingTxService {
     private final ApplicationEventPublisher eventPublisher;
     private final TaskExecStateService taskExecStateService;
     private final TaskTxService taskTxService;
+    private final ExecutionGateService executionGateService;
 
     @Transactional
     public void finishAsOkAndStoreVariable(Long taskId, ExecContextParams ecpy) {
@@ -91,6 +93,9 @@ public class TaskFinishingTxService {
 
         taskExecStateService.updateTaskExecStates(task, EnumsApi.TaskExecState.OK, true);
         taskTxService.save(task);
+
+        // a Task using an API key that finished OK lets the key's starts per minute grow back - see ApiThrottle
+        executionGateService.apiTaskSucceeded(task.execContextId, task.getTaskParamsYaml());
 
         if (store) {
             TaskParamsYaml tpy = task.getTaskParamsYaml();
@@ -177,6 +182,11 @@ public class TaskFinishingTxService {
         eventPublisher.publishEvent(new ChangeTaskStateToInitForChildrenTasksTxEvent(task.id));
 
         setTaskExecStateInQueue(task.execContextId, task.id, targetState);
+
+        if (targetState==EnumsApi.TaskExecState.ERROR_WITH_RECOVERY) {
+            // the analyzers read this failure as soon as it is committed - ExecContextTaskResettingTopLevelService.analyzeFailure()
+            eventPublisherService.publishTaskFailedWithRecoveryTxEvent(new TaskFailedWithRecoveryTxEvent(task.execContextId, task.id));
+        }
     }
 
     private void setTaskExecStateInQueue(Long execContextId, Long taskId, EnumsApi.TaskExecState state) {

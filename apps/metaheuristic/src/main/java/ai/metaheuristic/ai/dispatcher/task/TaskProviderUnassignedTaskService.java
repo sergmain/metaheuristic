@@ -203,6 +203,14 @@ public class TaskProviderUnassignedTaskService {
                     continue;
                 }
 
+                // as cheap, and also about the whole key: a key its provider pushed back on starts only as many Tasks
+                // a minute as the provider last held - see ApiThrottle
+                final GateData.Admission rate = executionGateService.admitApiRate(queuedTask.execContextId, queuedTask.taskParamYaml);
+                if (!rate.admitted()) {
+                    reject(searching, queuedTask, processorAndCoreParams, Objects.requireNonNull(rate.rejectedBy()), rate.offendingValue());
+                    continue;
+                }
+
                 // git, tags, interpreter, OS and signing are all decided in one place now. The order and
                 // the reasons are unchanged; the per-check logging moved with them.
                 final GateData.Admission admission = executionGateService.admitStatelessFacts(processorAndCoreParams, queuedTask, isAcceptOnlySigned);
@@ -287,6 +295,10 @@ public class TaskProviderUnassignedTaskService {
 
         if (searching.task==null) {
             searching.status = task_assigning_was_failed;
+        }
+        else if (resultTaskFinal.queuedTask.taskParamYaml!=null) {
+            // what the window of ApiThrottle counts
+            executionGateService.apiTaskStarted(resultTaskFinal.queuedTask.execContextId, resultTaskFinal.queuedTask.taskParamYaml);
         }
 
         return searching;

@@ -64,6 +64,11 @@ public class EventPublisherService {
         eventPublisher.publishEvent(event);
     }
 
+    public void publishTaskFailedWithRecoveryTxEvent(TaskFailedWithRecoveryTxEvent event) {
+        TxUtils.checkTxExists();
+        eventPublisher.publishEvent(event);
+    }
+
     public void publishVariableUploadedTxEvent(VariableUploadedTxEvent event) {
         TxUtils.checkTxExists();
         eventPublisher.publishEvent(event);

@@ -143,6 +143,9 @@ public class ExecutionGateService {
      */
     private final Map<Long, Long> companyIdByExecContextId = new ConcurrentHashMap<>();
 
+    /** Starts per minute of the API keys a provider pushed back on. In memory: a restart finds the rate again. */
+    private final ApiThrottle apiThrottle = new ApiThrottle();
+
     @PostConstruct
     public void loadCommittedRecords() {
         log.info("01.320.180 {} analyzer rule(s) from {} apply to every Function",
@@ -192,6 +195,54 @@ public class ExecutionGateService {
             }
         }
         return GateData.Admission.ADMITTED;
+    }
+
+    /**
+     * Admits a Task using an API key while its key started fewer Tasks in the last minute than the
+     * provider last held - see {@link ApiThrottle}. A Task with no API key, and a key the provider never
+     * pushed back on, are always admitted.
+     */
+    public GateData.Admission admitApiRate(Long execContextId, TaskParamsYaml tpy) {
+        final String apiKey = apiKeyOf(execContextId, tpy);
+        if (apiKey != null && !apiThrottle.admit(apiKey, System.currentTimeMillis())) {
+            return GateData.Admission.rejected(Enums.TaskRejectingStatus.api_rate_limited);
+        }
+        return GateData.Admission.ADMITTED;
+    }
+
+    /** A Task using an API key was given to a Processor. */
+    public void apiTaskStarted(Long execContextId, TaskParamsYaml tpy) {
+        final String apiKey = apiKeyOf(execContextId, tpy);
+        if (apiKey != null) {
+            apiThrottle.started(apiKey, System.currentTimeMillis());
+        }
+    }
+
+    /** A Task using an API key finished OK. */
+    public void apiTaskSucceeded(Long execContextId, TaskParamsYaml tpy) {
+        final String apiKey = apiKeyOf(execContextId, tpy);
+        if (apiKey != null) {
+            apiThrottle.succeeded(apiKey, System.currentTimeMillis());
+        }
+    }
+
+    /** The provider refused a call made with this key; {@code apiKey} is the refKey an api-scope block has. */
+    public void apiPushback(String apiKey) {
+        apiThrottle.pushback(apiKey, System.currentTimeMillis());
+    }
+
+    /** Starts per minute allowed for this API key, or null while it isn't limited. */
+    @Nullable
+    public Integer apiStartsPerMinuteLimit(String apiKey) {
+        return apiThrottle.limit(apiKey);
+    }
+
+    @Nullable
+    private String apiKeyOf(Long execContextId, TaskParamsYaml tpy) {
+        if (tpy.task.function.api == null) {
+            return null;
+        }
+        return ExecutionGateUtils.refKeyFor(EnumsApi.GateScope.api, companyIdOf(execContextId), null, tpy);
     }
 
     @Nullable

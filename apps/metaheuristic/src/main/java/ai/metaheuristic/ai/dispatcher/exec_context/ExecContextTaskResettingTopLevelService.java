@@ -22,6 +22,7 @@ import ai.metaheuristic.ai.dispatcher.data.TaskData;
 import ai.metaheuristic.ai.dispatcher.event.events.ResetTaskEvent;
 import ai.metaheuristic.ai.dispatcher.event.events.ResetTaskShortEvent;
 import ai.metaheuristic.ai.dispatcher.event.events.ResetTasksWithErrorEvent;
+import ai.metaheuristic.ai.dispatcher.event.events.TaskFailedWithRecoveryEvent;
 import ai.metaheuristic.ai.dispatcher.exec_context_segment.ExecContextSegmentStateTxService;
 import ai.metaheuristic.ai.dispatcher.execution_gate.ExecutionGateService;
 import ai.metaheuristic.ai.dispatcher.execution_gate.ExecutionGateUtils;
@@ -52,6 +53,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
+ * <p>Error code prefix: {@code 01.156.} (unique to this class).
+ *
  * @author Serge
  * Date: 11/24/2021
  * Time: 5:49 PM
@@ -92,6 +95,78 @@ public class ExecContextTaskResettingTopLevelService {
     @EventListener
     public void handleResetTasksWithErrorEvent(ResetTasksWithErrorEvent event) {
         resetTasksWithErrorEventThreadedPool.putToQueue(event);
+    }
+
+    @Async
+    @EventListener
+    public void handleTaskFailedWithRecoveryEvent(TaskFailedWithRecoveryEvent event) {
+        try {
+            analyzeFailure(event.execContextId, event.taskId);
+        }
+        catch (Throwable th) {
+            log.error("01.156.080 error while analyzing the failure of task #{}, execContextId: #{}", event.taskId, event.execContextId, th);
+        }
+    }
+
+    /**
+     * Applies the analyzers to a Task the moment its ERROR_WITH_RECOVERY is committed.
+     *
+     * <p>The recovery pass below applies them too, but it runs only once an ExecContext has nothing left to
+     * assign (ExecContextTaskAssigningTopLevelService), and on an ExecContext of thousands of Tasks that is
+     * hours after the failure: a 429 then blocks nothing and slows nothing while every other core keeps calling
+     * the same API. Here:
+     * <ul>
+     * <li>the rule's block opens at once;</li>
+     * <li>a free retry ({@code incrementTries: false}) goes back to NONE at once - the block is what delays it;</li>
+     * <li>a free retry on an {@code api} rule means the provider said "not now" (a rate limit, an overload, the
+     *   spend cap), so the key's starts per minute are halved - see ApiThrottle.</li>
+     * </ul>
+     *
+     * <p>A failure no rule recognises, and one a rule charges to the Task ({@code incrementTries: true}), stay
+     * in ERROR_WITH_RECOVERY for the recovery pass, which counts the tries.
+     */
+    public void analyzeFailure(Long execContextId, Long taskId) {
+        TxUtils.checkTxNotExists();
+
+        final TaskImpl task = taskRepository.findByIdReadOnly(taskId);
+        if (task==null || task.execState!=EnumsApi.TaskExecState.ERROR_WITH_RECOVERY.value) {
+            return;
+        }
+        final ExecContextImpl ec = execContextCache.findById(execContextId, true);
+        if (ec==null) {
+            return;
+        }
+        final TaskParamsYaml tpy = task.getTaskParamsYaml();
+        final FunctionConfigYaml.Analyzer hit = FunctionAnalyzerUtils.firstHitInExecResults(
+                executionGateService.analyzersOf(tpy.task.function.code),
+                FunctionExecUtils.to(task.functionExecResults));
+        if (hit==null) {
+            return;
+        }
+        openGateFromAnalyzer(ec, task, tpy, hit);
+        if (hit.incrementTries) {
+            return;
+        }
+        if (hit.scope==EnumsApi.GateScope.api) {
+            final String apiKey = ExecutionGateUtils.refKeyFor(EnumsApi.GateScope.api, ec.companyId, null, tpy);
+            if (apiKey!=null) {
+                executionGateService.apiPushback(apiKey);
+            }
+        }
+
+        final Integer ai = segmentStateTxService.triesWasMade(execContextId, taskId);
+        final List<TaskData.TaskWithRecoveryStatus> statuses =
+                List.of(new TaskData.TaskWithRecoveryStatus(taskId, ai==null ? 0 : ai, EnumsApi.TaskExecState.NONE));
+        ExecContextSyncService.getWithSyncVoid(execContextId, () -> {
+            // the recovery pass holds this same lock, and it may have taken this Task in the meantime
+            final TaskImpl current = taskRepository.findByIdReadOnly(taskId);
+            if (current==null || current.execState!=EnumsApi.TaskExecState.ERROR_WITH_RECOVERY.value) {
+                return;
+            }
+            SegmentLocks.withLocksVoid(segmentReadService.partRecordIdsOfTasks(ec.id, List.of(taskId), SegmentLocks.PARTS_TASK_STATE),
+                    () -> execContextTaskResettingService.resetTasksWithErrorForRecovery(execContextId, statuses));
+            log.info("01.156.090 task #{} failed with what analyzer '{}' recognises, a free retry - back to NONE", taskId, hit.name);
+        });
     }
 
     @Async

@@ -171,17 +171,15 @@ public class ExecutionGateEndToEndTest extends PreparingSourceCode {
         TaskSyncService.getWithSyncVoid(task.id, () -> taskFinishingTxService.finishWithErrorWithTx(
                 task.id, "provider returned 429: quota exhausted for this key, retry later"));
 
-        final TaskImpl failed = taskRepository.findByIdReadOnly(task.id);
-        assertNotNull(failed);
-        assertEquals(EnumsApi.TaskExecState.ERROR_WITH_RECOVERY.value, failed.execState,
-                "setup failed: the Task must reach ERROR_WITH_RECOVERY for the recovery pass to see it");
-
-        // ---- the real recovery pass runs ---------------------------------------------------------
-        execContextTaskResettingTopLevelService.resetTasksWithErrorForRecovery(new ResetTasksWithErrorEvent(execContextId));
+        // ---- nothing else runs: the failure is analyzed as soon as it is committed ----------------
+        // the recovery pass runs only once an ExecContext has nothing left to assign - a block opened
+        // there comes hours late on an ExecContext of thousands of Tasks
 
         // ---- EFFECT 1: a durable row exists, written by nothing the test called directly ---------
+        await().atMost(Duration.ofSeconds(30)).pollInterval(Duration.ofMillis(100))
+                .until(() -> executionGateRepository.findByScopeAndRefKey(EnumsApi.GateScope.function.name(), functionCode) != null);
         final ExecutionGate row = executionGateRepository.findByScopeAndRefKey(EnumsApi.GateScope.function.name(), functionCode);
-        assertNotNull(row, "the recovery pass must have opened a block for the Function the analyzer matched");
+        assertNotNull(row, "the failure must have opened a block for the Function the analyzer matched");
         assertEquals("quota-exhausted", row.reasonCode, "the analyzer's name becomes the recorded reason");
         assertTrue(row.blockedUntil > System.currentTimeMillis(), "the block must still be live");
         assertEquals(task.id, row.getExecutionGateParamsYaml().triggeredByTaskId,
@@ -262,17 +260,13 @@ public class ExecutionGateEndToEndTest extends PreparingSourceCode {
                 task.id, "API response status: 429\n" +
                         "777.100 Anthropic API call failed with status 429; body={\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\"}}"));
 
-        final TaskImpl failed = taskRepository.findByIdReadOnly(task.id);
-        assertNotNull(failed);
-        assertEquals(EnumsApi.TaskExecState.ERROR_WITH_RECOVERY.value, failed.execState,
-                "setup failed: the Task must reach ERROR_WITH_RECOVERY for the recovery pass to see it");
-
-        // ---- the real recovery pass runs ---------------------------------------------------------
-        execContextTaskResettingTopLevelService.resetTasksWithErrorForRecovery(new ResetTasksWithErrorEvent(execContextId));
+        // ---- nothing else runs: the failure is analyzed as soon as it is committed ----------------
 
         // ---- EFFECT 1: the KEY is blocked, by the rule MH ships ----------------------------------
+        await().atMost(Duration.ofSeconds(30)).pollInterval(Duration.ofMillis(100))
+                .until(() -> executionGateRepository.findByScopeAndRefKey(EnumsApi.GateScope.api.name(), apiKey) != null);
         final ExecutionGate row = executionGateRepository.findByScopeAndRefKey(EnumsApi.GateScope.api.name(), apiKey);
-        assertNotNull(row, "the recovery pass must have opened a block on the API key - only mh-api-analyzers.yaml declares a rule for this console");
+        assertNotNull(row, "the failure must have opened a block on the API key - only mh-api-analyzers.yaml declares a rule for this console");
         assertEquals("api-token-limit", row.reasonCode, "the shipped rule's name becomes the recorded reason - a rate-limit 429 without requests-remaining: 0 is a token limit");
         assertTrue(row.blockedUntil > System.currentTimeMillis(), "the block must still be live");
         assertEquals(task.id, row.getExecutionGateParamsYaml().triggeredByTaskId,
@@ -289,8 +283,8 @@ public class ExecutionGateEndToEndTest extends PreparingSourceCode {
 
     @Test
     public void test_aFreeRetryHitOnATaskWithNoTriesLeft_doesNotEndInError() {
-        // a throttle: the provider said "not now", the Task did nothing wrong. With incrementTries=false the
-        // recovery pass must retry it free of charge after the block - even when the Task has no tries of its
+        // a throttle: the provider said "not now", the Task did nothing wrong. With incrementTries=false MH
+        // must retry it free of charge after the block - even when the Task has no tries of its
         // own left (triesAfterError: 0)
         globals.dispatcher.executionGate.analyzers.clear();
         final String functionCode = "e2e-fn-throttle-" + System.nanoTime() + ":1.0";
@@ -320,12 +314,12 @@ public class ExecutionGateEndToEndTest extends PreparingSourceCode {
 
         TaskSyncService.getWithSyncVoid(task.id, () -> taskFinishingTxService.finishWithErrorWithTx(
                 task.id, "API response status: 429\nsome-api call failed with status 429; body={\"error\":\"too many requests\"}"));
-        assertEquals(EnumsApi.TaskExecState.ERROR_WITH_RECOVERY.value, Objects.requireNonNull(taskRepository.findByIdReadOnly(task.id)).execState,
-                "setup failed: the Task must reach ERROR_WITH_RECOVERY for the recovery pass to see it");
 
-        execContextTaskResettingTopLevelService.resetTasksWithErrorForRecovery(new ResetTasksWithErrorEvent(execContextId));
+        // nothing else runs: the failure is analyzed as soon as it is committed, not by the recovery pass
 
         // the rule matched: the Function is blocked for the throttle window
+        await().atMost(Duration.ofSeconds(30)).pollInterval(Duration.ofMillis(100))
+                .until(() -> executionGateRepository.findByScopeAndRefKey(EnumsApi.GateScope.function.name(), functionCode) != null);
         final ExecutionGate row = executionGateRepository.findByScopeAndRefKey(EnumsApi.GateScope.function.name(), functionCode);
         assertNotNull(row, "setup failed: the throttle rule must have matched");
         assertEquals("throttled", row.reasonCode);
@@ -337,6 +331,80 @@ public class ExecutionGateEndToEndTest extends PreparingSourceCode {
         // a free retry goes back into the queue; the block above is what delays it
         assertEquals(EnumsApi.TaskExecState.NONE.value, after.execState,
                 "a free-retry hit must send the Task back to NONE - never ERROR - even with no tries left");
+    }
+
+    @Test
+    public void test_aRateLimitPushbackThrottlesTheKey() {
+        // a 429 the rules MH ships recognise: the key is blocked, the Task goes back to NONE at once, and the
+        // key's starts per minute are limited - once the block lifts, the allocator holds to that limit
+        globals.dispatcher.executionGate.analyzers.clear();
+        final String functionCode = "e2e-fn-rate-" + System.nanoTime() + ":1.0";
+        final String keyCode = SharedItEnv.uniqueCode("E2E_RATE_KEY");
+
+        final DispatcherContext context = new DispatcherContext(getAccount(), getCompany());
+        final ExecContextCreatorService.ExecContextCreationResult result =
+                txSupportForTestingService.createExecContext(getSourceCode(), context.asUserExecContext());
+        setExecContextForTest(result.execContext);
+        final Long execContextId = getExecContextForTest().id;
+        final String apiKey = getExecContextForTest().companyId + ":" + keyCode;
+        blockedApiKeys.add(apiKey);
+
+        final TaskParamsYaml tpy = taskParams(execContextId, functionCode);
+        tpy.task.function.api = new TaskParamsYaml.Api(keyCode);
+        final TaskImpl task = txTestingService.create(execContextId, TaskParamsYamlUtils.UTILS.toString(tpy));
+
+        ExecContextSyncService.getWithSyncVoid(execContextId, () ->
+                SegmentLocks.withLocksVoid(segmentReadService.partRecordIdsOfExecContext(getExecContextForTest().id, SegmentLocks.PARTS_GRAPH_AND_TASK_STATE), () -> {
+                            final OperationStatusRest osr = txSupportForTestingService.addTasksToGraphWithTx(
+                                    execContextId, List.of(),
+                                    List.of(new TaskApiData.TaskWithContext(task.id, CommonConsts.TOP_LEVEL_CONTEXT_ID)));
+                            assertEquals(EnumsApi.OperationStatus.OK, osr.status);
+                        }));
+
+        assertNull(executionGateService.apiStartsPerMinuteLimit(apiKey), "setup failed: a key nobody pushed back on is not limited");
+
+        // ---- the Task fails with what the Python Functions print on a token-limit 429 -------------
+        TaskSyncService.getWithSyncVoid(task.id, () -> taskFinishingTxService.finishWithErrorWithTx(
+                task.id, "anthropic-ratelimit-input-tokens-remaining: 0\n" +
+                        "777.100 Anthropic API call failed with status 429; body={\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\"}}"));
+
+        // ---- EFFECT 1: the Task is back in NONE - a free retry - and the key is blocked -----------
+        await().atMost(Duration.ofSeconds(30)).pollInterval(Duration.ofMillis(100))
+                .until(() -> Objects.requireNonNull(taskRepository.findByIdReadOnly(task.id)).execState == EnumsApi.TaskExecState.NONE.value);
+        final ExecutionGate row = executionGateRepository.findByScopeAndRefKey(EnumsApi.GateScope.api.name(), apiKey);
+        assertNotNull(row, "the 429 must have blocked the key before the Task went back to NONE");
+        assertEquals("api-token-limit", row.reasonCode);
+
+        // ---- EFFECT 2: the key is limited - nothing started in the window, so to the floor of 1 ---
+        assertEquals(1, executionGateService.apiStartsPerMinuteLimit(apiKey));
+
+        // ---- EFFECT 3: with the block lifted, the allocator refuses the key's second start of the minute
+        executionGateService.release(EnumsApi.GateScope.api, apiKey);
+        await().atMost(Duration.ofSeconds(30)).pollInterval(Duration.ofMillis(100))
+                .until(() -> executionGateService.blockedUntil(EnumsApi.GateScope.api, apiKey) == null);
+        // the first start of the minute - what the allocator records when it gives a Task to a Processor
+        executionGateService.apiTaskStarted(execContextId, tpy);
+
+        ExecContextSyncService.getWithSyncVoid(execContextId, () -> txSupportForTestingService.toStarted(execContextId));
+        execContextStatusService.resetStatus();
+
+        final Long queuedTaskId = 778_202L;
+        final TaskImpl queued = new TaskImpl();
+        queued.id = queuedTaskId;
+        queued.execContextId = execContextId;
+        queued.execState = EnumsApi.TaskExecState.NONE.value;
+        queued.setParams(TaskParamsYamlUtils.UTILS.toString(tpy));
+
+        TaskQueueService.resetQueue();
+        TaskQueueSyncStaticService.getWithSyncVoid(() -> TaskQueueService.addNewTask(new TaskQueue.QueuedTask(
+                EnumsApi.FunctionExecContext.external, execContextId, queuedTaskId, queued, tpy, null, 1)));
+        TaskProviderTopLevelService.lock(execContextId);
+
+        final TaskData.TaskSearching searching = taskProviderUnassignedTaskService.findUnassignedTaskAndAssign(
+                processorAndCore(), false, new DispatcherData.TaskQuotas(0));
+
+        assertEquals(Enums.TaskRejectingStatus.api_rate_limited, searching.rejected.get(queuedTaskId),
+                "a key limited to 1 start a minute that already started one must not start another");
     }
 
     private static ProcessorData.ProcessorAndCoreParams processorAndCore() {
