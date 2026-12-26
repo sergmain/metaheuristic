@@ -48,6 +48,7 @@ import ai.metaheuristic.commons.yaml.task.TaskParamsYaml;
 import ai.metaheuristic.commons.yaml.task.TaskParamsYamlUtils;
 import ai.metaheuristic.ai.yaml.core_status.CoreStatusYaml;
 import ai.metaheuristic.ai.yaml.processor_status.ProcessorStatusYaml;
+import ai.metaheuristic.ai.yaml.execution_gate.ExecutionGateParams;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
@@ -61,6 +62,11 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.*;
@@ -405,6 +411,38 @@ public class ExecutionGateEndToEndTest extends PreparingSourceCode {
 
         assertEquals(Enums.TaskRejectingStatus.api_rate_limited, searching.rejected.get(queuedTaskId),
                 "a key limited to 1 start a minute that already started one must not start another");
+    }
+
+    @Test
+    public void test_aBurstOfFailuresBlockingOneKeyAtOnce_endsInOneRowWithoutAnError() throws Exception {
+        // the failures of one burst of 429s are analyzed concurrently, and each blocks the same key - seen on
+        // 2026-12-25: 11 of 21 analyses died on the unique index of (SCOPE, REF_KEY), their Tasks left parked
+        final String refKey = "3:" + SharedItEnv.uniqueCode("E2E_BURST_KEY");
+        blockedApiKeys.add(refKey);
+
+        final int n = 16;
+        final CyclicBarrier barrier = new CyclicBarrier(n);
+        final ExecutorService pool = Executors.newFixedThreadPool(n);
+        final List<Future<?>> futures = new ArrayList<>();
+        try {
+            for (int i = 0; i < n; i++) {
+                final long blockedUntil = System.currentTimeMillis() + 60_000 + i;
+                futures.add(pool.submit(() -> {
+                    barrier.await();
+                    executionGateService.quarantine(EnumsApi.GateScope.api, refKey, blockedUntil, "api-token-limit", new ExecutionGateParams());
+                    return null;
+                }));
+            }
+            for (Future<?> f : futures) {
+                // an ExecutionException here is a failed write
+                f.get(30, TimeUnit.SECONDS);
+            }
+        }
+        finally {
+            pool.shutdownNow();
+        }
+
+        assertNotNull(executionGateRepository.findByScopeAndRefKey(EnumsApi.GateScope.api.name(), refKey));
     }
 
     private static ProcessorData.ProcessorAndCoreParams processorAndCore() {

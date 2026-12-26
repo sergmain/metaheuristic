@@ -143,15 +143,16 @@ public class ExecContextTaskResettingTopLevelService {
         if (hit==null) {
             return;
         }
-        openGateFromAnalyzer(ec, task, tpy, hit);
-        if (hit.incrementTries) {
-            return;
-        }
-        if (hit.scope==EnumsApi.GateScope.api) {
+        // the pushback first: it is in memory and can't fail, so a failed write below can never skip the throttle
+        if (hit.scope==EnumsApi.GateScope.api && !hit.incrementTries) {
             final String apiKey = ExecutionGateUtils.refKeyFor(EnumsApi.GateScope.api, ec.companyId, null, tpy);
             if (apiKey!=null) {
                 executionGateService.apiPushback(apiKey);
             }
+        }
+        openGateFromAnalyzer(ec, task, tpy, hit);
+        if (hit.incrementTries) {
+            return;
         }
 
         final Integer ai = segmentStateTxService.triesWasMade(execContextId, taskId);

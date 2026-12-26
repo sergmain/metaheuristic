@@ -146,6 +146,9 @@ public class ExecutionGateService {
     /** Starts per minute of the API keys a provider pushed back on. In memory: a restart finds the rate again. */
     private final ApiThrottle apiThrottle = new ApiThrottle();
 
+    /** One writer per key at a time - see {@link #quarantine}. */
+    private final Map<GateData.GateKey, Object> quarantineLocks = new ConcurrentHashMap<>();
+
     @PostConstruct
     public void loadCommittedRecords() {
         log.info("01.320.180 {} analyzer rule(s) from {} apply to every Function",
@@ -358,12 +361,19 @@ public class ExecutionGateService {
                     scope, refKey, blockedUntil);
             return;
         }
-        final GateData.GateRecord existing = records.get(new GateData.GateKey(scope, refKey));
-        if (existing != null && ExecutionGateUtils.isLive(existing.blockedUntil(), now) && existing.blockedUntil() >= blockedUntil) {
-            // already covered for at least as long; nothing to commit
-            return;
+        final GateData.GateKey key = new GateData.GateKey(scope, refKey);
+        // ❗ one writer per key. The failures of one burst are analyzed concurrently (ExecContextTaskResettingTopLevelService.
+        // analyzeFailure) and each blocks the same key: two callers finding no row both inserted it, and the unique index on
+        // (SCOPE, REF_KEY) refused the second - 11 of 21 analyses on 2026-12-25. Serialized, the second finds the row the
+        // first committed and extends it. Every caller is outside a transaction, so the first one's write is committed here.
+        synchronized (quarantineLocks.computeIfAbsent(key, k -> new Object())) {
+            final GateData.GateRecord existing = records.get(key);
+            if (existing != null && ExecutionGateUtils.isLive(existing.blockedUntil(), now) && existing.blockedUntil() >= blockedUntil) {
+                // already covered for at least as long; nothing to commit
+                return;
+            }
+            executionGateTxService.createOrExtend(scope, refKey, ExecutionGateUtils.resolveDeadline(existing, blockedUntil, now), reasonCode, params);
         }
-        executionGateTxService.createOrExtend(scope, refKey, ExecutionGateUtils.resolveDeadline(existing, blockedUntil, now), reasonCode, params);
     }
 
     /**
